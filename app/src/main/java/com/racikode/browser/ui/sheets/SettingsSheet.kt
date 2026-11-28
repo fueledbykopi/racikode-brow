@@ -37,6 +37,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.racikode.browser.BuildConfig
+import com.racikode.browser.browser.SafariBarLayout
 import com.racikode.browser.browser.SearchEngine
 import com.racikode.browser.data.BrowserPreferences
 import com.racikode.browser.data.PreferencesManager
@@ -78,6 +79,53 @@ fun SettingsSheet(
                 fontSize = 22.sp,
                 fontWeight = FontWeight.Bold
             )
+
+            // Safari Tab Bar Layout Picker (Compact / Bottom / Top)
+            SettingsSectionCard(title = "Safari Tabs Layout") {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    SafariBarLayout.entries.forEach { layoutOption ->
+                        val selected = prefs.safariBarLayout == layoutOption
+                        Surface(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clickable { preferencesManager.setSafariBarLayout(layoutOption) },
+                            shape = RoundedCornerShape(14.dp),
+                            color = if (selected) theme.primaryAccent.copy(alpha = 0.18f) else theme.surface,
+                            border = BorderStroke(
+                                width = if (selected) 1.5.dp else 0.75.dp,
+                                color = if (selected) theme.primaryAccent else theme.glassBorder
+                            )
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(vertical = 10.dp, horizontal = 6.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(3.dp)
+                            ) {
+                                Text(
+                                    text = layoutOption.displayName,
+                                    color = if (selected) theme.primaryAccent else theme.onSurface,
+                                    fontSize = 13.sp,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                                )
+                                Text(
+                                    text = when (layoutOption) {
+                                        SafariBarLayout.COMPACT -> "iOS 26 Pill"
+                                        SafariBarLayout.BOTTOM -> "Bottom Bar"
+                                        SafariBarLayout.TOP -> "Top Bar"
+                                    },
+                                    color = theme.onSurfaceMuted,
+                                    fontSize = 10.sp
+                                )
+                            }
+                        }
+                    }
+                }
+            }
 
             // Appearance & Theme Card
             SettingsSectionCard(title = "Appearance & Safari Controls") {

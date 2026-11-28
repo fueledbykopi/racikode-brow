@@ -38,8 +38,10 @@ class TabManager(
     private val _activeTabId = MutableStateFlow<String?>(null)
     val activeTabId: StateFlow<String?> = _activeTabId.asStateFlow()
 
-    private val _activeMode = MutableStateFlow(TabGroupMode.NORMAL)
-    val activeMode: StateFlow<TabGroupMode> = _activeMode.asStateFlow()
+    private val _activeGroupId = MutableStateFlow(TabGroup.DEFAULT_GROUP_ID)
+    val activeGroupId: StateFlow<String> = _activeGroupId.asStateFlow()
+
+    val tabGroups: StateFlow<List<TabGroup>> = database.tabGroups
 
     private val _isBarCollapsed = MutableStateFlow(false)
     val isBarCollapsed: StateFlow<Boolean> = _isBarCollapsed.asStateFlow()
@@ -59,51 +61,217 @@ class TabManager(
 
     init {
         WebViewFactory.initServiceWorkerAdBlock(adBlockEngine) { preferences.state.value }
-        createTab(isPrivate = false, initialUrl = null, select = true)
+        restoreOrInitTabs()
+    }
+
+    private fun restoreOrInitTabs() {
+        val validGroupIds = database.tabGroups.value.map { it.id }.toHashSet()
+        val restored = database.loadSavedTabs().map { tab ->
+            val safeGroup = if (validGroupIds.contains(tab.groupId)) tab.groupId else TabGroup.DEFAULT_GROUP_ID
+            tab.copy(
+                groupId = safeGroup,
+                isDesktopMode = preferences.state.value.desktopModeDefault,
+                textZoom = preferences.state.value.textZoom
+            )
+        }
+
+        if (restored.isNotEmpty()) {
+            _tabs.value = restored
+            val defaultTab = restored.firstOrNull { it.groupId == TabGroup.DEFAULT_GROUP_ID } ?: restored.first()
+            _activeGroupId.value = defaultTab.groupId
+            _activeTabId.value = defaultTab.id
+        } else {
+            createTab(groupId = TabGroup.DEFAULT_GROUP_ID, initialUrl = null, select = true)
+        }
     }
 
     val activeTab: BrowserTab?
         get() = _tabs.value.firstOrNull { it.id == _activeTabId.value }
 
-    fun tabsForMode(mode: TabGroupMode): List<BrowserTab> {
-        val wantPrivate = mode == TabGroupMode.PRIVATE
-        return _tabs.value.filter { it.isPrivate == wantPrivate }
+    fun activeGroup(): TabGroup {
+        val gid = _activeGroupId.value
+        return tabGroups.value.firstOrNull { it.id == gid } ?: TabGroup.DefaultGroup
     }
 
-    fun switchMode(mode: TabGroupMode) {
-        _activeMode.value = mode
-        val matching = tabsForMode(mode)
+    fun tabsForGroup(groupId: String): List<BrowserTab> {
+        return _tabs.value
+            .filter { it.groupId == groupId }
+            .sortedByDescending { it.isPinned }
+    }
+
+    // --- Tab Group Management ---
+
+    fun switchToGroup(groupId: String) {
+        val targetGroup = tabGroups.value.firstOrNull { it.id == groupId } ?: TabGroup.DefaultGroup
+        captureThumbnailForActiveTab()
+        _activeGroupId.value = targetGroup.id
+        val matching = tabsForGroup(targetGroup.id)
         if (matching.isEmpty()) {
-            createTab(isPrivate = mode == TabGroupMode.PRIVATE, initialUrl = null, select = true)
+            createTab(groupId = targetGroup.id, initialUrl = null, select = true)
         } else {
-            selectTab(matching.first().id)
+            val target = matching.last()
+            _activeTabId.value = target.id
+            ensureRestoredTabLoaded(target)
+        }
+        _isBarCollapsed.value = false
+        closeFindInPage()
+    }
+
+    fun cycleGroup(delta: Int) {
+        val groups = tabGroups.value
+        if (groups.size <= 1) return
+        val idx = groups.indexOfFirst { it.id == _activeGroupId.value }.coerceAtLeast(0)
+        val next = (idx + delta).coerceIn(0, groups.lastIndex)
+        if (next != idx) {
+            switchToGroup(groups[next].id)
         }
     }
 
+    fun createTabGroup(
+        name: String,
+        colorHex: Long = TabGroup.PaletteColors.first(),
+        moveCurrentGroupTabs: Boolean = false
+    ): TabGroup {
+        val created = database.createTabGroup(name, colorHex)
+        val sourceGroupId = _activeGroupId.value
+        if (moveCurrentGroupTabs && sourceGroupId != TabGroup.PRIVATE_GROUP_ID) {
+            val toMove = _tabs.value.filter { it.groupId == sourceGroupId }
+            if (toMove.isNotEmpty()) {
+                _tabs.update { list ->
+                    list.map { tab ->
+                        if (tab.groupId == sourceGroupId) {
+                            tab.copy(groupId = created.id, isPrivate = false)
+                        } else tab
+                    }
+                }
+                _activeGroupId.value = created.id
+                _activeTabId.value = toMove.last().id
+                persistTabs()
+                return created
+            }
+        }
+        switchToGroup(created.id)
+        return created
+    }
+
+    fun renameTabGroup(groupId: String, newName: String) {
+        database.renameTabGroup(groupId, newName)
+    }
+
+    fun deleteTabGroup(groupId: String) {
+        if (groupId == TabGroup.DEFAULT_GROUP_ID || groupId == TabGroup.PRIVATE_GROUP_ID) return
+        val toClose = _tabs.value.filter { it.groupId == groupId }
+        toClose.forEach {
+            destroyWebView(it.id)
+            adBlockEngine.resetTabCount(it.id)
+        }
+        _tabs.update { list -> list.filterNot { it.groupId == groupId } }
+        database.deleteTabGroup(groupId)
+        if (_activeGroupId.value == groupId) {
+            switchToGroup(TabGroup.DEFAULT_GROUP_ID)
+        }
+        persistTabs()
+    }
+
+    fun moveTabToGroup(tabId: String, targetGroupId: String) {
+        val tab = _tabs.value.firstOrNull { it.id == tabId } ?: return
+        if (tab.groupId == targetGroupId) return
+        val targetIsPrivate = targetGroupId == TabGroup.PRIVATE_GROUP_ID
+        val oldGroupId = tab.groupId
+
+        _tabs.update { list ->
+            list.map {
+                if (it.id == tabId) {
+                    it.copy(groupId = targetGroupId, isPrivate = targetIsPrivate, isPinned = false)
+                } else it
+            }
+        }
+
+        if (_activeTabId.value == tabId) {
+            val remainingOld = tabsForGroup(oldGroupId)
+            if (remainingOld.isNotEmpty()) {
+                _activeTabId.value = remainingOld.last().id
+            } else {
+                switchToGroup(targetGroupId)
+            }
+        }
+        persistTabs()
+    }
+
+    fun togglePinTab(tabId: String) {
+        _tabs.update { list ->
+            list.map { if (it.id == tabId) it.copy(isPinned = !it.isPinned) else it }
+        }
+        persistTabs()
+    }
+
+    fun duplicateTab(tabId: String) {
+        val orig = _tabs.value.firstOrNull { it.id == tabId } ?: return
+        createTab(
+            groupId = orig.groupId,
+            initialUrl = orig.url.takeIf { it.isNotBlank() && !orig.isStartPage },
+            select = true
+        )
+    }
+
+    fun closeOtherTabsInGroup(keepTabId: String) {
+        val keep = _tabs.value.firstOrNull { it.id == keepTabId } ?: return
+        val others = _tabs.value.filter { it.groupId == keep.groupId && it.id != keepTabId && !it.isPinned }
+        others.forEach {
+            destroyWebView(it.id)
+            adBlockEngine.resetTabCount(it.id)
+        }
+        val otherIds = others.map { it.id }.toHashSet()
+        _tabs.update { list -> list.filterNot { otherIds.contains(it.id) } }
+        _activeTabId.value = keepTabId
+        persistTabs()
+    }
+
+    fun closeAllTabsInGroup(groupId: String) {
+        val toClose = _tabs.value.filter { it.groupId == groupId }
+        toClose.forEach {
+            destroyWebView(it.id)
+            adBlockEngine.resetTabCount(it.id)
+        }
+        _tabs.update { list -> list.filterNot { it.groupId == groupId } }
+        if (_activeGroupId.value == groupId) {
+            createTab(groupId = groupId, initialUrl = null, select = true)
+        }
+        persistTabs()
+    }
+
+    // --- Core Tab Operations ---
+
     fun createTab(
-        isPrivate: Boolean = _activeMode.value == TabGroupMode.PRIVATE,
+        isPrivate: Boolean = _activeGroupId.value == TabGroup.PRIVATE_GROUP_ID,
         initialUrl: String? = null,
-        select: Boolean = true
+        select: Boolean = true,
+        groupId: String = if (isPrivate) TabGroup.PRIVATE_GROUP_ID else _activeGroupId.value.takeUnless { it == TabGroup.PRIVATE_GROUP_ID } ?: TabGroup.DEFAULT_GROUP_ID
     ): BrowserTab {
+        val effectivePrivate = groupId == TabGroup.PRIVATE_GROUP_ID || isPrivate
+        val effectiveGroupId = if (effectivePrivate) TabGroup.PRIVATE_GROUP_ID else groupId
         val id = UUID.randomUUID().toString()
         val hasUrl = !initialUrl.isNullOrBlank()
         val tab = BrowserTab(
             id = id,
-            title = if (hasUrl) UrlUtils.formatDisplayHost(initialUrl) else if (isPrivate) "Private Browsing" else "Start Page",
+            groupId = effectiveGroupId,
+            title = if (hasUrl) UrlUtils.formatDisplayHost(initialUrl) else if (effectivePrivate) "Private Browsing" else "Start Page",
             url = initialUrl.orEmpty(),
-            isPrivate = isPrivate,
+            isPrivate = effectivePrivate,
             isDesktopMode = preferences.state.value.desktopModeDefault,
             textZoom = preferences.state.value.textZoom,
             isStartPage = !hasUrl
         )
         _tabs.update { it + tab }
         if (select) {
-            _activeMode.value = if (isPrivate) TabGroupMode.PRIVATE else TabGroupMode.NORMAL
+            _activeGroupId.value = effectiveGroupId
             _activeTabId.value = id
             _isBarCollapsed.value = false
         }
         if (hasUrl && initialUrl != null) {
             loadInTab(id, initialUrl)
+        } else {
+            persistTabs()
         }
         return tab
     }
@@ -111,14 +279,15 @@ class TabManager(
     fun selectTab(tabId: String) {
         val target = _tabs.value.firstOrNull { it.id == tabId } ?: return
         captureThumbnailForActiveTab()
-        _activeMode.value = if (target.isPrivate) TabGroupMode.PRIVATE else TabGroupMode.NORMAL
+        _activeGroupId.value = target.groupId
         _activeTabId.value = tabId
         _isBarCollapsed.value = false
         closeFindInPage()
+        ensureRestoredTabLoaded(target)
     }
 
     fun switchAdjacentTab(directionDelta: Int) {
-        val list = tabsForMode(_activeMode.value)
+        val list = tabsForGroup(_activeGroupId.value)
         if (list.size <= 1) return
         val currentIdx = list.indexOfFirst { it.id == _activeTabId.value }
         if (currentIdx < 0) return
@@ -136,27 +305,17 @@ class TabManager(
         val remaining = _tabs.value.filterNot { it.id == tabId }
         _tabs.value = remaining
 
-        val modeTabs = remaining.filter { it.isPrivate == target.isPrivate }
+        val groupTabs = remaining.filter { it.groupId == target.groupId }
         if (_activeTabId.value == tabId) {
-            if (modeTabs.isNotEmpty()) {
-                _activeTabId.value = modeTabs.last().id
+            if (groupTabs.isNotEmpty()) {
+                val nextTab = groupTabs.last()
+                _activeTabId.value = nextTab.id
+                ensureRestoredTabLoaded(nextTab)
             } else {
-                createTab(isPrivate = target.isPrivate, initialUrl = null, select = true)
+                createTab(groupId = target.groupId, initialUrl = null, select = true)
             }
         }
-    }
-
-    fun closeAllTabs(mode: TabGroupMode) {
-        val wantPrivate = mode == TabGroupMode.PRIVATE
-        val toClose = _tabs.value.filter { it.isPrivate == wantPrivate }
-        toClose.forEach {
-            destroyWebView(it.id)
-            adBlockEngine.resetTabCount(it.id)
-        }
-        _tabs.update { list -> list.filterNot { it.isPrivate == wantPrivate } }
-        if (_activeMode.value == mode) {
-            createTab(isPrivate = wantPrivate, initialUrl = null, select = true)
-        }
+        persistTabs()
     }
 
     fun navigateActive(rawInput: String) {
@@ -192,6 +351,7 @@ class TabManager(
         val wv = getOrCreateWebView(tabId)
         webClients[tabId]?.currentPageUrl = upgradedUrl
         wv.loadUrl(upgradedUrl)
+        persistTabs()
     }
 
     fun showStartPageForActive() {
@@ -206,6 +366,7 @@ class TabManager(
                 progress = 0
             )
         }
+        persistTabs()
     }
 
     fun goBack(): Boolean {
@@ -353,6 +514,7 @@ class TabManager(
                         canGoForward = canFwd
                     )
                 }
+                persistTabs()
             },
             onSslErrorDialog = { warning ->
                 _activeDialog.value = warning
@@ -379,7 +541,7 @@ class TabManager(
                 updateTab(tabId) { it.copy(favicon = icon) }
             },
             onOpenNewTabUrl = { newUrl ->
-                createTab(isPrivate = tab.isPrivate, initialUrl = newUrl, select = true)
+                createTab(groupId = tab.groupId, isPrivate = tab.isPrivate, initialUrl = newUrl, select = true)
             },
             onShowCustomViewCallback = { view, callback ->
                 onShowFullscreenView?.invoke(view, callback)
@@ -439,6 +601,10 @@ class TabManager(
         }
 
         webViews[tabId] = wv
+        if (!tab.isStartPage && tab.url.isNotBlank()) {
+            client.currentPageUrl = tab.url
+            wv.loadUrl(tab.url)
+        }
         return wv
     }
 
@@ -466,6 +632,16 @@ class TabManager(
         }
         android.webkit.WebStorage.getInstance().deleteAllData()
         webViews.values.forEach { it.clearCache(true) }
+    }
+
+    private fun ensureRestoredTabLoaded(tab: BrowserTab) {
+        if (!tab.isStartPage && tab.url.isNotBlank() && !webViews.containsKey(tab.id)) {
+            getOrCreateWebView(tab.id)
+        }
+    }
+
+    private fun persistTabs() {
+        database.saveOpenTabsSnapshot(_tabs.value)
     }
 
     private fun destroyWebView(tabId: String) {

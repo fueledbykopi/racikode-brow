@@ -13,6 +13,64 @@ enum class TabGroupMode {
     PRIVATE
 }
 
+enum class SafariBarLayout(
+    val id: String,
+    val displayName: String,
+    val description: String
+) {
+    COMPACT("compact", "Compact", "iOS 26 floating Liquid Glass pill"),
+    BOTTOM("bottom", "Bottom", "Floating pill with bottom toolbar"),
+    TOP("top", "Top", "Address bar at top, controls at bottom");
+
+    companion object {
+        fun fromId(id: String?): SafariBarLayout {
+            return entries.firstOrNull { it.id == id } ?: COMPACT
+        }
+    }
+}
+
+data class TabGroup(
+    val id: String,
+    val name: String,
+    val isPrivate: Boolean = false,
+    val isDefault: Boolean = false,
+    val colorHex: Long = 0xFF007AFF,
+    val createdAt: Long = System.currentTimeMillis()
+) {
+    companion object {
+        const val DEFAULT_GROUP_ID = "default"
+        const val PRIVATE_GROUP_ID = "private"
+
+        val DefaultGroup = TabGroup(
+            id = DEFAULT_GROUP_ID,
+            name = "Tabs",
+            isPrivate = false,
+            isDefault = true,
+            colorHex = 0xFF007AFF,
+            createdAt = 0L
+        )
+
+        val PrivateGroup = TabGroup(
+            id = PRIVATE_GROUP_ID,
+            name = "Private",
+            isPrivate = true,
+            isDefault = false,
+            colorHex = 0xFF8E8E93,
+            createdAt = 1L
+        )
+
+        val PaletteColors = listOf(
+            0xFF007AFFL, // iOS Blue
+            0xFFAF52DEL, // iOS Purple
+            0xFFFF2D55L, // iOS Pink
+            0xFFFF9500L, // iOS Orange
+            0xFF34C759L, // iOS Green
+            0xFF5AC8FAL, // iOS Teal
+            0xFFD4AF37L  // Luxury Gold
+        )
+    }
+}
+
 enum class SearchEngine(
     val id: String,
     val displayName: String,
@@ -34,9 +92,11 @@ enum class SearchEngine(
 
 data class BrowserTab(
     val id: String,
+    val groupId: String = TabGroup.DEFAULT_GROUP_ID,
     val title: String = "Start Page",
     val url: String = "",
     val isPrivate: Boolean = false,
+    val isPinned: Boolean = false,
     val isLoading: Boolean = false,
     val progress: Int = 0,
     val canGoBack: Boolean = false,

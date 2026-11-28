@@ -5,9 +5,12 @@ import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import com.racikode.browser.adblock.SiteShieldSettings
+import com.racikode.browser.browser.BrowserTab
+import com.racikode.browser.browser.TabGroup
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import java.util.UUID
 
 data class BookmarkItem(
     val id: Long,
@@ -26,7 +29,7 @@ data class HistoryItem(
     val visitCount: Int
 )
 
-class BrowserDatabase(context: Context) : SQLiteOpenHelper(context, "racikode_browser.db", null, 1) {
+class BrowserDatabase(context: Context) : SQLiteOpenHelper(context, "racikode_browser.db", null, 2) {
 
     private val lock = Any()
 
@@ -35,6 +38,9 @@ class BrowserDatabase(context: Context) : SQLiteOpenHelper(context, "racikode_br
 
     private val _history = MutableStateFlow<List<HistoryItem>>(emptyList())
     val history: StateFlow<List<HistoryItem>> = _history.asStateFlow()
+
+    private val _tabGroups = MutableStateFlow<List<TabGroup>>(listOf(TabGroup.PrivateGroup, TabGroup.DefaultGroup))
+    val tabGroups: StateFlow<List<TabGroup>> = _tabGroups.asStateFlow()
 
     init {
         refreshFlows()
@@ -78,22 +84,52 @@ class BrowserDatabase(context: Context) : SQLiteOpenHelper(context, "racikode_br
             )
             """.trimIndent()
         )
-
+        createTabGroupTables(db)
         seedDefaultFavorites(db)
     }
 
-    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+        if (oldVersion < 2) {
+            createTabGroupTables(db)
+        }
+    }
+
+    private fun createTabGroupTables(db: SQLiteDatabase) {
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS tab_groups (
+                id TEXT PRIMARY KEY,
+                name TEXT NOT NULL,
+                color_hex INTEGER NOT NULL,
+                created_at INTEGER NOT NULL
+            )
+            """.trimIndent()
+        )
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS saved_tabs (
+                id TEXT PRIMARY KEY,
+                group_id TEXT NOT NULL,
+                title TEXT NOT NULL,
+                url TEXT NOT NULL,
+                is_pinned INTEGER NOT NULL DEFAULT 0,
+                is_start_page INTEGER NOT NULL DEFAULT 1,
+                position INTEGER NOT NULL DEFAULT 0
+            )
+            """.trimIndent()
+        )
+    }
 
     private fun seedDefaultFavorites(db: SQLiteDatabase) {
         val defaults = listOf(
+            "Apple" to "https://www.apple.com/",
             "Google" to "https://www.google.com/",
             "YouTube" to "https://m.youtube.com/",
             "GitHub" to "https://github.com/",
             "Wikipedia" to "https://en.wikipedia.org/",
-            "DuckDuckGo" to "https://duckduckgo.com/",
             "Reddit" to "https://www.reddit.com/",
             "X" to "https://x.com/",
-            "MDN Docs" to "https://developer.mozilla.org/"
+            "DuckDuckGo" to "https://duckduckgo.com/"
         )
         val now = System.currentTimeMillis()
         defaults.forEachIndexed { idx, (title, url) ->
@@ -112,8 +148,130 @@ class BrowserDatabase(context: Context) : SQLiteOpenHelper(context, "racikode_br
         synchronized(lock) {
             _bookmarks.value = queryBookmarks()
             _history.value = queryHistory(limit = 250)
+            _tabGroups.value = queryTabGroups()
         }
     }
+
+    // --- Tab Groups CRUD ---
+
+    fun createTabGroup(name: String, colorHex: Long): TabGroup {
+        val cleanName = name.trim().ifBlank { "Untitled Group" }
+        val group = TabGroup(
+            id = "grp_${UUID.randomUUID().toString().take(8)}",
+            name = cleanName,
+            isPrivate = false,
+            isDefault = false,
+            colorHex = colorHex,
+            createdAt = System.currentTimeMillis()
+        )
+        synchronized(lock) {
+            val values = ContentValues().apply {
+                put("id", group.id)
+                put("name", group.name)
+                put("color_hex", group.colorHex)
+                put("created_at", group.createdAt)
+            }
+            writableDatabase.insertWithOnConflict("tab_groups", null, values, SQLiteDatabase.CONFLICT_REPLACE)
+            _tabGroups.value = queryTabGroups()
+        }
+        return group
+    }
+
+    fun renameTabGroup(groupId: String, newName: String) {
+        val cleanName = newName.trim()
+        if (cleanName.isEmpty() || groupId == TabGroup.DEFAULT_GROUP_ID || groupId == TabGroup.PRIVATE_GROUP_ID) return
+        synchronized(lock) {
+            val values = ContentValues().apply { put("name", cleanName) }
+            writableDatabase.update("tab_groups", values, "id = ?", arrayOf(groupId))
+            _tabGroups.value = queryTabGroups()
+        }
+    }
+
+    fun deleteTabGroup(groupId: String) {
+        if (groupId == TabGroup.DEFAULT_GROUP_ID || groupId == TabGroup.PRIVATE_GROUP_ID) return
+        synchronized(lock) {
+            writableDatabase.delete("saved_tabs", "group_id = ?", arrayOf(groupId))
+            writableDatabase.delete("tab_groups", "id = ?", arrayOf(groupId))
+            _tabGroups.value = queryTabGroups()
+        }
+    }
+
+    fun saveOpenTabsSnapshot(tabs: List<BrowserTab>) {
+        synchronized(lock) {
+            val db = writableDatabase
+            db.beginTransaction()
+            try {
+                db.delete("saved_tabs", null, null)
+                val nonPrivate = tabs.filterNot { it.isPrivate }
+                nonPrivate.forEachIndexed { idx, tab ->
+                    val values = ContentValues().apply {
+                        put("id", tab.id)
+                        put("group_id", tab.groupId)
+                        put("title", tab.title)
+                        put("url", tab.url)
+                        put("is_pinned", if (tab.isPinned) 1 else 0)
+                        put("is_start_page", if (tab.isStartPage) 1 else 0)
+                        put("position", idx)
+                    }
+                    db.insertWithOnConflict("saved_tabs", null, values, SQLiteDatabase.CONFLICT_REPLACE)
+                }
+                db.setTransactionSuccessful()
+            } finally {
+                db.endTransaction()
+            }
+        }
+    }
+
+    fun loadSavedTabs(): List<BrowserTab> {
+        synchronized(lock) {
+            val out = ArrayList<BrowserTab>()
+            readableDatabase.rawQuery(
+                "SELECT id, group_id, title, url, is_pinned, is_start_page FROM saved_tabs ORDER BY position ASC",
+                null
+            ).use { cursor ->
+                while (cursor.moveToNext()) {
+                    val url = cursor.getString(3)
+                    val isStart = cursor.getInt(5) == 1 || url.isBlank()
+                    out.add(
+                        BrowserTab(
+                            id = cursor.getString(0),
+                            groupId = cursor.getString(1),
+                            title = cursor.getString(2),
+                            url = url,
+                            isPrivate = false,
+                            isPinned = cursor.getInt(4) == 1,
+                            isStartPage = isStart
+                        )
+                    )
+                }
+            }
+            return out
+        }
+    }
+
+    private fun queryTabGroups(): List<TabGroup> {
+        val custom = ArrayList<TabGroup>()
+        readableDatabase.rawQuery(
+            "SELECT id, name, color_hex, created_at FROM tab_groups ORDER BY created_at ASC",
+            null
+        ).use { cursor ->
+            while (cursor.moveToNext()) {
+                custom.add(
+                    TabGroup(
+                        id = cursor.getString(0),
+                        name = cursor.getString(1),
+                        isPrivate = false,
+                        isDefault = false,
+                        colorHex = cursor.getLong(2),
+                        createdAt = cursor.getLong(3)
+                    )
+                )
+            }
+        }
+        return listOf(TabGroup.PrivateGroup, TabGroup.DefaultGroup) + custom
+    }
+
+    // --- Bookmarks & History ---
 
     fun addOrUpdateBookmark(title: String, url: String, isFavorite: Boolean) {
         val cleanUrl = url.trim()

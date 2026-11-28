@@ -1,6 +1,7 @@
 package com.racikode.browser.data
 
 import android.content.Context
+import com.racikode.browser.browser.SafariBarLayout
 import com.racikode.browser.browser.SearchEngine
 import com.racikode.browser.ui.theme.BrowserThemeId
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -9,7 +10,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 
 data class BrowserPreferences(
-    val selectedTheme: BrowserThemeId = BrowserThemeId.DARK_AMOLED,
+    val selectedTheme: BrowserThemeId = BrowserThemeId.IOS_LIGHT,
+    val safariBarLayout: SafariBarLayout = SafariBarLayout.COMPACT,
     val searchEngine: SearchEngine = SearchEngine.GOOGLE,
     val shieldsEnabled: Boolean = true,
     val blockTrackers: Boolean = true,
@@ -40,7 +42,8 @@ class PreferencesManager(context: Context) {
 
     private fun load(): BrowserPreferences {
         return BrowserPreferences(
-            selectedTheme = BrowserThemeId.fromId(prefs.getString("selected_theme", BrowserThemeId.DARK_AMOLED.id)),
+            selectedTheme = BrowserThemeId.fromId(prefs.getString("selected_theme", BrowserThemeId.IOS_LIGHT.id)),
+            safariBarLayout = SafariBarLayout.fromId(prefs.getString("safari_bar_layout", SafariBarLayout.COMPACT.id)),
             searchEngine = SearchEngine.fromId(prefs.getString("search_engine", SearchEngine.GOOGLE.id)),
             shieldsEnabled = prefs.getBoolean("shields_enabled", true),
             blockTrackers = prefs.getBoolean("block_trackers", true),
@@ -66,6 +69,11 @@ class PreferencesManager(context: Context) {
     fun setTheme(theme: BrowserThemeId) {
         prefs.edit().putString("selected_theme", theme.id).apply()
         _state.update { it.copy(selectedTheme = theme) }
+    }
+
+    fun setSafariBarLayout(layout: SafariBarLayout) {
+        prefs.edit().putString("safari_bar_layout", layout.id).apply()
+        _state.update { it.copy(safariBarLayout = layout) }
     }
 
     fun setSearchEngine(engine: SearchEngine) {
