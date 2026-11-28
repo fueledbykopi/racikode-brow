@@ -1,0 +1,165 @@
+package com.racikode.browser.browser
+
+import android.graphics.Bitmap
+import android.net.Uri
+import android.os.Message
+import android.view.View
+import android.webkit.GeolocationPermissions
+import android.webkit.JsPromptResult
+import android.webkit.JsResult
+import android.webkit.PermissionRequest
+import android.webkit.ValueCallback
+import android.webkit.WebChromeClient
+import android.webkit.WebView
+import com.racikode.browser.adblock.AdBlockEngine
+
+class RacikodeWebChromeClient(
+    private val tabId: String,
+    private val adBlockEngine: AdBlockEngine,
+    private val currentUrlProvider: () -> String,
+    private val onProgressChangedCallback: (Int) -> Unit,
+    private val onTitleChangedCallback: (String) -> Unit,
+    private val onFaviconChangedCallback: (Bitmap?) -> Unit,
+    private val onOpenNewTabUrl: (String) -> Unit,
+    private val onShowCustomViewCallback: (View, CustomViewCallback) -> Unit,
+    private val onHideCustomViewCallback: () -> Unit,
+    private val onShowFileChooserCallback: (ValueCallback<Array<Uri>>, FileChooserParams) -> Boolean,
+    private val onDialogRequest: (WebDialogRequest) -> Unit
+) : WebChromeClient() {
+
+    override fun onProgressChanged(view: WebView?, newProgress: Int) {
+        onProgressChangedCallback(newProgress)
+    }
+
+    override fun onReceivedTitle(view: WebView?, title: String?) {
+        if (!title.isNullOrBlank()) {
+            onTitleChangedCallback(title)
+        }
+    }
+
+    override fun onReceivedIcon(view: WebView?, icon: Bitmap?) {
+        onFaviconChangedCallback(icon)
+    }
+
+    override fun onCreateWindow(
+        view: WebView?,
+        isDialog: Boolean,
+        isUserGesture: Boolean,
+        resultMsg: Message?
+    ): Boolean {
+        if (!isUserGesture) {
+            adBlockEngine.recordBlocked(tabId, "popup://blocked", currentUrlProvider(), "Auto-Popup Blocked")
+            return false
+        }
+        val hit = view?.hitTestResult
+        val targetUrl = hit?.extra
+        if (!targetUrl.isNullOrBlank()) {
+            if (adBlockEngine.isPopupOrAdRedirect(targetUrl, currentUrlProvider())) {
+                adBlockEngine.recordBlocked(tabId, targetUrl, currentUrlProvider(), "Ad Popup Blocked")
+                return false
+            }
+            onOpenNewTabUrl(targetUrl)
+            return true
+        }
+
+        // Resolve window.open URL via lightweight transport WebView
+        val ctx = view?.context ?: return false
+        val transportWebView = WebView(ctx)
+        transportWebView.webViewClient = object : android.webkit.WebViewClient() {
+            override fun shouldOverrideUrlLoading(v: WebView, req: android.webkit.WebResourceRequest): Boolean {
+                val url = req.url.toString()
+                if (adBlockEngine.isPopupOrAdRedirect(url, currentUrlProvider())) {
+                    adBlockEngine.recordBlocked(tabId, url, currentUrlProvider(), "Ad Popup Blocked")
+                } else {
+                    onOpenNewTabUrl(url)
+                }
+                transportWebView.destroy()
+                return true
+            }
+        }
+        val transport = resultMsg?.obj as? WebView.WebViewTransport ?: return false
+        transport.webView = transportWebView
+        resultMsg.sendToTarget()
+        return true
+    }
+
+    override fun onShowCustomView(view: View?, callback: CustomViewCallback?) {
+        if (view != null && callback != null) {
+            onShowCustomViewCallback(view, callback)
+        }
+    }
+
+    override fun onHideCustomView() {
+        onHideCustomViewCallback()
+    }
+
+    override fun onShowFileChooser(
+        webView: WebView?,
+        filePathCallback: ValueCallback<Array<Uri>>?,
+        fileChooserParams: FileChooserParams?
+    ): Boolean {
+        if (filePathCallback == null || fileChooserParams == null) return false
+        return onShowFileChooserCallback(filePathCallback, fileChooserParams)
+    }
+
+    override fun onPermissionRequest(request: PermissionRequest?) {
+        if (request == null) return
+        val origin = request.origin?.toString().orEmpty()
+        onDialogRequest(
+            WebDialogRequest.WebPermission(
+                origin = origin,
+                resources = request.resources.toList(),
+                request = request
+            )
+        )
+    }
+
+    override fun onGeolocationPermissionsShowPrompt(
+        origin: String?,
+        callback: GeolocationPermissions.Callback?
+    ) {
+        if (origin == null || callback == null) return
+        onDialogRequest(WebDialogRequest.GeolocationPrompt(origin, callback))
+    }
+
+    override fun onJsAlert(
+        view: WebView?,
+        url: String?,
+        message: String?,
+        result: JsResult?
+    ): Boolean {
+        if (result == null) return false
+        onDialogRequest(WebDialogRequest.JsAlert(url.orEmpty(), message.orEmpty(), result))
+        return true
+    }
+
+    override fun onJsConfirm(
+        view: WebView?,
+        url: String?,
+        message: String?,
+        result: JsResult?
+    ): Boolean {
+        if (result == null) return false
+        onDialogRequest(WebDialogRequest.JsConfirm(url.orEmpty(), message.orEmpty(), result))
+        return true
+    }
+
+    override fun onJsPrompt(
+        view: WebView?,
+        url: String?,
+        message: String?,
+        defaultValue: String?,
+        result: JsPromptResult?
+    ): Boolean {
+        if (result == null) return false
+        onDialogRequest(
+            WebDialogRequest.JsPrompt(
+                url = url.orEmpty(),
+                message = message.orEmpty(),
+                defaultValue = defaultValue.orEmpty(),
+                result = result
+            )
+        )
+        return true
+    }
+}

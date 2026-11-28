@@ -1,0 +1,213 @@
+package com.racikode.browser.browser
+
+import android.annotation.SuppressLint
+import android.content.Context
+import android.graphics.Color
+import android.view.View
+import android.view.ViewGroup
+import android.webkit.CookieManager
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
+import android.webkit.WebSettings
+import android.webkit.WebView
+import androidx.webkit.ServiceWorkerClientCompat
+import androidx.webkit.ServiceWorkerControllerCompat
+import androidx.webkit.WebSettingsCompat
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
+import com.racikode.browser.adblock.AdBlockEngine
+import com.racikode.browser.adblock.ResourceType
+import com.racikode.browser.adblock.WebScripts
+import com.racikode.browser.data.BrowserPreferences
+import com.racikode.browser.download.AdvancedDownloadEngine
+import com.racikode.browser.download.DownloadChunkPlanner
+import com.racikode.browser.download.PendingDownloadRequest
+import java.io.ByteArrayInputStream
+
+object WebViewFactory {
+
+    private var serviceWorkerHooked = false
+
+    const val MOBILE_USER_AGENT =
+        "Mozilla/5.0 (Linux; Android 15; Pixel 9 Pro) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
+
+    const val DESKTOP_USER_AGENT =
+        "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+
+    fun initServiceWorkerAdBlock(
+        adBlockEngine: AdBlockEngine,
+        preferencesProvider: () -> BrowserPreferences
+    ) {
+        if (serviceWorkerHooked) return
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.SERVICE_WORKER_BASIC_USAGE)) {
+            runCatching {
+                ServiceWorkerControllerCompat.getInstance().setServiceWorkerClient(
+                    object : ServiceWorkerClientCompat() {
+                        override fun shouldInterceptRequest(request: WebResourceRequest): WebResourceResponse? {
+                            val prefs = preferencesProvider()
+                            if (!prefs.shieldsEnabled) return null
+                            val decision = adBlockEngine.shouldBlock(
+                                requestUrl = request.url.toString(),
+                                pageUrl = null,
+                                resourceType = ResourceType.SCRIPT,
+                                globalShieldsEnabled = true
+                            )
+                            if (decision.shouldBlock) {
+                                adBlockEngine.recordBlocked("sw", request.url.toString(), null, decision.reason)
+                                return emptyBlockedResponse()
+                            }
+                            return null
+                        }
+                    }
+                )
+                serviceWorkerHooked = true
+            }
+        }
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    fun createWebView(
+        context: Context,
+        isPrivate: Boolean,
+        desktopMode: Boolean,
+        prefs: BrowserPreferences,
+        downloadEngine: AdvancedDownloadEngine,
+        webViewClient: RacikodeWebViewClient,
+        webChromeClient: RacikodeWebChromeClient,
+        onPendingDownload: (PendingDownloadRequest) -> Unit,
+        onScrollChanged: (deltaY: Int, scrollY: Int) -> Unit,
+        onLongPressContext: (WebDialogRequest.LinkContextMenu) -> Unit
+    ): WebView {
+        val webView = WebView(context).apply {
+            layoutParams = ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+            setBackgroundColor(Color.BLACK)
+            setLayerType(View.LAYER_TYPE_HARDWARE, null)
+            isVerticalScrollBarEnabled = true
+            isHorizontalScrollBarEnabled = false
+            overScrollMode = View.OVER_SCROLL_ALWAYS
+        }
+
+        configureSettings(webView, desktopMode, prefs, isPrivate)
+
+        webView.addJavascriptInterface(BlobDownloadBridge(downloadEngine), "RacikodeBlobBridge")
+        webView.webViewClient = webViewClient
+        webView.webChromeClient = webChromeClient
+
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
+            runCatching {
+                val baseScript = WebScripts.buildShieldsScript(
+                    cosmeticCss = "",
+                    enableCosmetic = false,
+                    enableAntiAdblock = prefs.shieldsEnabled,
+                    enableAntiFingerprint = prefs.shieldsEnabled && prefs.antiFingerprinting,
+                    enableYoutubeAdSkip = prefs.shieldsEnabled,
+                    forceDarkCss = false
+                )
+                WebViewCompat.addDocumentStartJavaScript(webView, baseScript, setOf("*"))
+            }
+        }
+
+        webView.setDownloadListener { url, userAgent, contentDisposition, mimetype, contentLength ->
+            if (url.startsWith("data:", ignoreCase = true)) {
+                val name = DownloadChunkPlanner.resolveFileName(url, contentDisposition, mimetype)
+                downloadEngine.saveBase64Data(url, name, mimetype)
+                return@setDownloadListener
+            }
+            val fileName = DownloadChunkPlanner.resolveFileName(url, contentDisposition, mimetype)
+            onPendingDownload(
+                PendingDownloadRequest(
+                    url = url,
+                    suggestedFileName = fileName,
+                    mimeType = mimetype.ifBlank { "application/octet-stream" },
+                    contentLength = contentLength,
+                    userAgent = userAgent.ifBlank { webView.settings.userAgentString },
+                    referer = webView.url.orEmpty()
+                )
+            )
+        }
+
+        webView.setOnScrollChangeListener { _, _, scrollY, _, oldScrollY ->
+            onScrollChanged(scrollY - oldScrollY, scrollY)
+        }
+
+        webView.setOnLongClickListener {
+            val hit = webView.hitTestResult
+            when (hit.type) {
+                WebView.HitTestResult.SRC_ANCHOR_TYPE,
+                WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE,
+                WebView.HitTestResult.IMAGE_TYPE -> {
+                    val extra = hit.extra
+                    if (!extra.isNullOrBlank()) {
+                        onLongPressContext(
+                            WebDialogRequest.LinkContextMenu(
+                                url = if (hit.type != WebView.HitTestResult.IMAGE_TYPE) extra else null,
+                                imageUrl = if (hit.type != WebView.HitTestResult.SRC_ANCHOR_TYPE) extra else null,
+                                title = webView.title
+                            )
+                        )
+                        return@setOnLongClickListener true
+                    }
+                }
+            }
+            false
+        }
+
+        return webView
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    fun configureSettings(
+        webView: WebView,
+        desktopMode: Boolean,
+        prefs: BrowserPreferences,
+        isPrivate: Boolean
+    ) {
+        val settings = webView.settings
+        settings.javaScriptEnabled = true
+        settings.domStorageEnabled = true
+        settings.databaseEnabled = !isPrivate
+        settings.loadsImagesAutomatically = true
+        settings.mediaPlaybackRequiresUserGesture = false
+        settings.allowFileAccess = true
+        settings.allowContentAccess = true
+        settings.useWideViewPort = true
+        settings.loadWithOverviewMode = true
+        settings.setSupportZoom(true)
+        settings.builtInZoomControls = true
+        settings.displayZoomControls = false
+        settings.setSupportMultipleWindows(true)
+        settings.javaScriptCanOpenWindowsAutomatically = false
+        settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+        settings.cacheMode = if (isPrivate) WebSettings.LOAD_NO_CACHE else WebSettings.LOAD_DEFAULT
+        settings.textZoom = prefs.textZoom
+        settings.safeBrowsingEnabled = true
+        settings.userAgentString = if (desktopMode) DESKTOP_USER_AGENT else MOBILE_USER_AGENT
+
+        val cookieManager = CookieManager.getInstance()
+        cookieManager.setAcceptCookie(true)
+        cookieManager.setAcceptThirdPartyCookies(webView, !prefs.blockThirdPartyCookies && !isPrivate)
+
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.ALGORITHMIC_DARKENING)) {
+            runCatching {
+                WebSettingsCompat.setAlgorithmicDarkeningAllowed(settings, prefs.forceDarkWeb)
+            }
+        }
+    }
+
+    fun emptyBlockedResponse(): WebResourceResponse {
+        return WebResourceResponse(
+            "text/plain",
+            "UTF-8",
+            200,
+            "OK",
+            mapOf(
+                "Access-Control-Allow-Origin" to "*",
+                "Cache-Control" to "no-store"
+            ),
+            ByteArrayInputStream(ByteArray(0))
+        )
+    }
+}

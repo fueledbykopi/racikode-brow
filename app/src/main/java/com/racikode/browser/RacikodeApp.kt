@@ -1,0 +1,57 @@
+package com.racikode.browser
+
+import android.app.Application
+import com.racikode.browser.adblock.AdBlockEngine
+import com.racikode.browser.adblock.FilterListUpdater
+import com.racikode.browser.browser.TabManager
+import com.racikode.browser.data.BrowserDatabase
+import com.racikode.browser.data.PreferencesManager
+import com.racikode.browser.download.AdvancedDownloadEngine
+
+class RacikodeApp : Application() {
+
+    lateinit var preferencesManager: PreferencesManager
+        private set
+
+    lateinit var browserDatabase: BrowserDatabase
+        private set
+
+    lateinit var adBlockEngine: AdBlockEngine
+        private set
+
+    lateinit var filterListUpdater: FilterListUpdater
+        private set
+
+    lateinit var downloadEngine: AdvancedDownloadEngine
+        private set
+
+    lateinit var tabManager: TabManager
+        private set
+
+    override fun onCreate() {
+        super.onCreate()
+        preferencesManager = PreferencesManager(this)
+        browserDatabase = BrowserDatabase(this)
+
+        val initialPrefs = preferencesManager.state.value
+        adBlockEngine = AdBlockEngine(
+            initialTotalBlocked = initialPrefs.totalBlockedCount,
+            initialBytesSaved = initialPrefs.totalBytesSaved,
+            initialHttpsUpgrades = initialPrefs.httpsUpgradesCount,
+            onStatsPersisted = { total, bytes, upgrades ->
+                preferencesManager.persistAdBlockStats(total, bytes, upgrades)
+            }
+        )
+        adBlockEngine.initializeFromContext(this)
+
+        filterListUpdater = FilterListUpdater(this, adBlockEngine)
+        downloadEngine = AdvancedDownloadEngine(this, preferencesManager)
+        tabManager = TabManager(
+            context = this,
+            preferences = preferencesManager,
+            database = browserDatabase,
+            adBlockEngine = adBlockEngine,
+            downloadEngine = downloadEngine
+        )
+    }
+}
