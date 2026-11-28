@@ -4,6 +4,7 @@ import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
@@ -11,10 +12,12 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -23,16 +26,25 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.racikode.browser.ui.theme.LocalBrowserTheme
 
 /**
- * Authentic iOS 26 Liquid Glass container with translucent refractive fill,
- * top-to-bottom specular highlight rim, and floating ambient depth.
+ * Apple iOS 26 Liquid Glass lens surface:
+ * - Translucent frosted glass core with multi-stop chromatic depth
+ * - Curved upper inner lens specular highlight (creates authentic 3D liquid volume)
+ * - Prismatic hairline rim (bright luminous top arc, subtle mid sides, gentle bottom caustics)
+ * - Soft floating ambient shadow
  */
 @Composable
 fun LiquidGlassContainer(
@@ -40,66 +52,72 @@ fun LiquidGlassContainer(
     shape: Shape = RoundedCornerShape(50),
     isPrivate: Boolean = false,
     tintOverride: Color? = null,
-    elevation: Dp = 14.dp,
+    elevation: Dp = 16.dp,
     content: @Composable BoxScope.() -> Unit
 ) {
     val theme = LocalBrowserTheme.current
-    val baseFill = tintOverride ?: if (isPrivate) {
-        theme.privatePill.copy(alpha = 0.86f)
-    } else if (theme.isDark) {
-        theme.glassPill.copy(alpha = 0.80f)
-    } else {
-        Color(0xD9FFFFFF)
+    val darkGlass = theme.isDark || isPrivate
+
+    val baseFill = tintOverride ?: when {
+        isPrivate -> Color(0xBD1B1A24)
+        theme.isDark -> theme.glassPill.copy(alpha = 0.72f)
+        else -> Color(0xC9F9FBFF)
     }
 
-    val specularTop = if (theme.isDark || isPrivate) {
-        Color.White.copy(alpha = 0.30f)
+    val rimBrush = if (darkGlass) {
+        Brush.verticalGradient(
+            0.0f to Color.White.copy(alpha = 0.44f),
+            0.22f to theme.secondaryAccent.copy(alpha = 0.22f),
+            0.55f to theme.glassBorder.copy(alpha = 0.20f),
+            0.85f to Color.White.copy(alpha = 0.14f),
+            1.0f to Color.White.copy(alpha = 0.28f)
+        )
     } else {
-        Color.White.copy(alpha = 0.92f)
+        Brush.verticalGradient(
+            0.0f to Color.White.copy(alpha = 0.98f),
+            0.25f to Color(0x99E0ECFF),
+            0.55f to Color(0x3894A3B8),
+            0.85f to Color(0x55FFFFFF),
+            1.0f to Color(0x99FFFFFF)
+        )
     }
-    val specularBottom = if (theme.isDark || isPrivate) {
-        theme.glassBorder.copy(alpha = 0.45f)
+
+    val innerLensSheen = if (darkGlass) {
+        Brush.verticalGradient(
+            0.0f to Color.White.copy(alpha = 0.17f),
+            0.42f to Color.White.copy(alpha = 0.04f),
+            0.60f to Color.Transparent,
+            1.0f to theme.primaryAccent.copy(alpha = 0.08f)
+        )
     } else {
-        Color(0x388A9AB0)
+        Brush.verticalGradient(
+            0.0f to Color.White.copy(alpha = 0.62f),
+            0.40f to Color.White.copy(alpha = 0.14f),
+            0.65f to Color(0x080A84FF),
+            1.0f to Color(0x140F172A)
+        )
     }
 
     Surface(
         modifier = modifier.shadow(
             elevation = elevation,
             shape = shape,
-            ambientColor = if (theme.isDark) Color.Black.copy(alpha = 0.65f) else Color(0x2A0F172A),
-            spotColor = if (theme.isDark) Color.Black.copy(alpha = 0.72f) else Color(0x300F172A)
+            ambientColor = if (darkGlass) Color.Black.copy(alpha = 0.75f) else Color(0x280B192C),
+            spotColor = if (darkGlass) Color.Black.copy(alpha = 0.80f) else Color(0x330B192C)
         ),
         shape = shape,
         color = baseFill,
-        border = BorderStroke(
-            width = 1.dp,
-            brush = Brush.verticalGradient(
-                colors = listOf(
-                    specularTop,
-                    theme.glassBorder.copy(alpha = 0.25f),
-                    specularBottom
-                )
-            )
-        )
+        border = BorderStroke(width = 1.15.dp, brush = rimBrush)
     ) {
         Box(
-            modifier = Modifier.background(
-                Brush.verticalGradient(
-                    colors = listOf(
-                        Color.White.copy(alpha = if (theme.isDark || isPrivate) 0.11f else 0.34f),
-                        Color.Transparent,
-                        Color.Black.copy(alpha = if (theme.isDark || isPrivate) 0.12f else 0.03f)
-                    )
-                )
-            ),
+            modifier = Modifier.background(innerLensSheen),
             content = content
         )
     }
 }
 
 /**
- * Iconic iOS 26 detached circular Liquid Glass button (used for ‹ Back, ••• More, +, ✓ Done).
+ * Iconic iOS 26 detached circular Liquid Glass orb button with tactile bouncy press physics.
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -108,7 +126,7 @@ fun LiquidGlassCircleButton(
     modifier: Modifier = Modifier,
     onLongClick: (() -> Unit)? = null,
     enabled: Boolean = true,
-    size: Dp = 46.dp,
+    size: Dp = 44.dp,
     isPrivate: Boolean = false,
     accentFill: Color? = null,
     content: @Composable BoxScope.() -> Unit
@@ -116,12 +134,12 @@ fun LiquidGlassCircleButton(
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()
     val scale by animateFloatAsState(
-        targetValue = if (pressed && enabled) 0.90f else 1f,
+        targetValue = if (pressed && enabled) 0.89f else 1f,
         animationSpec = spring(
             dampingRatio = Spring.DampingRatioMediumBouncy,
             stiffness = Spring.StiffnessMedium
         ),
-        label = "glass_circle_scale"
+        label = "glass_orb_scale"
     )
 
     LiquidGlassContainer(
@@ -131,7 +149,7 @@ fun LiquidGlassCircleButton(
         shape = CircleShape,
         isPrivate = isPrivate,
         tintOverride = accentFill,
-        elevation = 12.dp
+        elevation = 14.dp
     ) {
         Box(
             modifier = Modifier
@@ -147,5 +165,59 @@ fun LiquidGlassCircleButton(
             contentAlignment = Alignment.Center,
             content = content
         )
+    }
+}
+
+/**
+ * Authentic Apple Safari overlapping-squares Tab Switcher glyph with live tab count
+ * and optional Tab Group color ring accent.
+ */
+@Composable
+fun SafariTabsGlyph(
+    tabCount: Int,
+    color: Color,
+    groupAccentColor: Color? = null,
+    modifier: Modifier = Modifier
+) {
+    Box(
+        modifier = modifier.size(22.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val strokePx = 1.7.dp.toPx()
+            val radiusPx = 4.2.dp.toPx()
+            val backSize = Size(size.width * 0.68f, size.height * 0.68f)
+            val frontSize = Size(size.width * 0.72f, size.height * 0.72f)
+
+            // Back overlapping Safari square (top-right offset)
+            drawRoundRect(
+                color = (groupAccentColor ?: color).copy(alpha = 0.58f),
+                topLeft = Offset(size.width - backSize.width - 1f, 1f),
+                size = backSize,
+                cornerRadius = CornerRadius(radiusPx, radiusPx),
+                style = Stroke(width = strokePx)
+            )
+            // Front primary Safari square (bottom-left, 15.dp x 15.dp)
+            drawRoundRect(
+                color = color,
+                topLeft = Offset(1f, size.height - frontSize.height - 1f),
+                size = frontSize,
+                cornerRadius = CornerRadius(radiusPx, radiusPx),
+                style = Stroke(width = strokePx)
+            )
+        }
+        Box(
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .size(16.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = if (tabCount > 99) "99" else tabCount.toString(),
+                color = color,
+                fontSize = 9.sp,
+                fontWeight = FontWeight.Bold
+            )
+        }
     }
 }

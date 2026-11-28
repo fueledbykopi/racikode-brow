@@ -62,18 +62,26 @@ object WebScripts {
 
     /**
      * Live toggleable Smart Force Dark Mode script.
-     * - Automatically detects if the page already uses a native dark theme (low background luminance)
-     *   so already-dark websites never get double-inverted into white!
-     * - Re-evaluates smoothly on DOMContentLoaded and removes itself cleanly when toggled OFF.
+     * - Dedicated Native Dark Theme engine for YouTube (m.youtube.com & youtube.com):
+     *   sets official YouTube dark PREF cookie + dark CSS variables & surface overrides immediately
+     *   so YouTube turns crisp true dark with zero thumbnail/video inversion!
+     * - Smart luminance-aware Force Dark Mode for all other websites (treats transparent default canvas
+     *   as light white, skips already-dark websites, preserves natural photo/video colors, survives SPA navigation).
      */
     fun buildForceDarkScript(enabled: Boolean): String {
         if (!enabled) {
             return """
                 try {
-                  const old = document.getElementById('bg-force-dark-style');
-                  if (old) old.remove();
+                  ['bg-force-dark-style', 'bg-yt-dark-style'].forEach(id => {
+                    const el = document.getElementById(id);
+                    if (el) el.remove();
+                  });
                   if (document.documentElement) {
                     document.documentElement.removeAttribute('data-bg-dark');
+                    if (location.hostname.includes('youtube.com')) {
+                      document.documentElement.removeAttribute('dark');
+                      document.cookie = 'PREF=f6=80000; path=/; domain=.youtube.com; max-age=31536000; SameSite=Lax';
+                    }
                   }
                 } catch (_) {}
             """.trimIndent()
@@ -81,45 +89,109 @@ object WebScripts {
 
         return """
             try {
-              const applyBgDark = () => {
-                const root = document.documentElement;
-                if (!root) return;
-                const parseRgb = (c) => {
-                  if (!c || c === 'transparent' || c === 'rgba(0, 0, 0, 0)') return null;
-                  const m = c.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*([\d.]+))?\)/);
-                  if (!m) return null;
-                  if (m[4] !== undefined && parseFloat(m[4]) < 0.15) return null;
-                  return [parseInt(m[1], 10), parseInt(m[2], 10), parseInt(m[3], 10)];
+              const isYoutube = location.hostname.includes('youtube.com');
+              if (isYoutube) {
+                const applyYtDark = () => {
+                  const root = document.documentElement;
+                  if (!root) return;
+                  root.setAttribute('dark', '');
+                  root.setAttribute('darker-dark-theme', '');
+                  root.style.colorScheme = 'dark';
+                  document.cookie = 'PREF=f6=400; path=/; domain=.youtube.com; max-age=31536000; SameSite=Lax';
+                  let st = document.getElementById('bg-yt-dark-style');
+                  if (!st) {
+                    st = document.createElement('style');
+                    st.id = 'bg-yt-dark-style';
+                    st.type = 'text/css';
+                    st.textContent = [
+                      ':root, html, body, ytm-app, ytd-app {',
+                      '  color-scheme: dark !important;',
+                      '  --yt-spec-base-background: #0f0f0f !important;',
+                      '  --yt-spec-raised-background: #181818 !important;',
+                      '  --yt-spec-menu-background: #212121 !important;',
+                      '  --yt-spec-inverted-background: #f1f1f1 !important;',
+                      '  --yt-spec-additive-background: rgba(255,255,255,0.1) !important;',
+                      '  --yt-spec-outline: rgba(255,255,255,0.18) !important;',
+                      '  --yt-spec-text-primary: #f1f1f1 !important;',
+                      '  --yt-spec-text-secondary: #aaaaaa !important;',
+                      '  --yt-spec-text-disabled: #717171 !important;',
+                      '  --yt-spec-icon-active-other: #f1f1f1 !important;',
+                      '  --yt-spec-icon-inactive: #aaaaaa !important;',
+                      '  --yt-spec-general-background-a: #0f0f0f !important;',
+                      '  --yt-spec-general-background-b: #181818 !important;',
+                      '  --yt-spec-brand-background-primary: #181818 !important;',
+                      '  --yt-spec-brand-background-solid: #181818 !important;',
+                      '  background-color: #0f0f0f !important;',
+                      '  color: #f1f1f1 !important;',
+                      '}',
+                      'ytm-mobile-topbar-renderer, .mobile-topbar-header, ytm-pivot-bar-renderer, ytm-chip-cloud-renderer, .chip-bar, ytm-section-list-renderer, ytm-single-column-watch-next-results-renderer, ytm-item-section-renderer, ytm-slim-video-metadata-section-renderer, ytm-comment-section-renderer, ytm-engagement-panel-section-list-renderer, .engagement-panel-container, ytm-search-box, header {',
+                      '  background-color: #0f0f0f !important;',
+                      '  color: #f1f1f1 !important;',
+                      '}',
+                      'ytm-pivot-bar-renderer, .mobile-topbar-header { border-color: rgba(255,255,255,0.1) !important; }',
+                      'ytm-chip-cloud-chip-renderer .chip-container, .yt-spec-button-shape-next--mono.yt-spec-button-shape-next--tonal {',
+                      '  background-color: #272727 !important;',
+                      '  color: #f1f1f1 !important;',
+                      '}',
+                      'ytm-chip-cloud-chip-renderer[chip-style="STYLE_HOME_FILTER"][aria-selected="true"] .chip-container {',
+                      '  background-color: #f1f1f1 !important;',
+                      '  color: #0f0f0f !important;',
+                      '}',
+                      'a, h1, h2, h3, h4, .media-item-headline, .slim-video-information-title, .yt-core-attributed-string { color: #f1f1f1 !important; }',
+                      '.subhead, .media-item-metadata, .ytm-badge-and-byline-item-byline, .comment-header { color: #aaaaaa !important; }',
+                      'ytm-mobile-topbar-renderer svg, ytm-pivot-bar-renderer svg, button svg { fill: currentColor !important; }'
+                    ].join('\n');
+                    (document.head || root).appendChild(st);
+                  }
                 };
-                const lum = (rgb) => 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2];
-                const bodyBg = document.body ? parseRgb(getComputedStyle(document.body).backgroundColor) : null;
-                const htmlBg = parseRgb(getComputedStyle(root).backgroundColor);
-                const detected = bodyBg || htmlBg;
-                // Skip inversion if website is already natively dark
-                if (detected && lum(detected) < 68) {
-                  const existing = document.getElementById('bg-force-dark-style');
-                  if (existing) existing.remove();
-                  return;
+                applyYtDark();
+                if (document.readyState === 'loading') {
+                  document.addEventListener('DOMContentLoaded', applyYtDark, { once: true });
                 }
-                let style = document.getElementById('bg-force-dark-style');
-                if (!style) {
-                  style = document.createElement('style');
-                  style.id = 'bg-force-dark-style';
-                  style.type = 'text/css';
-                  style.textContent = [
-                    'html[data-bg-dark="1"] { color-scheme: dark !important; background-color: #0e0f12 !important; filter: invert(0.92) hue-rotate(180deg) contrast(0.96) !important; }',
-                    'html[data-bg-dark="1"] img, html[data-bg-dark="1"] video, html[data-bg-dark="1"] picture, html[data-bg-dark="1"] canvas, html[data-bg-dark="1"] iframe, html[data-bg-dark="1"] [style*="background-image"] { filter: invert(1) hue-rotate(180deg) !important; }',
-                    'html[data-bg-dark="1"] img[src$=".svg"] { filter: invert(0) !important; }'
-                  ].join('\n');
-                  (document.head || root).appendChild(style);
+                setTimeout(applyYtDark, 300);
+                setTimeout(applyYtDark, 1000);
+              } else {
+                const applyBgDark = () => {
+                  const root = document.documentElement;
+                  if (!root) return;
+                  const parseRgb = (c) => {
+                    if (!c || c === 'transparent' || c === 'rgba(0, 0, 0, 0)') return null;
+                    const m = c.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*([\d.]+))?\)/);
+                    if (!m) return null;
+                    if (m[4] !== undefined && parseFloat(m[4]) < 0.15) return null;
+                    return [parseInt(m[1], 10), parseInt(m[2], 10), parseInt(m[3], 10)];
+                  };
+                  const lum = (rgb) => 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2];
+                  const bodyBg = document.body ? parseRgb(getComputedStyle(document.body).backgroundColor) : null;
+                  const htmlBg = parseRgb(getComputedStyle(root).backgroundColor);
+                  // Browser default canvas is pure white [255,255,255] when transparent
+                  const detected = bodyBg || htmlBg || [255, 255, 255];
+                  if (lum(detected) < 68) {
+                    const existing = document.getElementById('bg-force-dark-style');
+                    if (existing) existing.remove();
+                    root.removeAttribute('data-bg-dark');
+                    return;
+                  }
+                  let style = document.getElementById('bg-force-dark-style');
+                  if (!style) {
+                    style = document.createElement('style');
+                    style.id = 'bg-force-dark-style';
+                    style.type = 'text/css';
+                    style.textContent = [
+                      'html[data-bg-dark="1"] { color-scheme: dark !important; background-color: #0e0f12 !important; filter: invert(0.92) hue-rotate(180deg) contrast(0.96) !important; }',
+                      'html[data-bg-dark="1"] img, html[data-bg-dark="1"] video, html[data-bg-dark="1"] picture, html[data-bg-dark="1"] canvas, html[data-bg-dark="1"] iframe, html[data-bg-dark="1"] [style*="background-image"] { filter: invert(1) hue-rotate(180deg) !important; }',
+                      'html[data-bg-dark="1"] img[src$=".svg"] { filter: invert(0) !important; }'
+                    ].join('\n');
+                    (document.head || root).appendChild(style);
+                  }
+                  root.setAttribute('data-bg-dark', '1');
+                };
+                applyBgDark();
+                if (document.readyState === 'loading') {
+                  document.addEventListener('DOMContentLoaded', applyBgDark, { once: true });
                 }
-                root.setAttribute('data-bg-dark', '1');
-              };
-              applyBgDark();
-              if (document.readyState === 'loading') {
-                document.addEventListener('DOMContentLoaded', applyBgDark, { once: true });
+                setTimeout(applyBgDark, 450);
               }
-              setTimeout(applyBgDark, 450);
             } catch (_) {}
         """.trimIndent()
     }

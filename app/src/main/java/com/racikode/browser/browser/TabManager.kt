@@ -431,6 +431,7 @@ class TabManager(
 
     fun applyPreferencesToActiveWebViews() {
         val prefs = preferences.state.value
+        WebViewFactory.syncYoutubeDarkCookie(prefs.forceDarkWeb)
         val forceDarkJs = WebScripts.buildForceDarkScript(prefs.forceDarkWeb)
         _tabs.value.forEach { tab ->
             webViews[tab.id]?.let { wv ->

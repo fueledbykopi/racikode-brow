@@ -185,6 +185,9 @@ object WebViewFactory {
         val cookieManager = CookieManager.getInstance()
         cookieManager.setAcceptCookie(true)
         cookieManager.setAcceptThirdPartyCookies(webView, !prefs.blockThirdPartyCookies && !isPrivate)
+        if (!isPrivate) {
+            syncYoutubeDarkCookie(prefs.forceDarkWeb)
+        }
 
         // Disable OEM algorithmic darkening to prevent double-inversion;
         // BrowserGuweh's luminance-aware Dark Reader engine in WebScripts handles all Android 9-15+ pages cleanly.
@@ -192,6 +195,17 @@ object WebViewFactory {
             runCatching {
                 WebSettingsCompat.setAlgorithmicDarkeningAllowed(settings, false)
             }
+        }
+    }
+
+    fun syncYoutubeDarkCookie(forceDarkWeb: Boolean) {
+        runCatching {
+            val cm = CookieManager.getInstance()
+            val prefVal = if (forceDarkWeb) "PREF=f6=400; Path=/; Domain=.youtube.com; SameSite=Lax"
+            else "PREF=f6=80000; Path=/; Domain=.youtube.com; SameSite=Lax"
+            cm.setCookie("https://m.youtube.com", prefVal)
+            cm.setCookie("https://www.youtube.com", prefVal)
+            cm.flush()
         }
     }
 

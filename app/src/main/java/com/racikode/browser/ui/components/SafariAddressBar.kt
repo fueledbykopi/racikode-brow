@@ -9,10 +9,8 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectDragGestures
@@ -71,6 +69,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -91,10 +90,10 @@ import kotlin.math.roundToInt
 
 /**
  * Authentic iOS 26 Safari Liquid Glass Address & Navigation Bar.
- * Supports all 3 official iOS Safari layouts:
- * - COMPACT (Default iOS 26): Floating [ ‹ ]  [ ⬚  domain.com  ↻ ]  [ ••• ] single row
- * - BOTTOM (iOS 18/26 Bottom): Floating Liquid Glass pill + single-row iOS controls
- * - TOP: Floating address pill at top + minimalist floating controls at bottom
+ * - COMPACT (Default): Single floating Liquid Glass row with dedicated Tabs orb:
+ *   [ ‹ ]  [ ⬚  domain.com  ↻ ]  [ ⧉ N ]  [ ••• ]
+ * - BOTTOM: Floating Liquid Glass address pill + classic iOS bottom toolbar
+ * - TOP: Floating address pill at top + minimalist floating dock at bottom
  */
 @Composable
 fun SafariAddressBar(
@@ -126,12 +125,13 @@ fun SafariAddressBar(
 ) {
     val theme = LocalBrowserTheme.current
     val pillTextColor = if (tab.isPrivate) Color.White else theme.onSurface
-    val pillMutedColor = if (tab.isPrivate) Color(0xFFB3ACC8) else theme.onSurfaceMuted
+    val pillMutedColor = if (tab.isPrivate) Color(0xFFB8B4CC) else theme.onSurfaceMuted
 
     if (layout == SafariBarLayout.COMPACT) {
         CompactIos26FloatingBar(
             tab = tab,
             activeGroup = activeGroup,
+            tabCount = tabCount,
             tabBlockedCount = tabBlockedCount,
             shieldsEnabled = shieldsEnabled,
             activeDownloadCount = activeDownloadCount,
@@ -146,6 +146,7 @@ fun SafariAddressBar(
             onReloadOrStopTap = onReloadOrStopTap,
             onBackTap = onBackTap,
             onTabsTap = onTabsTap,
+            onNewTabQuick = onNewTabQuick,
             onMoreMenuTap = onMoreMenuTap,
             onSwipeTabDelta = onSwipeTabDelta,
             modifier = modifier
@@ -177,7 +178,6 @@ fun SafariAddressBar(
             modifier = modifier
         )
     } else {
-        // TOP layout: bottom floating navigation dock (top pill rendered separately in BrowserScreen)
         AnimatedVisibility(
             visible = !isCollapsed,
             enter = fadeIn(),
@@ -188,7 +188,7 @@ fun SafariAddressBar(
                 modifier = Modifier
                     .fillMaxWidth()
                     .navigationBarsPadding()
-                    .padding(horizontal = 16.dp, vertical = 10.dp)
+                    .padding(horizontal = 14.dp, vertical = 10.dp)
             ) {
                 LiquidGlassContainer(
                     modifier = Modifier.fillMaxWidth(),
@@ -197,10 +197,10 @@ fun SafariAddressBar(
                 ) {
                     SafariClassicIconRow(
                         tab = tab,
+                        activeGroup = activeGroup,
                         tabCount = tabCount,
                         activeDownloadCount = activeDownloadCount,
                         activeDownloadProgress = activeDownloadProgress,
-                        textColor = pillTextColor,
                         mutedColor = pillMutedColor,
                         onBackTap = onBackTap,
                         onForwardTap = onForwardTap,
@@ -215,9 +215,6 @@ fun SafariAddressBar(
     }
 }
 
-/**
- * Top Address Pill used when user chooses Safari "Top" layout.
- */
 @Composable
 fun SafariTopAddressPill(
     tab: BrowserTab,
@@ -234,7 +231,7 @@ fun SafariTopAddressPill(
 ) {
     val theme = LocalBrowserTheme.current
     val pillTextColor = if (tab.isPrivate) Color.White else theme.onSurface
-    val pillMutedColor = if (tab.isPrivate) Color(0xFFB3ACC8) else theme.onSurfaceMuted
+    val pillMutedColor = if (tab.isPrivate) Color(0xFFB8B4CC) else theme.onSurfaceMuted
 
     Box(
         modifier = modifier
@@ -263,13 +260,14 @@ fun SafariTopAddressPill(
 }
 
 /**
- * TRUE iOS 26 Safari Compact Liquid Glass Floating Row:
- * [ ‹ ]   [ ⬚  domain.com  ↻ ]   [ ••• ]
+ * Apple iOS 26 Liquid Glass Compact Floating Dock:
+ * [ ‹ ]  [ ⬚  domain.com  ↻ ]  [ ⧉ N ]  [ ••• ]
  */
 @Composable
 private fun CompactIos26FloatingBar(
     tab: BrowserTab,
     activeGroup: TabGroup,
+    tabCount: Int,
     tabBlockedCount: Int,
     shieldsEnabled: Boolean,
     activeDownloadCount: Int,
@@ -284,103 +282,138 @@ private fun CompactIos26FloatingBar(
     onReloadOrStopTap: () -> Unit,
     onBackTap: () -> Unit,
     onTabsTap: () -> Unit,
+    onNewTabQuick: () -> Unit,
     onMoreMenuTap: () -> Unit,
     onSwipeTabDelta: (Int) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val theme = LocalBrowserTheme.current
+    val haptics = LocalHapticFeedback.current
     val horizontalPad by animateDpAsState(
-        targetValue = if (isCollapsed) 76.dp else 14.dp,
+        targetValue = if (isCollapsed) 78.dp else 12.dp,
         animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
         label = "ios26_compact_pad"
     )
     val canBack = tab.canGoBack || !tab.isStartPage
+    val groupAccent = if (!activeGroup.isDefault && !activeGroup.isPrivate) Color(activeGroup.colorHex) else null
 
-    Row(
+    Box(
         modifier = modifier
             .fillMaxWidth()
-            .navigationBarsPadding()
-            .padding(horizontal = horizontalPad, vertical = if (isCollapsed) 6.dp else 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
-        // Detached Left Liquid Glass Circle: Back ‹
-        AnimatedVisibility(
-            visible = !isCollapsed,
-            enter = fadeIn() + scaleIn(initialScale = 0.8f),
-            exit = fadeOut() + scaleOut(targetScale = 0.8f)
-        ) {
-            LiquidGlassCircleButton(
-                onClick = onBackTap,
-                enabled = canBack,
-                size = 46.dp,
-                isPrivate = tab.isPrivate
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.ArrowBackIosNew,
-                    contentDescription = "Back",
-                    tint = if (canBack) pillTextColor else pillMutedColor.copy(alpha = 0.38f),
-                    modifier = Modifier.size(18.dp)
+            .background(
+                Brush.verticalGradient(
+                    colors = listOf(
+                        Color.Transparent,
+                        theme.background.copy(alpha = if (isCollapsed) 0.16f else 0.42f),
+                        theme.background.copy(alpha = if (isCollapsed) 0.30f else 0.72f)
+                    )
                 )
-            }
-        }
-
-        // Center Floating Liquid Glass Address Pill
-        InteractiveSafariAddressPill(
-            tab = tab,
-            activeGroup = activeGroup,
-            tabBlockedCount = tabBlockedCount,
-            shieldsEnabled = shieldsEnabled,
-            isCollapsed = isCollapsed,
-            swipeTabsEnabled = swipeTabsEnabled,
-            textColor = pillTextColor,
-            mutedColor = pillMutedColor,
-            onExpandBar = onExpandBar,
-            onAddressTap = onAddressTap,
-            onPageMenuTap = onPageMenuTap,
-            onReloadOrStopTap = onReloadOrStopTap,
-            onSwipeUpTabs = onTabsTap,
-            onSwipeTabDelta = onSwipeTabDelta,
-            modifier = Modifier.weight(1f)
-        )
-
-        // Detached Right Liquid Glass Circle: ••• More Menu (Long-press = instant Tabs!)
-        AnimatedVisibility(
-            visible = !isCollapsed,
-            enter = fadeIn() + scaleIn(initialScale = 0.8f),
-            exit = fadeOut() + scaleOut(targetScale = 0.8f)
+            )
+            .navigationBarsPadding()
+            .padding(horizontal = horizontalPad, vertical = if (isCollapsed) 6.dp else 10.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            LiquidGlassCircleButton(
-                onClick = onMoreMenuTap,
-                onLongClick = onTabsTap,
-                size = 46.dp,
-                isPrivate = tab.isPrivate
+            // 1. Detached Liquid Glass Back Orb
+            AnimatedVisibility(
+                visible = !isCollapsed,
+                enter = fadeIn() + scaleIn(initialScale = 0.82f),
+                exit = fadeOut() + scaleOut(targetScale = 0.82f)
             ) {
-                Box(contentAlignment = Alignment.Center) {
-                    if (activeDownloadCount > 0) {
-                        CircularProgressIndicator(
-                            progress = { activeDownloadProgress.coerceIn(0.08f, 1f) },
-                            modifier = Modifier.size(34.dp),
-                            color = theme.primaryAccent,
-                            trackColor = theme.glassBorder,
-                            strokeWidth = 2.dp
+                LiquidGlassCircleButton(
+                    onClick = onBackTap,
+                    enabled = canBack,
+                    size = 44.dp,
+                    isPrivate = tab.isPrivate
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.ArrowBackIosNew,
+                        contentDescription = "Back",
+                        tint = if (canBack) pillTextColor else pillMutedColor.copy(alpha = 0.36f),
+                        modifier = Modifier.size(17.dp)
+                    )
+                }
+            }
+
+            // 2. Center Floating Liquid Glass Address Pill
+            InteractiveSafariAddressPill(
+                tab = tab,
+                activeGroup = activeGroup,
+                tabBlockedCount = tabBlockedCount,
+                shieldsEnabled = shieldsEnabled,
+                isCollapsed = isCollapsed,
+                swipeTabsEnabled = swipeTabsEnabled,
+                textColor = pillTextColor,
+                mutedColor = pillMutedColor,
+                onExpandBar = onExpandBar,
+                onAddressTap = onAddressTap,
+                onPageMenuTap = onPageMenuTap,
+                onReloadOrStopTap = onReloadOrStopTap,
+                onSwipeUpTabs = onTabsTap,
+                onSwipeTabDelta = onSwipeTabDelta,
+                modifier = Modifier.weight(1f)
+            )
+
+            // 3. Dedicated Liquid Glass Tabs Orb (Tap = Tab Overview & Tab Groups, Long-press = Quick New Tab!)
+            AnimatedVisibility(
+                visible = !isCollapsed,
+                enter = fadeIn() + scaleIn(initialScale = 0.82f),
+                exit = fadeOut() + scaleOut(targetScale = 0.82f)
+            ) {
+                LiquidGlassCircleButton(
+                    onClick = onTabsTap,
+                    onLongClick = {
+                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                        onNewTabQuick()
+                    },
+                    size = 44.dp,
+                    isPrivate = tab.isPrivate
+                ) {
+                    SafariTabsGlyph(
+                        tabCount = tabCount,
+                        color = pillTextColor,
+                        groupAccentColor = groupAccent
+                    )
+                }
+            }
+
+            // 4. Detached Liquid Glass Ellipsis More Orb
+            AnimatedVisibility(
+                visible = !isCollapsed,
+                enter = fadeIn() + scaleIn(initialScale = 0.82f),
+                exit = fadeOut() + scaleOut(targetScale = 0.82f)
+            ) {
+                LiquidGlassCircleButton(
+                    onClick = onMoreMenuTap,
+                    size = 44.dp,
+                    isPrivate = tab.isPrivate
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        if (activeDownloadCount > 0) {
+                            CircularProgressIndicator(
+                                progress = { activeDownloadProgress.coerceIn(0.08f, 1f) },
+                                modifier = Modifier.size(34.dp),
+                                color = theme.primaryAccent,
+                                trackColor = theme.glassBorder,
+                                strokeWidth = 2.dp
+                            )
+                        }
+                        Icon(
+                            imageVector = Icons.Rounded.MoreHoriz,
+                            contentDescription = "More",
+                            tint = pillTextColor,
+                            modifier = Modifier.size(21.dp)
                         )
                     }
-                    Icon(
-                        imageVector = Icons.Rounded.MoreHoriz,
-                        contentDescription = "More",
-                        tint = pillTextColor,
-                        modifier = Modifier.size(22.dp)
-                    )
                 }
             }
         }
     }
 }
 
-/**
- * Safari "Bottom" Layout: Floating Liquid Glass pill + single classic iOS bottom row.
- */
 @Composable
 private fun BottomClassicSafariBar(
     tab: BrowserTab,
@@ -413,8 +446,8 @@ private fun BottomClassicSafariBar(
             .fillMaxWidth()
             .background(
                 if (isCollapsed) Color.Transparent
-                else if (tab.isPrivate) theme.privatePill.copy(alpha = 0.82f)
-                else theme.glassPill.copy(alpha = 0.84f)
+                else if (tab.isPrivate) theme.privatePill.copy(alpha = 0.86f)
+                else theme.glassPill.copy(alpha = 0.88f)
             )
             .navigationBarsPadding()
             .padding(
@@ -444,10 +477,10 @@ private fun BottomClassicSafariBar(
         AnimatedVisibility(visible = !isCollapsed) {
             SafariClassicIconRow(
                 tab = tab,
+                activeGroup = activeGroup,
                 tabCount = tabCount,
                 activeDownloadCount = activeDownloadCount,
                 activeDownloadProgress = activeDownloadProgress,
-                textColor = pillTextColor,
                 mutedColor = pillMutedColor,
                 onBackTap = onBackTap,
                 onForwardTap = onForwardTap,
@@ -465,10 +498,10 @@ private fun BottomClassicSafariBar(
 @Composable
 private fun SafariClassicIconRow(
     tab: BrowserTab,
+    activeGroup: TabGroup,
     tabCount: Int,
     activeDownloadCount: Int,
     activeDownloadProgress: Float,
-    textColor: Color,
     mutedColor: Color,
     onBackTap: () -> Unit,
     onForwardTap: () -> Unit,
@@ -481,6 +514,7 @@ private fun SafariClassicIconRow(
     val theme = LocalBrowserTheme.current
     val haptics = LocalHapticFeedback.current
     val canBack = tab.canGoBack || !tab.isStartPage
+    val groupAccent = if (!activeGroup.isDefault && !activeGroup.isPrivate) Color(activeGroup.colorHex) else null
 
     Row(
         modifier = modifier
@@ -522,7 +556,6 @@ private fun SafariClassicIconRow(
                 modifier = Modifier.size(21.dp)
             )
         }
-        // Safari Overlapping-Squares Tabs Icon
         Box(
             modifier = Modifier
                 .size(42.dp)
@@ -545,19 +578,11 @@ private fun SafariClassicIconRow(
                     strokeWidth = 2.dp
                 )
             }
-            Box(
-                modifier = Modifier
-                    .size(21.dp)
-                    .border(1.8.dp, theme.primaryAccent, RoundedCornerShape(5.dp)),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    text = if (tabCount > 99) "99" else tabCount.toString(),
-                    color = theme.primaryAccent,
-                    fontSize = 10.sp,
-                    fontWeight = FontWeight.Bold
-                )
-            }
+            SafariTabsGlyph(
+                tabCount = tabCount,
+                color = theme.primaryAccent,
+                groupAccentColor = groupAccent
+            )
         }
     }
 }
@@ -597,7 +622,7 @@ private fun InteractiveSafariAddressPill(
     )
 
     val pillHeight by animateDpAsState(
-        targetValue = if (isCollapsed) 32.dp else 46.dp,
+        targetValue = if (isCollapsed) 32.dp else 44.dp,
         animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
         label = "pill_height"
     )
@@ -622,13 +647,13 @@ private fun InteractiveSafariAddressPill(
                     Modifier.pointerInput(tab.id, swipeTabsEnabled) {
                         detectDragGestures(
                             onDragEnd = {
-                                if (dragY < -58f && abs(dragY) > abs(dragX)) {
+                                if (dragY < -54f && abs(dragY) > abs(dragX)) {
                                     haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                                     onSwipeUpTabs()
-                                } else if (swipeTabsEnabled && dragX < -78f) {
+                                } else if (swipeTabsEnabled && dragX < -72f) {
                                     haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                     onSwipeTabDelta(1)
-                                } else if (swipeTabsEnabled && dragX > 78f) {
+                                } else if (swipeTabsEnabled && dragX > 72f) {
                                     haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                     onSwipeTabDelta(-1)
                                 }
@@ -640,8 +665,8 @@ private fun InteractiveSafariAddressPill(
                                 dragY = 0f
                             },
                             onDrag = { _, dragAmount ->
-                                dragX = (dragX + dragAmount.x).coerceIn(-130f, 130f)
-                                dragY = (dragY + dragAmount.y).coerceIn(-90f, 12f)
+                                dragX = (dragX + dragAmount.x).coerceIn(-120f, 120f)
+                                dragY = (dragY + dragAmount.y).coerceIn(-86f, 12f)
                             }
                         )
                     }
@@ -649,7 +674,7 @@ private fun InteractiveSafariAddressPill(
             ),
         shape = RoundedCornerShape(50),
         isPrivate = tab.isPrivate,
-        elevation = if (isCollapsed) 8.dp else 14.dp
+        elevation = if (isCollapsed) 10.dp else 16.dp
     ) {
         Box(modifier = Modifier.fillMaxWidth()) {
             Row(
@@ -659,14 +684,14 @@ private fun InteractiveSafariAddressPill(
                     .clickable {
                         if (isCollapsed) onExpandBar() else onAddressTap()
                     }
-                    .padding(horizontal = if (isCollapsed) 12.dp else 10.dp),
+                    .padding(horizontal = if (isCollapsed) 12.dp else 8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 if (!isCollapsed) {
-                    // Left: Iconic Safari Page Menu / Shields Button
+                    // Left: Safari Page Menu / Shields Button
                     Box(
                         modifier = Modifier
-                            .size(32.dp)
+                            .size(30.dp)
                             .clip(CircleShape)
                             .clickable { onPageMenuTap() },
                         contentAlignment = Alignment.Center
@@ -675,14 +700,14 @@ private fun InteractiveSafariAddressPill(
                             imageVector = Icons.Rounded.Tune,
                             contentDescription = "Page Settings",
                             tint = mutedColor,
-                            modifier = Modifier.size(17.dp)
+                            modifier = Modifier.size(16.dp)
                         )
                         if (shieldsEnabled && tabBlockedCount > 0) {
                             Box(
                                 modifier = Modifier
                                     .align(Alignment.TopEnd)
                                     .padding(4.dp)
-                                    .size(7.dp)
+                                    .size(6.dp)
                                     .clip(CircleShape)
                                     .background(theme.shieldGreen)
                             )
@@ -690,11 +715,11 @@ private fun InteractiveSafariAddressPill(
                     }
                 }
 
-                // Centered Domain / Search Prompt (Authentic iOS Safari alignment)
+                // Centered Domain / Search Prompt
                 Row(
                     modifier = Modifier
                         .weight(1f)
-                        .padding(horizontal = 4.dp),
+                        .padding(horizontal = 3.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.Center
                 ) {
@@ -706,7 +731,7 @@ private fun InteractiveSafariAddressPill(
                                     .clip(CircleShape)
                                     .background(Color(activeGroup.colorHex))
                             )
-                            Spacer(modifier = Modifier.width(6.dp))
+                            Spacer(modifier = Modifier.width(5.dp))
                         } else {
                             Icon(
                                 imageVector = when {
@@ -720,24 +745,24 @@ private fun InteractiveSafariAddressPill(
                                     isHttps -> mutedColor
                                     else -> theme.dangerRed
                                 },
-                                modifier = Modifier.size(if (isCollapsed) 11.dp else 13.dp)
+                                modifier = Modifier.size(if (isCollapsed) 11.dp else 12.dp)
                             )
-                            Spacer(modifier = Modifier.width(5.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
                         }
                     } else {
                         Icon(
                             imageVector = Icons.Rounded.Search,
                             contentDescription = null,
                             tint = mutedColor,
-                            modifier = Modifier.size(14.dp)
+                            modifier = Modifier.size(13.dp)
                         )
-                        Spacer(modifier = Modifier.width(5.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
                     }
 
                     Text(
                         text = displayDomain,
                         color = if (tab.isStartPage && activeGroup.isDefault) mutedColor else textColor,
-                        fontSize = if (isCollapsed) 12.sp else 14.sp,
+                        fontSize = if (isCollapsed) 12.sp else 13.5.sp,
                         fontWeight = if (tab.isStartPage && activeGroup.isDefault) FontWeight.Normal else FontWeight.Medium,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
@@ -745,11 +770,10 @@ private fun InteractiveSafariAddressPill(
                 }
 
                 if (!isCollapsed) {
-                    // Right: Subtle Reload/Stop or spacer to keep text perfectly centered
                     if (!tab.isStartPage) {
                         Box(
                             modifier = Modifier
-                                .size(32.dp)
+                                .size(30.dp)
                                 .clip(CircleShape)
                                 .clickable { onReloadOrStopTap() },
                             contentAlignment = Alignment.Center
@@ -758,23 +782,22 @@ private fun InteractiveSafariAddressPill(
                                 imageVector = if (tab.isLoading) Icons.Rounded.Close else Icons.Rounded.Refresh,
                                 contentDescription = if (tab.isLoading) "Stop" else "Reload",
                                 tint = mutedColor,
-                                modifier = Modifier.size(17.dp)
+                                modifier = Modifier.size(16.dp)
                             )
                         }
                     } else {
-                        Spacer(modifier = Modifier.width(32.dp))
+                        Spacer(modifier = Modifier.width(24.dp))
                     }
                 }
             }
 
-            // Hairline loading progress bar tucked neatly at bottom of capsule
             if (tab.isLoading && tab.progress in 1..99) {
                 LinearProgressIndicator(
                     progress = { tab.progress / 100f },
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .fillMaxWidth()
-                        .padding(horizontal = 18.dp)
+                        .padding(horizontal = 16.dp)
                         .height(2.dp)
                         .clip(CircleShape),
                     color = theme.primaryAccent,
@@ -785,9 +808,6 @@ private fun InteractiveSafariAddressPill(
     }
 }
 
-/**
- * Authentic iOS 26 Safari Liquid Glass Floating Popover Menu triggered by the right `•••` button.
- */
 @Composable
 fun SafariEllipsisMenu(
     tab: BrowserTab,
@@ -833,7 +853,6 @@ fun SafariEllipsisMenu(
             elevation = 22.dp
         ) {
             Column(modifier = Modifier.fillMaxWidth()) {
-                // Top iOS 26 Compact Quick-Action Strip (Forward, Share, Bookmark, Shields)
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
