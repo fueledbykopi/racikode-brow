@@ -108,7 +108,7 @@ class DownloadForegroundService : Service() {
             .setPriority(NotificationCompat.PRIORITY_LOW)
 
         if (primary == null) {
-            builder.setContentTitle("Racikode Download Manager")
+            builder.setContentTitle("BrowserGuweh Download Manager")
                 .setContentText("Preparing download...")
                 .setProgress(0, 0, true)
         } else {

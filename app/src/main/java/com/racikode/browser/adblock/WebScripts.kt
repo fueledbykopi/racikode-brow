@@ -1,19 +1,46 @@
 package com.racikode.browser.adblock
 
 /**
- * High-performance JavaScript payloads injected into WebView pages for
- * Brave-style cosmetic ad hiding, YouTube ad-skipping, anti-adblock defusal,
- * anti-fingerprinting, Reader Mode extraction, and Blob download interception.
+ * High-performance JavaScript payloads injected into WebView pages for:
+ * 1. Early Document-Start YouTube JSON Ad-Pruning, Anti-Adblock Defusal, Anti-Popup & Anti-Fingerprinting
+ * 2. Independent Cosmetic CSS Injection + Real-Time MutationObserver DOM Ad & Overlay Sweeper
+ * 3. Smart Luminance-Aware Force Dark Mode (works reliably on ALL Android 9-15+ webpages & toggles live!)
+ * 4. Safari Reader Mode & Blob Download Interception
  */
 object WebScripts {
 
-    fun buildShieldsScript(
+    /**
+     * Safe to register via WebViewCompat.addDocumentStartJavaScript (runs BEFORE page scripts).
+     * Uses independent flags so subsequent onPageStarted/onPageFinished cosmetic & dark-mode updates ALWAYS apply!
+     */
+    fun buildDocumentStartScript(
+        enableShields: Boolean,
+        enableAntiFingerprint: Boolean
+    ): String {
+        return """
+            (function() {
+              if (!window.__bgDocStartDone) {
+                window.__bgDocStartDone = true;
+                ${if (enableShields) ANTI_ADBLOCK_AND_POPUP_GUARD else ""}
+                ${if (enableShields) YOUTUBE_JSON_PRUNER else ""}
+                ${if (enableShields && enableAntiFingerprint) ANTI_FINGERPRINT_SCRIPT else ""}
+                $BLOB_INTERCEPT_SCRIPT
+              }
+            })();
+        """.trimIndent()
+    }
+
+    /**
+     * Runs on onPageStarted / onPageCommitVisible / onPageFinished with host-specific cosmetic CSS,
+     * dynamic DOM ad sweeper, YouTube player ad skipper, and Force Dark Mode.
+     */
+    fun buildPageShieldsScript(
         cosmeticCss: String,
         enableCosmetic: Boolean,
         enableAntiAdblock: Boolean,
         enableAntiFingerprint: Boolean,
         enableYoutubeAdSkip: Boolean,
-        forceDarkCss: Boolean
+        forceDarkWeb: Boolean
     ): String {
         val escapedCss = cosmeticCss
             .replace("\\", "\\\\")
@@ -22,86 +49,257 @@ object WebScripts {
 
         return """
             (function() {
-              if (window.__racikodeShieldsApplied) return;
-              window.__racikodeShieldsApplied = true;
-
-              ${if (enableAntiAdblock) ANTI_ADBLOCK_DEFUSER else ""}
+              ${if (enableAntiAdblock) ANTI_ADBLOCK_AND_POPUP_GUARD else ""}
               ${if (enableAntiFingerprint) ANTI_FINGERPRINT_SCRIPT else ""}
               ${if (enableCosmetic && escapedCss.isNotEmpty()) buildCosmeticInjector(escapedCss) else ""}
+              ${if (enableCosmetic) DOM_AD_SWEEPER_SCRIPT else ""}
               ${if (enableYoutubeAdSkip) YOUTUBE_AD_SKIP_SCRIPT else ""}
-              ${if (forceDarkCss) FORCE_DARK_FALLBACK_SCRIPT else ""}
+              ${buildForceDarkScript(forceDarkWeb)}
               $BLOB_INTERCEPT_SCRIPT
             })();
         """.trimIndent()
     }
 
+    /**
+     * Live toggleable Smart Force Dark Mode script.
+     * - Automatically detects if the page already uses a native dark theme (low background luminance)
+     *   so already-dark websites never get double-inverted into white!
+     * - Re-evaluates smoothly on DOMContentLoaded and removes itself cleanly when toggled OFF.
+     */
+    fun buildForceDarkScript(enabled: Boolean): String {
+        if (!enabled) {
+            return """
+                try {
+                  const old = document.getElementById('bg-force-dark-style');
+                  if (old) old.remove();
+                  if (document.documentElement) {
+                    document.documentElement.removeAttribute('data-bg-dark');
+                  }
+                } catch (_) {}
+            """.trimIndent()
+        }
+
+        return """
+            try {
+              const applyBgDark = () => {
+                const root = document.documentElement;
+                if (!root) return;
+                const parseRgb = (c) => {
+                  if (!c || c === 'transparent' || c === 'rgba(0, 0, 0, 0)') return null;
+                  const m = c.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*([\d.]+))?\)/);
+                  if (!m) return null;
+                  if (m[4] !== undefined && parseFloat(m[4]) < 0.15) return null;
+                  return [parseInt(m[1], 10), parseInt(m[2], 10), parseInt(m[3], 10)];
+                };
+                const lum = (rgb) => 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2];
+                const bodyBg = document.body ? parseRgb(getComputedStyle(document.body).backgroundColor) : null;
+                const htmlBg = parseRgb(getComputedStyle(root).backgroundColor);
+                const detected = bodyBg || htmlBg;
+                // Skip inversion if website is already natively dark
+                if (detected && lum(detected) < 68) {
+                  const existing = document.getElementById('bg-force-dark-style');
+                  if (existing) existing.remove();
+                  return;
+                }
+                let style = document.getElementById('bg-force-dark-style');
+                if (!style) {
+                  style = document.createElement('style');
+                  style.id = 'bg-force-dark-style';
+                  style.type = 'text/css';
+                  style.textContent = [
+                    'html[data-bg-dark="1"] { color-scheme: dark !important; background-color: #0e0f12 !important; filter: invert(0.92) hue-rotate(180deg) contrast(0.96) !important; }',
+                    'html[data-bg-dark="1"] img, html[data-bg-dark="1"] video, html[data-bg-dark="1"] picture, html[data-bg-dark="1"] canvas, html[data-bg-dark="1"] iframe, html[data-bg-dark="1"] [style*="background-image"] { filter: invert(1) hue-rotate(180deg) !important; }',
+                    'html[data-bg-dark="1"] img[src$=".svg"] { filter: invert(0) !important; }'
+                  ].join('\n');
+                  (document.head || root).appendChild(style);
+                }
+                root.setAttribute('data-bg-dark', '1');
+              };
+              applyBgDark();
+              if (document.readyState === 'loading') {
+                document.addEventListener('DOMContentLoaded', applyBgDark, { once: true });
+              }
+              setTimeout(applyBgDark, 450);
+            } catch (_) {}
+        """.trimIndent()
+    }
+
     private fun buildCosmeticInjector(escapedCss: String): String = """
         try {
-          const injectCss = () => {
+          const injectCosmetic = () => {
             const target = document.head || document.documentElement;
             if (!target) return;
-            let style = document.getElementById('racikode-cosmetic-style');
+            let style = document.getElementById('bg-cosmetic-style');
             if (!style) {
               style = document.createElement('style');
-              style.id = 'racikode-cosmetic-style';
+              style.id = 'bg-cosmetic-style';
               style.type = 'text/css';
-              style.textContent = `$escapedCss`;
               target.appendChild(style);
             }
+            if (style.textContent !== `$escapedCss`) {
+              style.textContent = `$escapedCss`;
+            }
           };
-          injectCss();
+          injectCosmetic();
           if (document.readyState === 'loading') {
-            document.addEventListener('DOMContentLoaded', injectCss, { once: true });
+            document.addEventListener('DOMContentLoaded', injectCosmetic, { once: true });
           }
         } catch (_) {}
     """.trimIndent()
 
-    private const val ANTI_ADBLOCK_DEFUSER = """
+    private const val ANTI_ADBLOCK_AND_POPUP_GUARD = """
         try {
-          Object.defineProperty(window, 'canRunAds', { get: () => true, set: () => {} });
-          Object.defineProperty(window, 'isAdBlockActive', { get: () => false, set: () => {} });
-          Object.defineProperty(window, 'adBlockEnabled', { get: () => false, set: () => {} });
-          window.google_ad_status = 1;
-          window.open = (function(origOpen) {
-            return function(url, name, specs) {
-              if (typeof url === 'string' && /(popads|popcash|propeller|adsterra|clickadu|monetag|exoclick)/i.test(url)) {
+          if (!window.__bgAntiAdblock) {
+            window.__bgAntiAdblock = true;
+            Object.defineProperty(window, 'canRunAds', { get: () => true, set: () => {}, configurable: true });
+            Object.defineProperty(window, 'isAdBlockActive', { get: () => false, set: () => {}, configurable: true });
+            Object.defineProperty(window, 'adBlockEnabled', { get: () => false, set: () => {}, configurable: true });
+            Object.defineProperty(window, 'adblock', { get: () => false, set: () => {}, configurable: true });
+            window.google_ad_status = 1;
+            window.adsbygoogle = window.adsbygoogle || { loaded: true, push: function() {} };
+            const badPopupRe = /(popads|popcash|propeller|adsterra|clickadu|monetag|exoclick|hilltopads|admaven|onclick|juicyads|trafficjunky|effectivegatecpm|highperformanceformat|profitablecpmrate)/i;
+            const origOpen = window.open;
+            window.open = function(url, name, specs) {
+              if (!url || url === 'about:blank' || (typeof url === 'string' && badPopupRe.test(url))) {
                 return null;
               }
-              return origOpen.apply(window, arguments);
+              return origOpen ? origOpen.apply(window, arguments) : null;
             };
-          })(window.open);
+          }
+        } catch (_) {}
+    """
+
+    /**
+     * Strips adPlacements / playerAds / adSlots directly out of YouTube JSON responses
+     * before the HTML5 player initializes (Brave / uBlock Origin technique).
+     */
+    private const val YOUTUBE_JSON_PRUNER = """
+        try {
+          if (location.hostname.includes('youtube.com') && !window.__bgYtPruner) {
+            window.__bgYtPruner = true;
+            const pruneObj = (obj) => {
+              if (!obj || typeof obj !== 'object') return obj;
+              if (obj.adPlacements) obj.adPlacements = [];
+              if (obj.playerAds) obj.playerAds = [];
+              if (obj.adSlots) obj.adSlots = [];
+              if (obj.adBreakHeartbeatParams) delete obj.adBreakHeartbeatParams;
+              return obj;
+            };
+            const origParse = JSON.parse;
+            JSON.parse = function(text, reviver) {
+              const res = origParse.call(this, text, reviver);
+              if (res && typeof res === 'object' && (res.adPlacements || res.playerAds || res.adSlots)) {
+                return pruneObj(res);
+              }
+              return res;
+            };
+            const origFetch = window.fetch;
+            if (origFetch) {
+              window.fetch = async function() {
+                const url = typeof arguments[0] === 'string' ? arguments[0] : (arguments[0] && arguments[0].url) || '';
+                if (/(\/pagead\/|\/ptracking|\/api\/stats\/ads|\/get_midroll_|youtubei\/v1\/log_event)/i.test(url)) {
+                  return new Response('', { status: 204 });
+                }
+                const resp = await origFetch.apply(this, arguments);
+                if (url.includes('/youtubei/v1/player') || url.includes('/youtubei/v1/next')) {
+                  try {
+                    const clone = resp.clone();
+                    const data = await clone.json();
+                    pruneObj(data);
+                    return new Response(JSON.stringify(data), {
+                      status: resp.status,
+                      statusText: resp.statusText,
+                      headers: resp.headers
+                    });
+                  } catch (_) {}
+                }
+                return resp;
+              };
+            }
+          }
+        } catch (_) {}
+    """
+
+    private const val DOM_AD_SWEEPER_SCRIPT = """
+        try {
+          if (!window.__bgDomSweeper) {
+            window.__bgDomSweeper = true;
+            const adSrcRe = /(doubleclick|googlesyndication|adnxs|taboola|outbrain|mgid|adsterra|propeller|exoclick|popads|popcash|a-ads|hilltopads|clickadu|monetag|dable\.io|innity|adbro\.me|revcontent)/i;
+            const sweepAds = () => {
+              // Remove ad iframes & ins.adsbygoogle directly from DOM
+              document.querySelectorAll('iframe, ins.adsbygoogle, amp-ad, amp-sticky-ad').forEach(el => {
+                const src = (el.getAttribute('src') || el.getAttribute('data-src') || '').toLowerCase();
+                const id = (el.id || '').toLowerCase();
+                if (el.tagName === 'INS' || el.tagName.startsWith('AMP-') || adSrcRe.test(src) || id.startsWith('google_ads') || id.startsWith('aswift_')) {
+                  el.remove();
+                }
+              });
+              // Remove invisible full-screen click-hijack popunder overlays (empty fixed high-z overlays)
+              document.querySelectorAll('body > div, body > a').forEach(el => {
+                try {
+                  const st = getComputedStyle(el);
+                  const z = parseInt(st.zIndex, 10);
+                  if (st.position === 'fixed' && z > 99999) {
+                    const rect = el.getBoundingClientRect();
+                    const coversScreen = rect.width >= window.innerWidth * 0.85 && rect.height >= window.innerHeight * 0.85;
+                    const textLen = (el.innerText || '').trim().length;
+                    if (coversScreen && textLen === 0 && !el.querySelector('video, input, button, form')) {
+                      el.remove();
+                    }
+                  }
+                } catch (_) {}
+              });
+            };
+            sweepAds();
+            const startObserver = () => {
+              if (!document.body) return;
+              let scheduled = false;
+              const obs = new MutationObserver(() => {
+                if (scheduled) return;
+                scheduled = true;
+                setTimeout(() => { scheduled = false; sweepAds(); }, 350);
+              });
+              obs.observe(document.body, { childList: true, subtree: true });
+            };
+            if (document.body) startObserver();
+            else document.addEventListener('DOMContentLoaded', startObserver, { once: true });
+          }
         } catch (_) {}
     """
 
     private const val ANTI_FINGERPRINT_SCRIPT = """
         try {
-          if (!navigator.globalPrivacyControl) {
-            Object.defineProperty(navigator, 'globalPrivacyControl', { get: () => true });
+          if (!window.__bgAntiFp) {
+            window.__bgAntiFp = true;
+            if (!navigator.globalPrivacyControl) {
+              Object.defineProperty(navigator, 'globalPrivacyControl', { get: () => true });
+            }
+            if (navigator.doNotTrack !== '1') {
+              Object.defineProperty(navigator, 'doNotTrack', { get: () => '1' });
+            }
+            const origToDataURL = HTMLCanvasElement.prototype.toDataURL;
+            HTMLCanvasElement.prototype.toDataURL = function() {
+              try {
+                const ctx = this.getContext('2d');
+                if (ctx && this.width > 0 && this.height > 0 && this.width <= 300 && this.height <= 150) {
+                  const img = ctx.getImageData(0, 0, 1, 1);
+                  img.data[3] = img.data[3] ^ 1;
+                  ctx.putImageData(img, 0, 0);
+                }
+              } catch (_) {}
+              return origToDataURL.apply(this, arguments);
+            };
           }
-          if (navigator.doNotTrack !== '1') {
-            Object.defineProperty(navigator, 'doNotTrack', { get: () => '1' });
-          }
-          const origToDataURL = HTMLCanvasElement.prototype.toDataURL;
-          HTMLCanvasElement.prototype.toDataURL = function() {
-            try {
-              const ctx = this.getContext('2d');
-              if (ctx && this.width > 0 && this.height > 0 && this.width <= 300 && this.height <= 150) {
-                const img = ctx.getImageData(0, 0, 1, 1);
-                img.data[3] = img.data[3] ^ 1;
-                ctx.putImageData(img, 0, 0);
-              }
-            } catch (_) {}
-            return origToDataURL.apply(this, arguments);
-          };
         } catch (_) {}
     """
 
     private const val YOUTUBE_AD_SKIP_SCRIPT = """
         try {
-          if (location.hostname.includes('youtube.com')) {
+          if (location.hostname.includes('youtube.com') && !window.__bgYtSkip) {
+            window.__bgYtSkip = true;
             const skipYtAds = () => {
               const player = document.querySelector('.html5-video-player');
-              const video = document.querySelector('video.html5-main-video');
+              const video = document.querySelector('video.html5-main-video, video');
               if (player && player.classList.contains('ad-showing') && video) {
                 if (isFinite(video.duration) && video.duration > 0) {
                   video.currentTime = video.duration;
@@ -109,23 +307,13 @@ object WebScripts {
                 video.muted = true;
                 video.playbackRate = 16;
               }
-              const skipBtn = document.querySelector('.ytp-ad-skip-button, .ytp-ad-skip-button-modern, .ytp-skip-ad-button');
-              if (skipBtn) skipBtn.click();
-              document.querySelectorAll('ytm-promoted-sparkles-web-renderer, ytm-promoted-video-renderer, ytd-ad-slot-renderer, .ytp-ad-overlay-container')
+              document.querySelectorAll('.ytp-ad-skip-button, .ytp-ad-skip-button-modern, .ytp-skip-ad-button, button[aria-label*="Skip"], .ytp-ad-overlay-close-button')
+                .forEach(btn => btn.click());
+              document.querySelectorAll('ytm-promoted-sparkles-web-renderer, ytm-promoted-video-renderer, ytd-ad-slot-renderer, ad-slot-renderer, .ytp-ad-overlay-container')
                 .forEach(el => { el.style.display = 'none'; });
             };
-            setInterval(skipYtAds, 450);
-          }
-        } catch (_) {}
-    """
-
-    private const val FORCE_DARK_FALLBACK_SCRIPT = """
-        try {
-          if (!document.getElementById('racikode-force-dark')) {
-            const ds = document.createElement('style');
-            ds.id = 'racikode-force-dark';
-            ds.textContent = 'html{filter:invert(0.92) hue-rotate(180deg)!important;background:#0a0a0a!important;}img,video,picture,canvas,svg,[style*="background-image"]{filter:invert(1) hue-rotate(180deg)!important;}';
-            (document.head || document.documentElement).appendChild(ds);
+            skipYtAds();
+            setInterval(skipYtAds, 350);
           }
         } catch (_) {}
     """

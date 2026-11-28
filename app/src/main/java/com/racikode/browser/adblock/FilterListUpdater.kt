@@ -13,8 +13,8 @@ import java.io.File
 import java.util.concurrent.TimeUnit
 
 /**
- * Downloads and caches remote Brave/uBlock/EasyList filter updates into app internal files
- * and triggers atomic compilation in [AdBlockEngine].
+ * Downloads and caches remote EasyList, EasyPrivacy, uBlock Origin, AdGuard Mobile,
+ * Peter Lowe, and ABPindo filter lists automatically in the background.
  */
 class FilterListUpdater(
     private val context: Context,
@@ -32,7 +32,7 @@ class FilterListUpdater(
     private val defaultLists = listOf(
         FilterListSubscription(
             id = "easylist",
-            name = "EasyList Core",
+            name = "EasyList Global",
             description = "Primary global ad-blocking filter list",
             url = "https://easylist.to/easylist/easylist.txt"
         ),
@@ -43,9 +43,21 @@ class FilterListUpdater(
             url = "https://easylist.to/easylist/easyprivacy.txt"
         ),
         FilterListSubscription(
+            id = "ublock_filters",
+            name = "uBlock Origin Filters",
+            description = "Anti-adblock, popunders & modern web ads",
+            url = "https://ublockorigin.github.io/uAssets/filters/filters.txt"
+        ),
+        FilterListSubscription(
+            id = "adguard_mobile",
+            name = "AdGuard Mobile Ads",
+            description = "Specialized mobile web banners & interstitials",
+            url = "https://filters.adtidy.org/extension/ublock/filters/11.txt"
+        ),
+        FilterListSubscription(
             id = "peterlowe",
             name = "Peter Lowe's Ad & Tracking List",
-            description = "Lightweight curated ad & tracker hosts",
+            description = "Curated high-precision ad & tracker hosts",
             url = "https://pgl.yoyo.org/adservers/serverlist.php?hostformat=adblockplus&showintro=0&mimetype=plaintext"
         ),
         FilterListSubscription(
@@ -72,6 +84,21 @@ class FilterListUpdater(
             list.map { if (it.id == id) it.copy(enabled = enabled) else it }
         }
         adBlockEngine.initializeFromContext(context)
+    }
+
+    /**
+     * Automatically syncs full remote filter lists in background on first launch or every 48 hours.
+     */
+    suspend fun autoUpdateIfStale() {
+        val lastGlobalSync = prefs.getLong("last_global_sync_ms", 0L)
+        val staleWindowMs = 48L * 60L * 60L * 1000L
+        val now = System.currentTimeMillis()
+        if (now - lastGlobalSync > staleWindowMs) {
+            val updated = updateAllEnabled()
+            if (updated > 0) {
+                prefs.edit().putLong("last_global_sync_ms", now).apply()
+            }
+        }
     }
 
     suspend fun updateAllEnabled(): Int = withContext(Dispatchers.IO) {
@@ -104,6 +131,7 @@ class FilterListUpdater(
             }
             if (updatedCount > 0) {
                 adBlockEngine.initializeFromContext(context)
+                prefs.edit().putLong("last_global_sync_ms", System.currentTimeMillis()).apply()
             }
         } finally {
             _isUpdatingAll.value = false
@@ -114,7 +142,7 @@ class FilterListUpdater(
     private fun fetchAndSave(sub: FilterListSubscription): Result<Int> = runCatching {
         val request = Request.Builder()
             .url(sub.url)
-            .header("User-Agent", "RacikodeBrowser/1.0")
+            .header("User-Agent", "BrowserGuweh/1.0")
             .build()
 
         httpClient.newCall(request).execute().use { response ->
@@ -125,7 +153,7 @@ class FilterListUpdater(
             val lines = body.lineSequence()
                 .map { it.trim() }
                 .filter { it.isNotEmpty() && !it.startsWith("!") && !it.startsWith("[") }
-                .take(35_000) // keep mobile memory & compile latency snappy
+                .take(45_000)
                 .toList()
 
             val target = File(cacheDir, "${sub.id}.txt")

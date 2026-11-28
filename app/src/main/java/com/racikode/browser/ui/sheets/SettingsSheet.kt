@@ -51,6 +51,7 @@ fun SettingsSheet(
     preferencesManager: PreferencesManager,
     onOpenThemePicker: () -> Unit,
     onOpenShields: () -> Unit,
+    onOpenUrl: (String) -> Unit,
     onClearBrowsingData: () -> Unit,
     onApplyWebPreferences: () -> Unit,
     onDismiss: () -> Unit
@@ -209,10 +210,10 @@ fun SettingsSheet(
             }
 
             // Privacy & Ad Blocker Section
-            SettingsSectionCard(title = "Privacy & Built-In Ad Blocker") {
+            SettingsSectionCard(title = "Privacy & Ultra Ad Blocker") {
                 SettingsSwitchRow(
-                    title = "Racikode Shields (Brave-Grade)",
-                    subtitle = "Block ads, popunders, trackers & YT promos",
+                    title = "BrowserGuweh Shields (Ultra)",
+                    subtitle = "EasyList, uBlock, AdGuard, ABPindo & YT ad pruner",
                     checked = prefs.shieldsEnabled,
                     onCheckedChange = { preferencesManager.setShieldsEnabled(it) }
                 )
@@ -323,12 +324,39 @@ fun SettingsSheet(
                 }
             }
 
-            Text(
-                text = "Racikode Browser v${BuildConfig.VERSION_NAME} • Android 9–15+ WebView Engine",
-                color = theme.onSurfaceMuted,
-                fontSize = 11.sp,
-                modifier = Modifier.align(Alignment.CenterHorizontally)
-            )
+            // About & Credit Section
+            SettingsSectionCard(title = "About BrowserGuweh") {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = "BrowserGuweh v${BuildConfig.VERSION_NAME}",
+                        color = theme.onSurface,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = "Fast, modern iOS-inspired browser • Android 9–15+ WebView Engine",
+                        color = theme.onSurfaceMuted,
+                        fontSize = 12.sp
+                    )
+                    Text(
+                        text = "Made with love by vibecodingmom.ai",
+                        color = theme.primaryAccent,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier
+                            .clickable {
+                                onOpenUrl("https://vibecodingmom.ai")
+                                onDismiss()
+                            }
+                            .padding(top = 4.dp)
+                    )
+                }
+            }
         }
     }
 }

@@ -431,9 +431,13 @@ class TabManager(
 
     fun applyPreferencesToActiveWebViews() {
         val prefs = preferences.state.value
+        val forceDarkJs = WebScripts.buildForceDarkScript(prefs.forceDarkWeb)
         _tabs.value.forEach { tab ->
             webViews[tab.id]?.let { wv ->
                 WebViewFactory.configureSettings(wv, tab.isDesktopMode, prefs, tab.isPrivate)
+                if (!tab.isStartPage) {
+                    wv.evaluateJavascript(forceDarkJs, null)
+                }
             }
         }
     }

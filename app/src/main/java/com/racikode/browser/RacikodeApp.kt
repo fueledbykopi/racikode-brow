@@ -7,8 +7,14 @@ import com.racikode.browser.browser.TabManager
 import com.racikode.browser.data.BrowserDatabase
 import com.racikode.browser.data.PreferencesManager
 import com.racikode.browser.download.AdvancedDownloadEngine
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 
 class RacikodeApp : Application() {
+
+    private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     lateinit var preferencesManager: PreferencesManager
         private set
@@ -53,5 +59,10 @@ class RacikodeApp : Application() {
             adBlockEngine = adBlockEngine,
             downloadEngine = downloadEngine
         )
+
+        // Automatically sync EasyList, EasyPrivacy, uBlock, AdGuard Mobile, Peter Lowe & ABPindo in background
+        appScope.launch {
+            runCatching { filterListUpdater.autoUpdateIfStale() }
+        }
     }
 }

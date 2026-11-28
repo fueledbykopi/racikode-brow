@@ -14,9 +14,14 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicReference
 
 /**
- * Multi-layered Brave-grade Ad & Tracker Blocker engine.
- * Supports EasyList / ABP domain rules, exception rules, URL pattern + $third-party/$domain options,
- * hosts files, cosmetic CSS hiding rules, popunder interception, and per-tab telemetry.
+ * Ultra-aggressive multi-layered Ad & Tracker Blocker engine for BrowserGuweh.
+ * Combines:
+ * 1. Exact + suffix domain HashSet matching (EasyList, EasyPrivacy, uBlock, AdGuard, Peter Lowe, ABPindo)
+ * 2. Exception allowlisting (@@||) + safe core CDN/Auth/Payment protection
+ * 3. URL pattern + $third-party/$domain rules
+ * 4. Heuristic 3rd-party ad-subdomain & ad-path detection (catches rotating ad domains!)
+ * 5. Popunder / redirect network blocking
+ * 6. Global & site-specific cosmetic CSS rules
  */
 class AdBlockEngine(
     private val initialTotalBlocked: Long = 0L,
@@ -37,13 +42,51 @@ class AdBlockEngine(
     )
     val stats: StateFlow<AdBlockStats> = _stats.asStateFlow()
 
+    private val heuristicAdSubdomainPrefixes = listOf(
+        "ads.", "ad.", "adx.", "ad1.", "ad2.", "ad3.", "ad4.",
+        "adserver.", "adservice.", "adsystem.", "adnetwork.", "adclick.",
+        "adtrack.", "admanager.", "adserving.", "adengine.", "adtag.",
+        "adsrv.", "adcdn.", "adimg.", "admedia.", "adframe.",
+        "pagead.", "pagead2.", "pubads.", "securepubads.",
+        "pop.", "pops.", "popunder.", "popads.", "popcash.",
+        "banner.", "banners.", "syndication.", "prebid.",
+        "vast.", "vpaid.", "pixel.", "pixels.",
+        "tracker.", "trackers.", "telemetry.", "beacon.", "beacons.",
+        "metrics.", "analytics.", "clicktrack.", "sponsored.", "promo-ads."
+    )
+
+    private val heuristicAdPathTokens = listOf(
+        "/pagead/", "/adsbygoogle", "/pubads_impl", "/gpt.js",
+        "/adserver/", "/adservice/", "/adsystem/", "/admanager/",
+        "/ads.js", "/ad.js", "/ads.min.js", "/advert.js", "/adverts.js",
+        "/popunder", "/popads", "/popcash", "/adframe", "/adbanner",
+        "/prebid.js", "/prebid.min.js", "/pbjs.js",
+        "/interstitial-ad", "/banner_ads/", "/ads/banners/",
+        "/vast.xml", "/vmap.xml", "/preroll", "/midroll",
+        "/youtube.com/pagead/", "/youtube.com/ptracking",
+        "/youtube.com/api/stats/ads", "/youtube.com/get_midroll_",
+        "/youtubei/v1/log_event", "/fbevents.js", "/gtm.js?id=",
+        "/gtag/js?id=", "/analytics.js", "/outbrain", "/taboola",
+        "/mgid.com/", "/adsterra", "/exoclick", "/propellerads",
+        "/clickadu", "/hilltopads", "/monetag"
+    )
+
+    private val safeCoreDomains = hashSetOf(
+        "accounts.google.com", "apis.google.com", "fonts.googleapis.com",
+        "fonts.gstatic.com", "www.gstatic.com", "gstatic.com",
+        "challenges.cloudflare.com", "hcaptcha.com", "js.hcaptcha.com",
+        "github.com", "githubusercontent.com", "githubassets.com",
+        "cdn.jsdelivr.net", "cdnjs.cloudflare.com", "unpkg.com",
+        "stripe.com", "js.stripe.com", "paypal.com", "midtrans.com", "xendit.co"
+    )
+
     fun initializeFromContext(context: Context) {
         val assetFiles = listOf(
             "adblock/easylist_core.txt",
             "adblock/easyprivacy_core.txt",
             "adblock/annoyances_cosmetic.txt"
         )
-        val lines = ArrayList<String>(2500)
+        val lines = ArrayList<String>(4000)
         for (assetPath in assetFiles) {
             runCatching {
                 context.assets.open(assetPath).use { stream ->
@@ -125,6 +168,11 @@ class AdBlockEngine(
             return BlockDecision(false)
         }
 
+        // Protect essential Auth / CDN / Payment / CAPTCHA hosts from accidental breakage
+        if (matchesDomainSet(reqHost, safeCoreDomains)) {
+            return BlockDecision(false)
+        }
+
         // Per-site block scripts mode
         if (siteSettings?.blockScripts == true && resourceType == ResourceType.SCRIPT && !isSameSite(reqHost, pageHost)) {
             return BlockDecision(true, "Site Script Blocker", "block-scripts")
@@ -145,17 +193,15 @@ class AdBlockEngine(
         // 1. Fast domain hash lookup (dot-boundary suffix walk)
         val matchedDomain = findMatchingDomain(reqHost, snapshot.blockedDomains)
         if (matchedDomain != null) {
-            // Avoid accidentally breaking first-party essential site assets if same host
             if (reqHost == pageHost && !isAdSubdomain(reqHost)) {
                 return BlockDecision(false)
             }
             return BlockDecision(true, "Ad/Tracker Domain", matchedDomain)
         }
 
-        // 2. URL Pattern & Option rules ($third-party, $domain=...)
         val isThirdParty = pageHost.isNotEmpty() && !isSameSite(reqHost, pageHost)
 
-        // Check exception URL rules first
+        // 2. Check exception URL rules first
         for (rule in snapshot.urlRules) {
             if (!rule.isException) continue
             if (matchesUrlRule(rule, lowerUrl, pageHost, isThirdParty)) {
@@ -163,6 +209,7 @@ class AdBlockEngine(
             }
         }
 
+        // 3. Compiled URL pattern rules
         for (rule in snapshot.urlRules) {
             if (rule.isException) continue
             if (matchesUrlRule(rule, lowerUrl, pageHost, isThirdParty)) {
@@ -170,18 +217,38 @@ class AdBlockEngine(
             }
         }
 
+        // 4. Aggressive Heuristic Engine (catches rotating ad subdomains & ad paths even before list update!)
+        if (siteSettings == null || siteSettings.blockTrackers) {
+            if (isAdSubdomain(reqHost) && (isThirdParty || reqHost != pageHost)) {
+                return BlockDecision(true, "Heuristic Ad Host", reqHost)
+            }
+            for (token in heuristicAdPathTokens) {
+                if (lowerUrl.contains(token)) {
+                    // For first-party requests, still block unmistakable Google/YouTube/popunder ad endpoints
+                    if (isThirdParty || token.contains("youtube") || token.contains("pagead") || token.contains("popunder")) {
+                        return BlockDecision(true, "Heuristic Ad Path", token)
+                    }
+                }
+            }
+        }
+
         return BlockDecision(false)
     }
 
     fun isPopupOrAdRedirect(targetUrl: String, currentPageUrl: String?): Boolean {
-        val targetHost = extractHost(targetUrl.lowercase()) ?: return false
+        val lower = targetUrl.lowercase()
+        val targetHost = extractHost(lower) ?: return false
         val pageHost = currentPageUrl?.let { extractHost(it.lowercase()) }.orEmpty()
         if (pageHost.isNotEmpty() && isSameSite(targetHost, pageHost)) return false
 
         val snapshot = snapshotRef.get()
-        if (matchesDomainSet(targetHost, snapshot.exceptionDomains)) return false
-        if (isKnownAdPopupHost(targetHost)) return true
-        return findMatchingDomain(targetHost, snapshot.blockedDomains) != null
+        if (matchesDomainSet(targetHost, snapshot.exceptionDomains) || matchesDomainSet(targetHost, safeCoreDomains)) {
+            return false
+        }
+        if (isKnownAdPopupHost(targetHost) || isAdSubdomain(targetHost)) return true
+        if (findMatchingDomain(targetHost, snapshot.blockedDomains) != null) return true
+        if (lower.contains("/popunder") || lower.contains("clickid=") && lower.contains("zoneid=")) return true
+        return false
     }
 
     fun getCosmeticCss(pageHostRaw: String?): String {
@@ -189,7 +256,7 @@ class AdBlockEngine(
         val host = normalizeHost(pageHostRaw.orEmpty())
         val exceptions = if (host.isNotEmpty()) snapshot.domainCosmeticExceptions[host].orEmpty() else emptySet()
 
-        val selectors = LinkedHashSet<String>(snapshot.globalCosmeticSelectors.size + 16)
+        val selectors = LinkedHashSet<String>(snapshot.globalCosmeticSelectors.size + 32)
         for (sel in snapshot.globalCosmeticSelectors) {
             if (!exceptions.contains(sel)) selectors.add(sel)
         }
@@ -207,16 +274,16 @@ class AdBlockEngine(
 
         if (selectors.isEmpty()) return ""
         return selectors.joinToString(separator = ",") +
-            "{display:none!important;visibility:hidden!important;height:0!important;min-height:0!important;pointer-events:none!important;}"
+            "{display:none!important;visibility:hidden!important;height:0!important;max-height:0!important;min-height:0!important;opacity:0!important;pointer-events:none!important;overflow:hidden!important;}"
     }
 
     fun recordBlocked(tabId: String, requestUrl: String, pageUrl: String?, reason: String) {
         val reqHost = extractHost(requestUrl.lowercase()) ?: "unknown"
         val pageHost = pageUrl?.let { extractHost(it.lowercase()) } ?: "global"
         val estimatedBytes = when {
-            requestUrl.endsWith(".js", ignoreCase = true) -> 42_000L
-            requestUrl.contains("video", ignoreCase = true) || requestUrl.contains("vast", ignoreCase = true) -> 220_000L
-            else -> 18_000L
+            requestUrl.endsWith(".js", ignoreCase = true) -> 48_000L
+            requestUrl.contains("video", ignoreCase = true) || requestUrl.contains("vast", ignoreCase = true) -> 240_000L
+            else -> 22_000L
         }
 
         _stats.update { current ->
@@ -226,8 +293,8 @@ class AdBlockEngine(
             val newRecentMap = current.recentBlockedByDomain.toMutableMap()
             val list = newRecentMap[pageHost].orEmpty().toMutableList()
             list.add(0, BlockedRequestEntry(requestUrl, reqHost, pageHost, reason))
-            if (list.size > 40) {
-                list.subList(40, list.size).clear()
+            if (list.size > 50) {
+                list.subList(50, list.size).clear()
             }
             newRecentMap[pageHost] = list
 
@@ -278,10 +345,10 @@ class AdBlockEngine(
     }
 
     private fun compileLines(rawLines: List<String>) {
-        val blockedDomains = HashSet<String>(4096)
-        val exceptionDomains = HashSet<String>(256)
-        val urlRules = ArrayList<UrlFilterRule>(512)
-        val globalCosmetics = LinkedHashSet<String>(128)
+        val blockedDomains = HashSet<String>(16384)
+        val exceptionDomains = HashSet<String>(512)
+        val urlRules = ArrayList<UrlFilterRule>(1024)
+        val globalCosmetics = LinkedHashSet<String>(256)
         val domainCosmetics = HashMap<String, MutableList<String>>()
         val domainCosmeticExceptions = HashMap<String, MutableSet<String>>()
         var count = 0
@@ -290,7 +357,6 @@ class AdBlockEngine(
             val line = raw.trim()
             if (line.isEmpty() || line.startsWith("!") || line.startsWith("[")) continue
 
-            // Cosmetic hide rules: ##selector or domain1,domain2##selector
             val cosmeticExceptionIdx = line.indexOf("#@#")
             if (cosmeticExceptionIdx >= 0) {
                 val domainsPart = line.substring(0, cosmeticExceptionIdx)
@@ -308,12 +374,20 @@ class AdBlockEngine(
             if (cosmeticIdx >= 0) {
                 val domainsPart = line.substring(0, cosmeticIdx)
                 val selector = line.substring(cosmeticIdx + 2).trim()
-                if (selector.isNotEmpty() && !selector.startsWith("+js(") && !selector.startsWith(":")) {
+                if (selector.isNotEmpty() &&
+                    !selector.startsWith("+js(") &&
+                    !selector.startsWith("^") &&
+                    !selector.contains(":has-text(") &&
+                    !selector.contains(":xpath(") &&
+                    !selector.contains(":upward(") &&
+                    !selector.contains(":style(")
+                ) {
                     if (domainsPart.isEmpty()) {
-                        globalCosmetics.add(selector)
+                        if (globalCosmetics.size < 650) globalCosmetics.add(selector)
                     } else {
                         domainsPart.split(',').map { normalizeHost(it) }.filter { it.isNotEmpty() }.forEach { dom ->
-                            domainCosmetics.getOrPut(dom) { ArrayList() }.add(selector)
+                            val list = domainCosmetics.getOrPut(dom) { ArrayList() }
+                            if (list.size < 120) list.add(selector)
                         }
                     }
                     count++
@@ -321,7 +395,6 @@ class AdBlockEngine(
                 continue
             }
 
-            // Hosts file lines: "0.0.0.0 example.com" or "127.0.0.1 example.com"
             if (line.startsWith("0.0.0.0 ") || line.startsWith("127.0.0.1 ")) {
                 val parts = line.split(Regex("\\s+"))
                 if (parts.size >= 2) {
@@ -340,7 +413,6 @@ class AdBlockEngine(
             val patternPart = (if (dollarIdx >= 0) body.substring(0, dollarIdx) else body).trim()
             val optionsPart = if (dollarIdx >= 0) body.substring(dollarIdx + 1).trim() else ""
 
-            // Pure domain rule without URL path or options: ||example.com^
             if (optionsPart.isEmpty() && patternPart.startsWith("||")) {
                 val clean = patternPart.removePrefix("||").removeSuffix("^").trim()
                 if (isValidDomainToken(clean)) {
@@ -351,14 +423,13 @@ class AdBlockEngine(
                 }
             }
 
-            // URL rule with optional flags
-            if (patternPart.length >= 4) {
+            if (patternPart.length >= 4 && urlRules.size < 4500) {
                 val cleanPattern = patternPart
                     .removePrefix("||")
                     .removePrefix("|")
                     .removeSuffix("^")
                     .lowercase()
-                if (cleanPattern.length >= 4 && !cleanPattern.startsWith("/\\")) {
+                if (cleanPattern.length >= 4 && !cleanPattern.startsWith("/\\") && !cleanPattern.contains('*')) {
                     val options = if (optionsPart.isEmpty()) emptyList() else optionsPart.lowercase().split(',')
                     var thirdPartyOnly = false
                     var firstPartyOnly = false
@@ -442,15 +513,18 @@ class AdBlockEngine(
         val popupRoots = listOf(
             "popads.net", "popcash.net", "propellerads.com", "propellerclick.com",
             "adsterra.com", "effectivegatecpm.com", "highperformanceformat.com",
-            "clickadu.com", "hilltopads.net", "hilltopads.com", "exoclick.com",
+            "profitabledisplaynetwork.com", "profitablecpmrate.com", "highcpmrevenuegate.com",
+            "clickadu.com", "hilltopads.net", "hilltopads.com", "exoclick.com", "exosrv.com",
             "trafficjunky.net", "juicyads.com", "admaven.com", "ad-maven.com",
-            "monetag.com", "onclickalgo.com", "propush.me", "galaksion.com"
+            "monetag.com", "onclickalgo.com", "onclickmax.com", "propush.me",
+            "galaksion.com", "alwingulla.com", "thaudray.com", "glizauvo.net",
+            "dolohen.com", "clickaine.com", "rollerads.com", "mybid.io"
         )
         return popupRoots.any { host == it || host.endsWith(".$it") }
     }
 
     private fun isAdSubdomain(host: String): Boolean {
-        return host.startsWith("ads.") || host.startsWith("adx.") || host.startsWith("adservice.") || host.startsWith("pixel.")
+        return heuristicAdSubdomainPrefixes.any { host.startsWith(it) }
     }
 
     private fun isSameSite(hostA: String, hostB: String): Boolean {

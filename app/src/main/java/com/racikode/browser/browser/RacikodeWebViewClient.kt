@@ -196,18 +196,17 @@ class RacikodeWebViewClient(
         val host = UrlUtils.extractDomain(url)
         val siteSettings = database.getSiteShields(host, prefs)
         val shieldsOn = prefs.shieldsEnabled && siteSettings.shieldsEnabled
-        val needFallbackDark = prefs.forceDarkWeb && !WebViewFeature.isFeatureSupported(WebViewFeature.ALGORITHMIC_DARKENING)
         val cosmeticCss = if (shieldsOn && siteSettings.cosmeticFiltering) {
             adBlockEngine.getCosmeticCss(host)
         } else ""
 
-        val js = WebScripts.buildShieldsScript(
+        val js = WebScripts.buildPageShieldsScript(
             cosmeticCss = cosmeticCss,
             enableCosmetic = shieldsOn && siteSettings.cosmeticFiltering,
             enableAntiAdblock = shieldsOn,
             enableAntiFingerprint = shieldsOn && siteSettings.antiFingerprinting,
             enableYoutubeAdSkip = shieldsOn,
-            forceDarkCss = needFallbackDark
+            forceDarkWeb = prefs.forceDarkWeb
         )
         view.evaluateJavascript(js, null)
     }

@@ -98,13 +98,9 @@ object WebViewFactory {
 
         if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
             runCatching {
-                val baseScript = WebScripts.buildShieldsScript(
-                    cosmeticCss = "",
-                    enableCosmetic = false,
-                    enableAntiAdblock = prefs.shieldsEnabled,
-                    enableAntiFingerprint = prefs.shieldsEnabled && prefs.antiFingerprinting,
-                    enableYoutubeAdSkip = prefs.shieldsEnabled,
-                    forceDarkCss = false
+                val baseScript = WebScripts.buildDocumentStartScript(
+                    enableShields = prefs.shieldsEnabled,
+                    enableAntiFingerprint = prefs.shieldsEnabled && prefs.antiFingerprinting
                 )
                 WebViewCompat.addDocumentStartJavaScript(webView, baseScript, setOf("*"))
             }
@@ -190,9 +186,11 @@ object WebViewFactory {
         cookieManager.setAcceptCookie(true)
         cookieManager.setAcceptThirdPartyCookies(webView, !prefs.blockThirdPartyCookies && !isPrivate)
 
+        // Disable OEM algorithmic darkening to prevent double-inversion;
+        // BrowserGuweh's luminance-aware Dark Reader engine in WebScripts handles all Android 9-15+ pages cleanly.
         if (WebViewFeature.isFeatureSupported(WebViewFeature.ALGORITHMIC_DARKENING)) {
             runCatching {
-                WebSettingsCompat.setAlgorithmicDarkeningAllowed(settings, prefs.forceDarkWeb)
+                WebSettingsCompat.setAlgorithmicDarkeningAllowed(settings, false)
             }
         }
     }

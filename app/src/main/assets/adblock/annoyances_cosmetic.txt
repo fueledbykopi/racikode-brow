@@ -1,14 +1,21 @@
-! Title: Racikode Cosmetic & Annoyances Filter List
-! Global Ad Container Selectors
+! Title: BrowserGuweh Ultra Cosmetic & Annoyances Filter List
+! Global Ad Containers, Banners, Sticky Overlays & Native Widgets
 ##.adsbygoogle
 ##ins.adsbygoogle
 ##[id^="google_ads_iframe"]
 ##[id^="div-gpt-ad"]
+##[id^="gpt_unit_"]
 ##[data-google-query-id]
 ##[data-ad-slot]
 ##[data-ad-client]
 ##[data-ad-unit]
 ##[data-ad-region]
+##[data-ad-name]
+##[data-ad-type]
+##[data-ad-targeting]
+##[data-ads]
+##[aria-label="Advertisement"]
+##[aria-label="Sponsored"]
 ##.ad-container
 ##.ad-wrapper
 ##.ad-banner
@@ -16,35 +23,80 @@
 ##.ad-box
 ##.ad-unit
 ##.ad-placeholder
+##.ad-leaderboard
+##.ad-sidebar
+##.ad-sticky
+##.ad-footer
+##.ad-header
 ##.ads-container
 ##.ads-wrapper
+##.ads-banner
+##.ads-box
+##.ads-slot
 ##.adsbox
+##.ad_container
+##.ad_wrapper
+##.ad_banner
 ##.advertisement
 ##.advert-banner
+##.advert-container
+##.advertising
 ##.sponsored-content
 ##.sponsored-post
 ##.sponsored-card
+##.sponsored-box
 ##.native-ad
+##.native-ads
 ##.taboola-container
 ##[id^="taboola-"]
+##.trc_rbox_container
 ##.OUTBRAIN
 ##[data-widget-id^="OUTBRAIN"]
+##.ob-widget
 ##.mgbox
 ##[id^="ScriptRoot"]
+##[id^="M"][id*="Composite"]
 ##.sticky-ad
+##.sticky-ads
 ##.floating-ad
+##.floating-ads
 ##.popup-ad
 ##.interstitial-ad
+##.bottom-ad
+##.top-ad
+##.banner-ad
+##.banner_ads
+##.iklan
+##.iklan-top
+##.iklan-bottom
+##.iklan-sticky
+##.iklan-floating
+##[id^="iklan"]
+##[class*="iklan-"]
+##[class*="ads-sticky"]
+##[class*="ad-sticky"]
 ##iframe[src*="doubleclick.net"]
 ##iframe[src*="googlesyndication.com"]
 ##iframe[src*="adnxs.com"]
 ##iframe[src*="taboola.com"]
 ##iframe[src*="outbrain.com"]
+##iframe[src*="mgid.com"]
+##iframe[src*="adsterra"]
+##iframe[src*="exoclick"]
+##iframe[src*="propeller"]
+##iframe[src*="popads"]
+##iframe[src*="a-ads.com"]
+##iframe[id^="google_ads"]
 ##amp-ad
+##amp-sticky-ad
 ##amp-embed[type="taboola"]
 ##amp-embed[type="outbrain"]
+##amp-embed[type="mgid"]
+##amp-embed[type="dable"]
+##.dable-widget
+##[id^="dablewidget_"]
 
-! Cookie & GDPR Annoyance Banners
+! Cookie, GDPR, App-Install Nag & Push Notification Annoyances
 ###onetrust-consent-sdk
 ###CybotCookiebotDialog
 ###cookie-banner
@@ -52,37 +104,79 @@
 ###cookie-notice
 ###gdpr-banner
 ###didomi-host
+###qc-cmp2-container
 ##.cookie-banner
 ##.cookie-consent
 ##.cookie-notice
 ##.cc-window
 ##.fc-consent-root
+##.fc-dialog-overlay
+##.onesignal-slidedown-container
+###onesignal-slidedown-container
+##.smartbanner
 
-! YouTube Mobile & Desktop Ad / Promotion Elements
+! YouTube Mobile & Desktop Ads, Promos & Upsells
 youtube.com##ytd-ad-slot-renderer
+youtube.com##ytd-in-feed-ad-layout-renderer
+youtube.com##ytd-promoted-sparkles-web-renderer
+youtube.com##ytd-promoted-video-renderer
+youtube.com##ytd-display-ad-renderer
+youtube.com##ytd-companion-slot-renderer
+youtube.com##ytd-banner-promo-renderer
+youtube.com##ytd-statement-banner-renderer
+youtube.com##ytd-mealbar-promo-renderer
 youtube.com##ytm-promoted-sparkles-web-renderer
+youtube.com##ytm-promoted-sparkles-text-search-renderer
 youtube.com##ytm-promoted-video-renderer
 youtube.com##ytm-companion-ad-renderer
+youtube.com##ytm-statement-banner-renderer
+youtube.com##ytm-mealbar-promo-renderer
+youtube.com##ad-slot-renderer
 youtube.com##.ytp-ad-module
 youtube.com##.ytp-ad-overlay-container
 youtube.com##.ytp-ad-player-overlay
-youtube.com##ytd-banner-promo-renderer
+youtube.com##.ytp-ad-image-overlay
 youtube.com###player-ads
-m.youtube.com##ytm-promoted-sparkles-text-search-renderer
-m.youtube.com##ytm-statement-banner-renderer
+youtube.com###masthead-ad
+m.youtube.com##ytm-promoted-sparkles-web-renderer
+m.youtube.com##ytm-promoted-video-renderer
+m.youtube.com##ad-slot-renderer
 m.youtube.com##.ad-showing .ytp-ad-text
 
 ! Google Search Sponsored Results
 google.com###tads
 google.com###tadsb
 google.com##[data-text-ad]
+google.com##.commercial-unit-desktop-top
+google.com##.commercial-unit-mobile-top
 google.co.id###tads
 google.co.id###tadsb
+google.co.id##[data-text-ad]
 
-! News & Media Popups (ID / Global)
+! Reddit & Social Promoted Posts
+reddit.com##shreddit-ad-post
+reddit.com##[data-promoted="true"]
+reddit.com##.promotedlink
+
+! Indonesian News & Media Sticky / Floating Banners
 kompas.com##.ads-bottom
 kompas.com##.ads-sticky
+kompas.com##.kcm-track-ads
+kompas.com##.ads-partner-wrap
 detik.com##.ads-sticky
 detik.com##.banner_top
+detik.com##.parallax_billboard
+detik.com##.static_detail
 tribunnews.com##.ads-bottom
 tribunnews.com##.pop-ads
+tribunnews.com##.ads-sticky
+liputan6.com##.ads-sticky
+liputan6.com##.advertisement-placeholder
+cnnindonesia.com##.ads-sticky
+cnnindonesia.com##.banner_ads
+okezone.com##.ads-sticky
+sindonews.com##.ads-sticky
+kumparan.com##[data-qa-id="ad-slot"]
+suara.com##.ads-sticky
+idntimes.com##.ads-sticky
+kapanlagi.com##.ads-sticky

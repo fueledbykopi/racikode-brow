@@ -128,7 +128,7 @@ fun StartPage(
                             )
                         }
                         Text(
-                            text = "Racikode won't remember the pages you visited, your search history, or your AutoFill information after you close a tab in Private Browsing.",
+                            text = "BrowserGuweh won't remember the pages you visited, your search history, or your AutoFill information after you close a tab in Private Browsing.",
                             color = Color(0xFFB4B4BE),
                             fontSize = 13.sp,
                             lineHeight = 18.sp

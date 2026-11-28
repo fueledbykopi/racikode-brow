@@ -51,7 +51,7 @@ class AdvancedDownloadEngine(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val activeJobs = ConcurrentHashMap<String, Job>()
     private val stagingDir = File(context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), "staging").apply { mkdirs() }
-    private val privateFallbackDir = File(context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), "Racikode").apply { mkdirs() }
+    private val privateFallbackDir = File(context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), "BrowserGuweh").apply { mkdirs() }
 
     private var semaphore = Semaphore(preferences.state.value.maxConcurrentDownloads)
 
@@ -515,7 +515,7 @@ class AdvancedDownloadEngine(
             val values = ContentValues().apply {
                 put(MediaStore.Downloads.DISPLAY_NAME, safeName)
                 put(MediaStore.Downloads.MIME_TYPE, mimeType.ifBlank { "application/octet-stream" })
-                put(MediaStore.Downloads.RELATIVE_PATH, "${Environment.DIRECTORY_DOWNLOADS}/Racikode")
+                put(MediaStore.Downloads.RELATIVE_PATH, "${Environment.DIRECTORY_DOWNLOADS}/BrowserGuweh")
                 put(MediaStore.Downloads.IS_PENDING, 1)
             }
             val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
@@ -541,7 +541,7 @@ class AdvancedDownloadEngine(
         // Android 9 (API 28) public Downloads fallback or app-scoped external Downloads
         val publicDir = File(
             Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
-            "Racikode"
+            "BrowserGuweh"
         )
         val targetDir = if (publicDir.exists() || publicDir.mkdirs()) publicDir else privateFallbackDir
         val destFile = uniqueDiskFile(targetDir, safeName)

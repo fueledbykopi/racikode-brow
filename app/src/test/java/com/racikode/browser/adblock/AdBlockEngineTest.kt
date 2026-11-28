@@ -95,4 +95,28 @@ class AdBlockEngineTest {
         assertTrue(engine.isPopupOrAdRedirect("https://serve.popads.net/pop.js", "https://site.org"))
         assertFalse(engine.isPopupOrAdRedirect("https://site.org/next-page", "https://site.org"))
     }
+
+    @Test
+    fun blocksHeuristicAdSubdomainsAndYoutubeAdEndpoints() {
+        val heuristicHost = engine.shouldBlock(
+            requestUrl = "https://adserver.randomnetwork.xyz/banner.js",
+            pageUrl = "https://article.example.org/read",
+            resourceType = ResourceType.SCRIPT
+        )
+        assertTrue(heuristicHost.shouldBlock)
+
+        val ytAd = engine.shouldBlock(
+            requestUrl = "https://www.youtube.com/api/stats/ads?v=123",
+            pageUrl = "https://m.youtube.com/watch?v=123",
+            resourceType = ResourceType.XHR
+        )
+        assertTrue(ytAd.shouldBlock)
+
+        val safeCdn = engine.shouldBlock(
+            requestUrl = "https://cdn.jsdelivr.net/npm/vue@3/dist/vue.global.js",
+            pageUrl = "https://app.example.org",
+            resourceType = ResourceType.SCRIPT
+        )
+        assertFalse(safeCdn.shouldBlock)
+    }
 }

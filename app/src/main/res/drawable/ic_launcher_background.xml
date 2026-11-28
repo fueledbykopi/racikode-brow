@@ -5,6 +5,7 @@
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
+    <!-- Deep flagship sapphire-to-aqua aurora backdrop -->
     <path android:pathData="M0,0h108v108h-108z">
         <aapt:attr name="android:fillColor">
             <gradient
@@ -14,13 +15,50 @@
                 android:startY="0"
                 android:type="linear">
                 <item
-                    android:color="#FF0A84FF"
+                    android:color="#FF090F2C"
                     android:offset="0" />
                 <item
-                    android:color="#FF0051D5"
-                    android:offset="0.55" />
+                    android:color="#FF12367A"
+                    android:offset="0.45" />
                 <item
-                    android:color="#FF061A40"
+                    android:color="#FF0A84FF"
+                    android:offset="0.82" />
+                <item
+                    android:color="#FF38E8FF"
+                    android:offset="1" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <!-- Soft upper-right aurora highlight -->
+    <path android:pathData="M24,0h84v84h-84z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:centerX="82"
+                android:centerY="24"
+                android:gradientRadius="56"
+                android:type="radial">
+                <item
+                    android:color="#5564F4FF"
+                    android:offset="0" />
+                <item
+                    android:color="#0064F4FF"
+                    android:offset="1" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <!-- Soft bottom-left magenta depth glow -->
+    <path android:pathData="M0,36h72v72h-72z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:centerX="22"
+                android:centerY="88"
+                android:gradientRadius="48"
+                android:type="radial">
+                <item
+                    android:color="#55FF2E93"
+                    android:offset="0" />
+                <item
+                    android:color="#00FF2E93"
                     android:offset="1" />
             </gradient>
         </aapt:attr>

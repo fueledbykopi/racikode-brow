@@ -76,6 +76,6 @@ object UrlUtils {
     fun monogramForTitle(title: String?, url: String?): String {
         val host = extractDomain(url)
         val source = host.ifBlank { title.orEmpty() }.trim()
-        return source.firstOrNull()?.uppercaseChar()?.toString() ?: "R"
+        return source.firstOrNull()?.uppercaseChar()?.toString() ?: "B"
     }
 }

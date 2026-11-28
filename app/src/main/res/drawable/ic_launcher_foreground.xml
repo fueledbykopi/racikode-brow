@@ -1,33 +1,110 @@
 <?xml version="1.0" encoding="utf-8"?>
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <!-- Outer Safari-inspired compass ring -->
+
+    <!-- Translucent Liquid Glass outer orbital halo -->
     <path
-        android:fillColor="#1AFFFFFF"
-        android:pathData="M54,20a34,34 0 1,0 0,68a34,34 0 1,0 0,-68z"
-        android:strokeColor="#FFFFFFFF"
-        android:strokeWidth="2.8" />
-    <!-- Cardinal ticks -->
+        android:fillColor="#18FFFFFF"
+        android:pathData="M54,23a31,31 0 1,0 0,62a31,31 0 1,0 0,-62z"
+        android:strokeColor="#66FFFFFF"
+        android:strokeWidth="1.6" />
+
+    <!-- Supersonic kinetic speed arc (top-left to bottom-right sweep) -->
     <path
-        android:pathData="M54,24v5M54,79v5M24,54h5M79,54h5"
-        android:strokeColor="#CCFFFFFF"
+        android:pathData="M30,45 A26,26 0 0,1 67,31"
         android:strokeLineCap="round"
-        android:strokeWidth="2.2" />
-    <!-- North-East Crimson/Coral Needle -->
+        android:strokeWidth="3.2">
+        <aapt:attr name="android:strokeColor">
+            <gradient
+                android:endX="67"
+                android:endY="31"
+                android:startX="30"
+                android:startY="45"
+                android:type="linear">
+                <item
+                    android:color="#00FFFFFF"
+                    android:offset="0" />
+                <item
+                    android:color="#EE7DF9FF"
+                    android:offset="1" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Lower orbital speed trail -->
     <path
-        android:fillColor="#FFFF3B30"
-        android:pathData="M71,37 L58.5,58.5 L49.5,49.5 Z" />
-    <!-- South-West Pure White Needle -->
+        android:pathData="M78,63 A26,26 0 0,1 41,77"
+        android:strokeLineCap="round"
+        android:strokeWidth="2.8">
+        <aapt:attr name="android:strokeColor">
+            <gradient
+                android:endX="41"
+                android:endY="77"
+                android:startX="78"
+                android:startY="63"
+                android:type="linear">
+                <item
+                    android:color="#00FF5E9C"
+                    android:offset="0" />
+                <item
+                    android:color="#EEFF5E9C"
+                    android:offset="1" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Aerodynamic Prism Compass Needle: Luminous Coral-Flame North-East Tip -->
+    <path android:pathData="M73,35 L58,59 L49,50 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:endX="49"
+                android:endY="55"
+                android:startX="73"
+                android:startY="35"
+                android:type="linear">
+                <item
+                    android:color="#FFFF8A3D"
+                    android:offset="0" />
+                <item
+                    android:color="#FFFF2E6C"
+                    android:offset="1" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Aerodynamic Prism Compass Needle: Pure Crystal-Cyan South-West Wing -->
+    <path android:pathData="M35,73 L49,50 L58,59 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:endX="35"
+                android:endY="73"
+                android:startX="56"
+                android:startY="52"
+                android:type="linear">
+                <item
+                    android:color="#FFFFFFFF"
+                    android:offset="0" />
+                <item
+                    android:color="#FFB8F3FF"
+                    android:offset="1" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Crisp Specular Center Core -->
     <path
         android:fillColor="#FFFFFFFF"
-        android:pathData="M37,71 L49.5,49.5 L58.5,58.5 Z" />
-    <!-- Center Pivot -->
+        android:pathData="M54,50.5a3.5,3.5 0 1,0 0,7a3.5,3.5 0 1,0 0,-7z" />
     <path
         android:fillColor="#FF0A84FF"
-        android:pathData="M54,50a4,4 0 1,0 0,8a4,4 0 1,0 0,-8z"
-        android:strokeColor="#FFFFFFFF"
-        android:strokeWidth="1.5" />
+        android:pathData="M54,52.2a1.8,1.8 0 1,0 0,3.6a1.8,1.8 0 1,0 0,-3.6z" />
+
+    <!-- Subtle starlight glint near upper-right tip -->
+    <path
+        android:fillColor="#E6FFFFFF"
+        android:pathData="M73,31 L74.1,33.9 L77,35 L74.1,36.1 L73,39 L71.9,36.1 L69,35 L71.9,33.9 Z" />
 </vector>

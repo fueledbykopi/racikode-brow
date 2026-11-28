@@ -6,6 +6,9 @@ import android.view.ViewGroup
 import android.widget.FrameLayout
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
@@ -22,6 +25,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -132,8 +136,18 @@ fun BrowserScreen(
     var showAddFavoriteDialog by remember { mutableStateOf(false) }
     var movingTab by remember { mutableStateOf<BrowserTab?>(null) }
 
+    val webViewBottomClearance by animateDpAsState(
+        targetValue = when (prefs.safariBarLayout) {
+            SafariBarLayout.COMPACT -> if (isBarCollapsed) 44.dp else 68.dp
+            SafariBarLayout.BOTTOM -> if (isBarCollapsed) 44.dp else 108.dp
+            SafariBarLayout.TOP -> if (isBarCollapsed) 0.dp else 64.dp
+        },
+        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+        label = "webview_bottom_clearance"
+    )
+
     val shareCurrentPage = {
-        val shareTarget = activeTab.url.ifBlank { "https://github.com/fueledbykopi/racikode-brow" }
+        val shareTarget = activeTab.url.ifBlank { "https://vibecodingmom.ai" }
         val shareIntent = Intent(Intent.ACTION_SEND).apply {
             type = "text/plain"
             putExtra(Intent.EXTRA_SUBJECT, activeTab.title)
@@ -211,7 +225,9 @@ fun BrowserScreen(
                             .then(
                                 if (prefs.safariBarLayout != SafariBarLayout.TOP) Modifier.statusBarsPadding()
                                 else Modifier
-                            ),
+                            )
+                            .navigationBarsPadding()
+                            .padding(bottom = webViewBottomClearance),
                         factory = { ctx ->
                             FrameLayout(ctx).apply {
                                 layoutParams = ViewGroup.LayoutParams(
@@ -598,6 +614,7 @@ fun BrowserScreen(
             preferencesManager = app.preferencesManager,
             onOpenThemePicker = { showThemePicker = true },
             onOpenShields = { showShieldsSheet = true },
+            onOpenUrl = { url -> app.tabManager.loadInTab(activeTab.id, url) },
             onClearBrowsingData = {
                 app.browserDatabase.clearHistory()
                 app.tabManager.clearAllWebViewData(includeCookies = true)

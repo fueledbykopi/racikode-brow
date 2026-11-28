@@ -122,7 +122,7 @@ fun ShieldsSheet(
                         }
                         Column {
                             Text(
-                                text = domain.ifBlank { "Racikode Shields" },
+                                text = domain.ifBlank { "BrowserGuweh Shields" },
                                 color = theme.onSurface,
                                 fontSize = 17.sp,
                                 fontWeight = FontWeight.Bold,
