@@ -63,11 +63,11 @@ class AdBlockEngine(
         "/prebid.js", "/prebid.min.js", "/pbjs.js",
         "/interstitial-ad", "/banner_ads/", "/ads/banners/",
         "/vast.xml", "/vmap.xml", "/preroll", "/midroll",
-        "/youtube.com/pagead/", "/youtube.com/ptracking",
-        "/youtube.com/api/stats/ads", "/youtube.com/get_midroll_",
+        "youtube.com/pagead/", "youtube.com/ptracking",
+        "youtube.com/api/stats/ads", "youtube.com/get_midroll_",
         "/youtubei/v1/log_event", "/fbevents.js", "/gtm.js?id=",
         "/gtag/js?id=", "/analytics.js", "/outbrain", "/taboola",
-        "/mgid.com/", "/adsterra", "/exoclick", "/propellerads",
+        "mgid.com/", "/adsterra", "/exoclick", "/propellerads",
         "/clickadu", "/hilltopads", "/monetag"
     )
 

@@ -493,10 +493,10 @@
 /vmap.xml
 /preroll-ad
 /midroll-ad
-/youtube.com/pagead/
-/youtube.com/ptracking
-/youtube.com/api/stats/ads
-/youtube.com/get_midroll_
+youtube.com/pagead/
+youtube.com/ptracking
+youtube.com/api/stats/ads
+youtube.com/get_midroll_
 /youtubei/v1/log_event
 /ad_status.js
 /showads.js
