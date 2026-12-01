@@ -12,6 +12,7 @@ import kotlinx.coroutines.flow.update
 
 data class BrowserPreferences(
     val selectedTheme: BrowserThemeId = BrowserThemeId.IOS_LIGHT,
+    val syncAppIconWithTheme: Boolean = true,
     val safariBarLayout: SafariBarLayout = SafariBarLayout.COMPACT,
     val searchEngine: SearchEngine = SearchEngine.GOOGLE,
     val shieldsEnabled: Boolean = true,
@@ -52,6 +53,7 @@ class PreferencesManager(context: Context) {
     private fun load(): BrowserPreferences {
         return BrowserPreferences(
             selectedTheme = BrowserThemeId.fromId(prefs.getString("selected_theme", BrowserThemeId.IOS_LIGHT.id)),
+            syncAppIconWithTheme = prefs.getBoolean("sync_app_icon_with_theme", true),
             safariBarLayout = SafariBarLayout.fromId(prefs.getString("safari_bar_layout", SafariBarLayout.COMPACT.id)),
             searchEngine = SearchEngine.fromId(prefs.getString("search_engine", SearchEngine.GOOGLE.id)),
             shieldsEnabled = prefs.getBoolean("shields_enabled", true),
@@ -86,6 +88,11 @@ class PreferencesManager(context: Context) {
     fun setTheme(theme: BrowserThemeId) {
         prefs.edit().putString("selected_theme", theme.id).apply()
         _state.update { it.copy(selectedTheme = theme) }
+    }
+
+    fun setSyncAppIconWithTheme(enabled: Boolean) {
+        prefs.edit().putBoolean("sync_app_icon_with_theme", enabled).apply()
+        _state.update { it.copy(syncAppIconWithTheme = enabled) }
     }
 
     fun setSafariBarLayout(layout: SafariBarLayout) {

@@ -11,20 +11,20 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.AutoStories
+import androidx.compose.material.icons.rounded.AddBox
+import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.BookmarkBorder
 import androidx.compose.material.icons.rounded.DesktopWindows
-import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.DownloadForOffline
 import androidx.compose.material.icons.rounded.FindInPage
 import androidx.compose.material.icons.rounded.Home
-import androidx.compose.material.icons.rounded.NightlightRound
+import androidx.compose.material.icons.rounded.IosShare
+import androidx.compose.material.icons.rounded.MenuBook
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.PhoneAndroid
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Settings
-import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material.icons.rounded.ZoomIn
@@ -92,7 +92,7 @@ fun PageMenuSheet(
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 QuickTile(
-                    icon = Icons.Rounded.Add,
+                    icon = Icons.Rounded.AddBox,
                     label = "New Tab",
                     modifier = Modifier.weight(1f),
                     onClick = { onNewTab(); onDismiss() }
@@ -112,7 +112,7 @@ fun PageMenuSheet(
                     onClick = { onToggleBookmark(); onDismiss() }
                 )
                 QuickTile(
-                    icon = Icons.Rounded.Share,
+                    icon = Icons.Rounded.IosShare,
                     label = "Share",
                     modifier = Modifier.weight(1f),
                     onClick = { onSharePage(); onDismiss() }
@@ -165,7 +165,7 @@ fun PageMenuSheet(
                 Column(modifier = Modifier.fillMaxWidth()) {
                     if (!tab.isStartPage) {
                         MenuActionRow(
-                            icon = Icons.Rounded.AutoStories,
+                            icon = Icons.Rounded.MenuBook,
                             title = if (tab.isReaderMode) "Exit Reader View" else "Show Reader View",
                             accent = tab.isReaderMode,
                             onClick = { onToggleReaderMode(); onDismiss() }
@@ -188,7 +188,7 @@ fun PageMenuSheet(
                         )
                     }
                     MenuActionRow(
-                        icon = Icons.Rounded.NightlightRound,
+                        icon = Icons.Rounded.Bedtime,
                         title = if (eyeCareEnabled) "Eye Care & Dimmer (Active)" else "Eye Care & Dimmer",
                         accent = eyeCareEnabled,
                         onClick = { onDismiss(); onOpenEyeCare() }
@@ -200,11 +200,11 @@ fun PageMenuSheet(
                     )
                     MenuActionRow(
                         icon = Icons.Rounded.Palette,
-                        title = "Themes (GTA 6, Cyberpunk, Retro, AMOLED...)",
+                        title = "Themes & Dynamic App Icon",
                         onClick = { onDismiss(); onOpenThemes() }
                     )
                     MenuActionRow(
-                        icon = Icons.Rounded.Download,
+                        icon = Icons.Rounded.DownloadForOffline,
                         title = "Download Manager",
                         onClick = { onDismiss(); onOpenDownloads() }
                     )

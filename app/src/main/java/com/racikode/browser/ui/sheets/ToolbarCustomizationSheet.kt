@@ -19,24 +19,25 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AddBox
 import androidx.compose.material.icons.rounded.ArrowBackIosNew
 import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowForwardIos
 import androidx.compose.material.icons.rounded.ArrowUpward
-import androidx.compose.material.icons.rounded.AutoStories
+import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.Bookmarks
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.DarkMode
-import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Contrast
+import androidx.compose.material.icons.rounded.DownloadForOffline
 import androidx.compose.material.icons.rounded.Home
-import androidx.compose.material.icons.rounded.Layers
+import androidx.compose.material.icons.rounded.IosShare
+import androidx.compose.material.icons.rounded.MenuBook
 import androidx.compose.material.icons.rounded.MoreHoriz
-import androidx.compose.material.icons.rounded.NightlightRound
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Settings
-import androidx.compose.material.icons.rounded.Share
-import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.Tab
+import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -62,17 +63,17 @@ fun toolbarActionIcon(action: ToolbarAction): ImageVector = when (action) {
     ToolbarAction.BACK -> Icons.Rounded.ArrowBackIosNew
     ToolbarAction.FORWARD -> Icons.Rounded.ArrowForwardIos
     ToolbarAction.HOME -> Icons.Rounded.Home
-    ToolbarAction.NEW_TAB -> Icons.Rounded.Add
-    ToolbarAction.TABS -> Icons.Rounded.Layers
+    ToolbarAction.NEW_TAB -> Icons.Rounded.AddBox
+    ToolbarAction.TABS -> Icons.Rounded.Tab
     ToolbarAction.PRIVATE_SWITCH -> Icons.Rounded.VisibilityOff
     ToolbarAction.BOOKMARKS -> Icons.Rounded.Bookmarks
-    ToolbarAction.DOWNLOADS -> Icons.Rounded.Download
-    ToolbarAction.SHIELDS -> Icons.Rounded.Shield
-    ToolbarAction.EYE_CARE -> Icons.Rounded.NightlightRound
-    ToolbarAction.DARK_MODE -> Icons.Rounded.DarkMode
-    ToolbarAction.SHARE -> Icons.Rounded.Share
+    ToolbarAction.DOWNLOADS -> Icons.Rounded.DownloadForOffline
+    ToolbarAction.SHIELDS -> Icons.Rounded.VerifiedUser
+    ToolbarAction.EYE_CARE -> Icons.Rounded.Bedtime
+    ToolbarAction.DARK_MODE -> Icons.Rounded.Contrast
+    ToolbarAction.SHARE -> Icons.Rounded.IosShare
     ToolbarAction.RELOAD -> Icons.Rounded.Refresh
-    ToolbarAction.READER -> Icons.Rounded.AutoStories
+    ToolbarAction.READER -> Icons.Rounded.MenuBook
     ToolbarAction.SETTINGS -> Icons.Rounded.Settings
     ToolbarAction.MORE -> Icons.Rounded.MoreHoriz
 }

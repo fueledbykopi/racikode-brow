@@ -23,15 +23,22 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
@@ -48,10 +55,13 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -80,6 +90,7 @@ import com.racikode.browser.ui.sheets.ShieldsSheet
 import com.racikode.browser.ui.sheets.TabGroupsSheet
 import com.racikode.browser.ui.sheets.ThemePickerSheet
 import com.racikode.browser.ui.sheets.ToolbarCustomizationSheet
+import com.racikode.browser.ui.theme.AppIconManager
 import com.racikode.browser.ui.theme.LocalBrowserTheme
 import kotlinx.coroutines.launch
 
@@ -141,12 +152,13 @@ fun BrowserScreen(
     var showAddFavoriteDialog by remember { mutableStateOf(false) }
     var movingTab by remember { mutableStateOf<BrowserTab?>(null) }
 
+    val hasActiveGroupStrip = !activeGroup.isDefault && !activeGroup.isPrivate && !isBarCollapsed && tabsInCurrentGroup.isNotEmpty()
     val webViewBottomClearance by animateDpAsState(
         targetValue = when (prefs.safariBarLayout) {
             SafariBarLayout.COMPACT -> if (isBarCollapsed) 44.dp else 68.dp
             SafariBarLayout.BOTTOM -> if (isBarCollapsed) 44.dp else 108.dp
             SafariBarLayout.TOP -> if (isBarCollapsed) 0.dp else 64.dp
-        },
+        } + if (hasActiveGroupStrip) 42.dp else 0.dp,
         animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
         label = "webview_bottom_clearance"
     )
@@ -206,6 +218,76 @@ fun BrowserScreen(
             }
 
             Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                // Persistent WebView Host: NEVER removes or detaches background WebViews when switching tabs
+                // or opening Start Page, so YouTube / web media keeps playing seamlessly across tab switches!
+                AndroidView(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .then(
+                            if (prefs.safariBarLayout != SafariBarLayout.TOP) Modifier.statusBarsPadding()
+                            else Modifier
+                        )
+                        .navigationBarsPadding()
+                        .padding(bottom = webViewBottomClearance),
+                    factory = { ctx ->
+                        FrameLayout(ctx).apply {
+                            layoutParams = ViewGroup.LayoutParams(
+                                ViewGroup.LayoutParams.MATCH_PARENT,
+                                ViewGroup.LayoutParams.MATCH_PARENT
+                            )
+                        }
+                    },
+                    update = { container ->
+                        val activeWv = if (!activeTab.isStartPage) {
+                            app.tabManager.getOrCreateWebView(activeTab.id)
+                        } else null
+
+                        if (activeWv != null && activeWv.parent !== container) {
+                            (activeWv.parent as? ViewGroup)?.removeView(activeWv)
+                            container.addView(
+                                activeWv,
+                                FrameLayout.LayoutParams(
+                                    ViewGroup.LayoutParams.MATCH_PARENT,
+                                    ViewGroup.LayoutParams.MATCH_PARENT
+                                )
+                            )
+                        }
+
+                        // Keep all attached tabs visible-to-Chromium (offscreen + alpha=0f) so audio/video never pauses
+                        for (i in 0 until container.childCount) {
+                            val child = container.getChildAt(i)
+                            if (child === activeWv) {
+                                child.visibility = View.VISIBLE
+                                child.alpha = 1f
+                                child.translationX = 0f
+                                child.isFocusable = true
+                                child.isFocusableInTouchMode = true
+                                child.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
+                            } else {
+                                child.visibility = View.VISIBLE
+                                child.alpha = 0f
+                                child.translationX = 20000f
+                                child.isFocusable = false
+                                child.isFocusableInTouchMode = false
+                                child.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+                            }
+                        }
+                        activeWv?.bringToFront()
+
+                        // Cap attached idle non-media WebViews to keep memory lean without touching playing media tabs
+                        if (container.childCount > 6) {
+                            for (i in 0 until container.childCount) {
+                                val candidate = container.getChildAt(i)
+                                if (candidate !== activeWv && !app.tabManager.isWebViewProtectedFromDetach(candidate)) {
+                                    container.removeView(candidate)
+                                    break
+                                }
+                            }
+                        }
+                    }
+                )
+
+                // Layer StartPage cleanly above the persistent WebView host when on a Start Page tab
                 if (activeTab.isStartPage) {
                     StartPage(
                         isPrivate = activeTab.isPrivate,
@@ -222,39 +304,6 @@ fun BrowserScreen(
                         onOpenThemePicker = { showThemePicker = true },
                         onOpenShields = { showShieldsSheet = true },
                         onOpenDownloads = { showDownloads = true }
-                    )
-                } else {
-                    AndroidView(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .then(
-                                if (prefs.safariBarLayout != SafariBarLayout.TOP) Modifier.statusBarsPadding()
-                                else Modifier
-                            )
-                            .navigationBarsPadding()
-                            .padding(bottom = webViewBottomClearance),
-                        factory = { ctx ->
-                            FrameLayout(ctx).apply {
-                                layoutParams = ViewGroup.LayoutParams(
-                                    ViewGroup.LayoutParams.MATCH_PARENT,
-                                    ViewGroup.LayoutParams.MATCH_PARENT
-                                )
-                            }
-                        },
-                        update = { container ->
-                            val wv = app.tabManager.getOrCreateWebView(activeTab.id)
-                            if (container.childCount != 1 || container.getChildAt(0) !== wv) {
-                                (wv.parent as? ViewGroup)?.removeView(wv)
-                                container.removeAllViews()
-                                container.addView(
-                                    wv,
-                                    FrameLayout.LayoutParams(
-                                        ViewGroup.LayoutParams.MATCH_PARENT,
-                                        ViewGroup.LayoutParams.MATCH_PARENT
-                                    )
-                                )
-                            }
-                        }
                     )
                 }
             }
@@ -316,51 +365,157 @@ fun BrowserScreen(
             }
         }
 
-        // 3. Authentic iOS 26 Safari Liquid Glass Floating Bottom Bar (with customizable icons)
-        SafariAddressBar(
-            layout = prefs.safariBarLayout,
-            toolbarActions = prefs.toolbarActions,
-            tab = activeTab,
-            activeGroup = activeGroup,
-            tabCount = tabsInCurrentGroup.size,
-            tabBlockedCount = adBlockStats.tabBlockedCounts[activeTab.id] ?: 0,
-            shieldsEnabled = prefs.shieldsEnabled,
-            eyeCareEnabled = prefs.eyeCareEnabled,
-            forceDarkWeb = prefs.forceDarkWeb,
-            activeDownloadCount = activeDownloads.size,
-            activeDownloadProgress = aggregateDownloadProgress,
-            isCollapsed = isBarCollapsed,
-            swipeTabsEnabled = prefs.swipeTabsEnabled,
-            onExpandBar = { app.tabManager.setBarCollapsed(false) },
-            onAddressTap = { showUrlSearch = true },
-            onPageMenuTap = { showPageMenu = true },
-            onShieldsTap = { showShieldsSheet = true },
-            onReloadOrStopTap = { app.tabManager.reloadOrStop() },
-            onBackTap = { app.tabManager.goBack() },
-            onForwardTap = { app.tabManager.goForward() },
-            onHomeTap = { app.tabManager.showStartPageForActive() },
-            onTogglePrivateTap = { app.tabManager.togglePrivateMode() },
-            onEyeCareTap = { showEyeCareSheet = true },
-            onToggleDarkWebTap = {
-                app.preferencesManager.setForceDarkWeb(!prefs.forceDarkWeb)
-                app.tabManager.applyPreferencesToActiveWebViews()
-            },
-            onToggleReaderTap = { app.tabManager.toggleReaderMode() },
-            onSettingsTap = { showSettings = true },
-            onShareTap = { shareCurrentPage() },
-            onDownloadsTap = { showDownloads = true },
-            onLibraryTap = { showLibrary = true },
-            onTabsTap = {
-                app.tabManager.captureThumbnailForActiveTab()
-                showTabSwitcher = true
-            },
-            onMoreMenuTap = { showEllipsisPopover = !showEllipsisPopover },
-            onNewTabQuick = {
-                app.tabManager.createTab(groupId = activeGroup.id, initialUrl = null, select = true)
-            },
-            onSwipeTabDelta = { delta -> app.tabManager.switchAdjacentTab(delta) },
-            modifier = Modifier.align(Alignment.BottomCenter)
-        )
+        // 3. Chrome-style Tab Group Strip (when inside a custom Tab Group) + Floating Bottom Bar
+        Column(
+            modifier = Modifier.align(Alignment.BottomCenter),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            val showGroupStrip = !activeGroup.isDefault && !activeGroup.isPrivate && !isBarCollapsed && tabsInCurrentGroup.isNotEmpty()
+            AnimatedVisibility(
+                visible = showGroupStrip,
+                enter = fadeIn() + slideInVertically { it / 2 },
+                exit = fadeOut() + slideOutVertically { it / 2 }
+            ) {
+                val grpColor = Color(activeGroup.colorHex)
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp)
+                        .padding(bottom = 2.dp),
+                    shape = RoundedCornerShape(16.dp),
+                    color = theme.glassPill.copy(alpha = 0.92f),
+                    border = BorderStroke(1.dp, grpColor.copy(alpha = 0.55f)),
+                    shadowElevation = 6.dp
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 8.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(grpColor.copy(alpha = 0.2f))
+                                .clickable { showTabSwitcher = true }
+                                .padding(horizontal = 8.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(8.dp)
+                                    .clip(CircleShape)
+                                    .background(grpColor)
+                            )
+                            Text(
+                                text = activeGroup.name,
+                                color = theme.onSurface,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1
+                            )
+                        }
+
+                        LazyRow(
+                            modifier = Modifier.weight(1f),
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            items(tabsInCurrentGroup, key = { "strip_${it.id}" }) { gTab ->
+                                val isCur = gTab.id == activeTab.id
+                                Surface(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .clickable { app.tabManager.selectTab(gTab.id) },
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = if (isCur) grpColor else theme.surfaceElevated,
+                                    border = BorderStroke(
+                                        0.6.dp,
+                                        if (isCur) grpColor else theme.glassBorder
+                                    )
+                                ) {
+                                    Text(
+                                        text = UrlUtils.formatDisplayHost(gTab.url)
+                                            .ifBlank { gTab.title }
+                                            .take(14),
+                                        color = if (isCur) Color.White else theme.onSurface,
+                                        fontSize = 11.sp,
+                                        fontWeight = if (isCur) FontWeight.Bold else FontWeight.Medium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                    )
+                                }
+                            }
+                        }
+
+                        Box(
+                            modifier = Modifier
+                                .size(26.dp)
+                                .clip(CircleShape)
+                                .background(grpColor.copy(alpha = 0.18f))
+                                .clickable {
+                                    app.tabManager.createTab(groupId = activeGroup.id, initialUrl = null, select = true)
+                                },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Add,
+                                contentDescription = "Add tab to group",
+                                tint = grpColor,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    }
+                }
+            }
+
+            SafariAddressBar(
+                layout = prefs.safariBarLayout,
+                toolbarActions = prefs.toolbarActions,
+                tab = activeTab,
+                activeGroup = activeGroup,
+                tabCount = if (activeTab.isPrivate) tabs.count { it.isPrivate } else tabs.count { !it.isPrivate },
+                tabBlockedCount = adBlockStats.tabBlockedCounts[activeTab.id] ?: 0,
+                shieldsEnabled = prefs.shieldsEnabled,
+                eyeCareEnabled = prefs.eyeCareEnabled,
+                forceDarkWeb = prefs.forceDarkWeb,
+                activeDownloadCount = activeDownloads.size,
+                activeDownloadProgress = aggregateDownloadProgress,
+                isCollapsed = isBarCollapsed,
+                swipeTabsEnabled = prefs.swipeTabsEnabled,
+                onExpandBar = { app.tabManager.setBarCollapsed(false) },
+                onAddressTap = { showUrlSearch = true },
+                onPageMenuTap = { showPageMenu = true },
+                onShieldsTap = { showShieldsSheet = true },
+                onReloadOrStopTap = { app.tabManager.reloadOrStop() },
+                onBackTap = { app.tabManager.goBack() },
+                onForwardTap = { app.tabManager.goForward() },
+                onHomeTap = { app.tabManager.showStartPageForActive() },
+                onTogglePrivateTap = { app.tabManager.togglePrivateMode() },
+                onEyeCareTap = { showEyeCareSheet = true },
+                onToggleDarkWebTap = {
+                    app.preferencesManager.setForceDarkWeb(!prefs.forceDarkWeb)
+                    app.tabManager.applyPreferencesToActiveWebViews()
+                },
+                onToggleReaderTap = { app.tabManager.toggleReaderMode() },
+                onSettingsTap = { showSettings = true },
+                onShareTap = { shareCurrentPage() },
+                onDownloadsTap = { showDownloads = true },
+                onLibraryTap = { showLibrary = true },
+                onTabsTap = {
+                    app.tabManager.captureThumbnailForActiveTab()
+                    showTabSwitcher = true
+                },
+                onMoreMenuTap = { showEllipsisPopover = !showEllipsisPopover },
+                onNewTabQuick = {
+                    app.tabManager.createTab(groupId = activeGroup.id, initialUrl = null, select = true)
+                },
+                onSwipeTabDelta = { delta -> app.tabManager.switchAdjacentTab(delta) }
+            )
+        }
 
         // 4. iOS 26 Floating Liquid Glass Ellipsis Popover Menu (`•••`)
         AnimatedVisibility(
@@ -467,17 +622,19 @@ fun BrowserScreen(
         ) {
             TabSwitcherOverlay(
                 allTabs = tabs,
-                tabsInGroup = tabsInCurrentGroup,
                 tabGroups = tabGroups,
                 activeTabId = activeTab.id,
                 activeGroup = activeGroup,
+                isMediaPlayingTab = { tabId -> app.tabManager.isMediaPlayingTab(tabId) },
                 onSelectTab = { app.tabManager.selectTab(it) },
                 onCloseTab = { app.tabManager.closeTab(it) },
-                onCreateTab = {
-                    app.tabManager.createTab(groupId = activeGroup.id, initialUrl = null, select = true)
+                onCreateTab = { gid, priv ->
+                    app.tabManager.createTab(groupId = gid, isPrivate = priv, initialUrl = null, select = true)
+                },
+                onCreateTabGroup = { name, colorHex ->
+                    app.tabManager.createTabGroup(name, colorHex, moveCurrentGroupTabs = false)
                 },
                 onSwitchGroup = { gid -> app.tabManager.switchToGroup(gid) },
-                onTogglePrivateMode = { app.tabManager.togglePrivateMode() },
                 onMergeTabsIntoGroup = { srcId, dstId ->
                     app.tabManager.mergeTabsIntoGroup(srcId, dstId)
                 },
@@ -487,13 +644,20 @@ fun BrowserScreen(
                 onRenameTabGroup = { gid, newName ->
                     app.tabManager.renameTabGroup(gid, newName)
                 },
-                onOpenTabGroupsSheet = { showTabGroupsSheet = true },
-                onCycleGroup = { delta -> app.tabManager.cycleGroup(delta) },
+                onUpdateTabGroupColor = { gid, colorHex ->
+                    app.tabManager.updateTabGroupColor(gid, colorHex)
+                },
+                onUngroupTabGroup = { gid ->
+                    app.tabManager.ungroupTabGroup(gid)
+                },
+                onDeleteTabGroup = { gid ->
+                    app.tabManager.deleteTabGroup(gid)
+                },
                 onTogglePinTab = { app.tabManager.togglePinTab(it) },
                 onRequestMoveTab = { tab -> movingTab = tab },
                 onDuplicateTab = { app.tabManager.duplicateTab(it) },
                 onCloseOtherTabs = { app.tabManager.closeOtherTabsInGroup(it) },
-                onCloseAllInGroup = { app.tabManager.closeAllTabsInGroup(activeGroup.id) },
+                onCloseAllInGroup = { gid -> app.tabManager.closeAllTabsInGroup(gid) },
                 onDone = { showTabSwitcher = false }
             )
         }
@@ -630,10 +794,22 @@ fun BrowserScreen(
         ThemePickerSheet(
             selectedThemeId = prefs.selectedTheme,
             forceDarkWeb = prefs.forceDarkWeb,
-            onSelectTheme = { app.preferencesManager.setTheme(it) },
+            syncAppIconWithTheme = prefs.syncAppIconWithTheme,
+            onSelectTheme = { chosen ->
+                app.preferencesManager.setTheme(chosen)
+                if (prefs.syncAppIconWithTheme) {
+                    AppIconManager.applyThemeIcon(context, chosen)
+                }
+            },
             onToggleForceDarkWeb = {
                 app.preferencesManager.setForceDarkWeb(it)
                 app.tabManager.applyPreferencesToActiveWebViews()
+            },
+            onToggleSyncAppIcon = { enabled ->
+                app.preferencesManager.setSyncAppIconWithTheme(enabled)
+                if (enabled) {
+                    AppIconManager.applyThemeIcon(context, prefs.selectedTheme)
+                }
             },
             onDismiss = { showThemePicker = false }
         )

@@ -187,6 +187,15 @@ class BrowserDatabase(context: Context) : SQLiteOpenHelper(context, "racikode_br
         }
     }
 
+    fun updateTabGroupColor(groupId: String, colorHex: Long) {
+        if (groupId == TabGroup.DEFAULT_GROUP_ID || groupId == TabGroup.PRIVATE_GROUP_ID) return
+        synchronized(lock) {
+            val values = ContentValues().apply { put("color_hex", colorHex) }
+            writableDatabase.update("tab_groups", values, "id = ?", arrayOf(groupId))
+            _tabGroups.value = queryTabGroups()
+        }
+    }
+
     fun deleteTabGroup(groupId: String) {
         if (groupId == TabGroup.DEFAULT_GROUP_ID || groupId == TabGroup.PRIVATE_GROUP_ID) return
         synchronized(lock) {

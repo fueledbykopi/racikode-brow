@@ -26,17 +26,17 @@ enum class BrowserThemeId(
     val subtitle: String,
     val badgeTag: String
 ) {
-    IOS_LIGHT("ios_light", "Safari Glass", "iOS Liquid Frost Light", "iOS"),
-    DARK_AMOLED("dark_amoled", "Dark AMOLED", "True 0x000000 Battery Saver", "OLED"),
-    GTA6("gta6", "GTA 6 Vice", "Leonida Neon Sunset & Palm", "VI"),
-    TECH("tech", "Tech Blueprint", "Precision Cyan Matrix HUD", "DEV"),
-    CYBERPUNK("cyberpunk", "Cyberpunk 2077", "High-Voltage Yellow & Magenta", "2077"),
-    RETRO("retro", "Retro Arcade", "80s Synthwave & Amber CRT", "80S"),
-    THE_MAN("the_man", "The Man", "Executive Obsidian & 24K Gold", "VIP");
+    IOS_LIGHT("ios_light", "Safari Glass", "Crisp Liquid Frost Light & Sapphire", "iOS"),
+    DARK_AMOLED("dark_amoled", "Dark AMOLED", "Pure Pitch Black & Electric Blue", "OLED"),
+    GTA6("gta6", "GTA 6 Vice", "Leonida Neon Sunset, Magenta & Aqua", "VI"),
+    TECH("tech", "Tech Blueprint", "Precision Cyan Matrix & Emerald HUD", "DEV"),
+    CYBERPUNK("cyberpunk", "Cyberpunk 2077", "Night City High-Voltage Yellow & Neon", "2077"),
+    RETRO("retro", "Retro Arcade", "80s Synthwave Horizon & Warm Amber", "80S"),
+    THE_MAN("the_man", "The Man", "Executive Obsidian & 24K Champagne Gold", "VIP");
 
     companion object {
         fun fromId(id: String?): BrowserThemeId {
-            return entries.firstOrNull { it.id == id } ?: DARK_AMOLED
+            return entries.firstOrNull { it.id == id } ?: IOS_LIGHT
         }
     }
 }
@@ -62,6 +62,8 @@ data class BrowserThemePalette(
     val privatePill: Color,
     val shieldGreen: Color,
     val dangerRed: Color,
+    val iconBackdropTop: Color,
+    val iconBackdropBottom: Color,
     val pillCornerRadius: Dp = 26.dp,
     val cardCornerRadius: Dp = 20.dp
 )
@@ -72,23 +74,25 @@ object BrowserThemes {
         id = BrowserThemeId.IOS_LIGHT,
         isDark = false,
         motif = ThemeMotif.FROST,
-        background = Color(0xFFF2F4F8),
+        background = Color(0xFFEEF3F9),
         surface = Color(0xFFFFFFFF),
-        surfaceElevated = Color(0xFFF9FAFC),
-        glassPill = Color(0xE8FFFFFF),
-        glassBorder = Color(0x40A6B4C8),
-        primaryAccent = Color(0xFF007AFF),
-        secondaryAccent = Color(0xFF5AC8FA),
-        tertiaryAccent = Color(0xFF5856D6),
-        onBackground = Color(0xFF0B0E14),
-        onSurface = Color(0xFF141820),
-        onSurfaceMuted = Color(0xFF636E80),
-        gradientTop = Color(0xFFEAF2FF),
-        gradientMid = Color(0xFFF4F6FB),
-        gradientBottom = Color(0xFFECEFF6),
-        privatePill = Color(0xE81E2028),
-        shieldGreen = Color(0xFF28CD41),
-        dangerRed = Color(0xFFFF3B30)
+        surfaceElevated = Color(0xFFF6F9FD),
+        glassPill = Color(0xECFFFFFF),
+        glassBorder = Color(0x4A94A8C4),
+        primaryAccent = Color(0xFF0066FF),
+        secondaryAccent = Color(0xFF2CC5FF),
+        tertiaryAccent = Color(0xFF6366F1),
+        onBackground = Color(0xFF0A0F1A),
+        onSurface = Color(0xFF111827),
+        onSurfaceMuted = Color(0xFF5B677D),
+        gradientTop = Color(0xFFDCEBFF),
+        gradientMid = Color(0xFFF1F5FB),
+        gradientBottom = Color(0xFFE7EEF8),
+        privatePill = Color(0xF01B1B24),
+        shieldGreen = Color(0xFF16A34A),
+        dangerRed = Color(0xFFEF4444),
+        iconBackdropTop = Color(0xFF0D2B6B),
+        iconBackdropBottom = Color(0xFF28C8FF)
     )
 
     val DarkAmoled = BrowserThemePalette(
@@ -96,143 +100,155 @@ object BrowserThemes {
         isDark = true,
         motif = ThemeMotif.AMOLED,
         background = Color(0xFF000000),
-        surface = Color(0xFF090A0D),
-        surfaceElevated = Color(0xFF13151B),
-        glassPill = Color(0xEB0E1015),
-        glassBorder = Color(0x2EFFFFFF),
-        primaryAccent = Color(0xFF0A84FF),
+        surface = Color(0xFF0B0D12),
+        surfaceElevated = Color(0xFF151922),
+        glassPill = Color(0xEE0D1017),
+        glassBorder = Color(0x3B94B8FF),
+        primaryAccent = Color(0xFF2B8EFF),
         secondaryAccent = Color(0xFF64D2FF),
-        tertiaryAccent = Color(0xFF30D158),
-        onBackground = Color(0xFFF5F7FA),
-        onSurface = Color(0xFFEDEFF3),
-        onSurfaceMuted = Color(0xFF8E95A3),
-        gradientTop = Color(0xFF000000),
-        gradientMid = Color(0xFF05070B),
+        tertiaryAccent = Color(0xFF34D399),
+        onBackground = Color(0xFFF8FAFC),
+        onSurface = Color(0xFFF1F5F9),
+        onSurfaceMuted = Color(0xFF94A3B8),
+        gradientTop = Color(0xFF020611),
+        gradientMid = Color(0xFF000000),
         gradientBottom = Color(0xFF000000),
-        privatePill = Color(0xEB1A1424),
-        shieldGreen = Color(0xFF30D158),
-        dangerRed = Color(0xFFFF453A)
+        privatePill = Color(0xF01C1629),
+        shieldGreen = Color(0xFF34D399),
+        dangerRed = Color(0xFFFF4D4F),
+        iconBackdropTop = Color(0xFF020409),
+        iconBackdropBottom = Color(0xFF0A84FF)
     )
 
     val Gta6 = BrowserThemePalette(
         id = BrowserThemeId.GTA6,
         isDark = true,
         motif = ThemeMotif.VICE_SUNSET,
-        background = Color(0xFF0E0817),
-        surface = Color(0xFF180F26),
-        surfaceElevated = Color(0xFF241738),
-        glassPill = Color(0xE81E1230),
-        glassBorder = Color(0x66FF55B8),
-        primaryAccent = Color(0xFFFF4DA6),
-        secondaryAccent = Color(0xFF35E0FF),
-        tertiaryAccent = Color(0xFFFF9F43),
-        onBackground = Color(0xFFFFF4FA),
-        onSurface = Color(0xFFFBE9F4),
-        onSurfaceMuted = Color(0xFFC39EC0),
-        gradientTop = Color(0xFF2B103A),
-        gradientMid = Color(0xFF190C29),
-        gradientBottom = Color(0xFF0D0816),
-        privatePill = Color(0xE82A102B),
-        shieldGreen = Color(0xFF35E0FF),
-        dangerRed = Color(0xFFFF4E6A)
+        background = Color(0xFF10071C),
+        surface = Color(0xFF1A0D2B),
+        surfaceElevated = Color(0xFF26153D),
+        glassPill = Color(0xEE211036),
+        glassBorder = Color(0x78FF52B4),
+        primaryAccent = Color(0xFFFF3FA4),
+        secondaryAccent = Color(0xFF2EE6FF),
+        tertiaryAccent = Color(0xFFFF9B3D),
+        onBackground = Color(0xFFFFF5FB),
+        onSurface = Color(0xFFFCECF6),
+        onSurfaceMuted = Color(0xFFCFA6CE),
+        gradientTop = Color(0xFF3A104B),
+        gradientMid = Color(0xFF1E0B32),
+        gradientBottom = Color(0xFF0F071A),
+        privatePill = Color(0xEE2E1033),
+        shieldGreen = Color(0xFF2EE6FF),
+        dangerRed = Color(0xFFFF4B6E),
+        iconBackdropTop = Color(0xFF3A0D4A),
+        iconBackdropBottom = Color(0xFFFF7B3A)
     )
 
     val Tech = BrowserThemePalette(
         id = BrowserThemeId.TECH,
         isDark = true,
         motif = ThemeMotif.BLUEPRINT_GRID,
-        background = Color(0xFF040B14),
-        surface = Color(0xFF091626),
-        surfaceElevated = Color(0xFF0F2136),
-        glassPill = Color(0xEA081524),
-        glassBorder = Color(0x5C00E5FF),
+        background = Color(0xFF030A14),
+        surface = Color(0xFF081526),
+        surfaceElevated = Color(0xFF10243C),
+        glassPill = Color(0xEE081729),
+        glassBorder = Color(0x6E00E5FF),
         primaryAccent = Color(0xFF00E5FF),
-        secondaryAccent = Color(0xFF2979FF),
+        secondaryAccent = Color(0xFF3B82F6),
         tertiaryAccent = Color(0xFF00FFA3),
-        onBackground = Color(0xFFE6F8FF),
-        onSurface = Color(0xFFD8F3FF),
-        onSurfaceMuted = Color(0xFF7CA7C2),
-        gradientTop = Color(0xFF071A2F),
-        gradientMid = Color(0xFF05101D),
-        gradientBottom = Color(0xFF030810),
-        privatePill = Color(0xEA0E182B),
+        onBackground = Color(0xFFEBFAFF),
+        onSurface = Color(0xFFDCF6FF),
+        onSurfaceMuted = Color(0xFF7FAEC9),
+        gradientTop = Color(0xFF07213B),
+        gradientMid = Color(0xFF041222),
+        gradientBottom = Color(0xFF020810),
+        privatePill = Color(0xEE0C1A30),
         shieldGreen = Color(0xFF00FFA3),
         dangerRed = Color(0xFFFF5370),
+        iconBackdropTop = Color(0xFF041326),
+        iconBackdropBottom = Color(0xFF00C2DB),
         pillCornerRadius = 18.dp,
-        cardCornerRadius = 14.dp
+        cardCornerRadius = 16.dp
     )
 
     val Cyberpunk = BrowserThemePalette(
         id = BrowserThemeId.CYBERPUNK,
         isDark = true,
         motif = ThemeMotif.CYBER_HUD,
-        background = Color(0xFF0B0A10),
-        surface = Color(0xFF14121E),
-        surfaceElevated = Color(0xFF1E1A2D),
-        glassPill = Color(0xED151221),
-        glassBorder = Color(0x80FCEE09),
+        background = Color(0xFF0A0812),
+        surface = Color(0xFF141122),
+        surfaceElevated = Color(0xFF201A34),
+        glassPill = Color(0xF0171226),
+        glassBorder = Color(0x94FCEE09),
         primaryAccent = Color(0xFFFCEE09),
         secondaryAccent = Color(0xFF00F0FF),
-        tertiaryAccent = Color(0xFFFF0055),
-        onBackground = Color(0xFFFAF9E8),
-        onSurface = Color(0xFFF2F0DC),
-        onSurfaceMuted = Color(0xFFA7A2C2),
-        gradientTop = Color(0xFF1F122B),
-        gradientMid = Color(0xFF110E1B),
-        gradientBottom = Color(0xFF09080E),
-        privatePill = Color(0xED240E1D),
+        tertiaryAccent = Color(0xFFFF005C),
+        onBackground = Color(0xFFFCFBE8),
+        onSurface = Color(0xFFF5F3DC),
+        onSurfaceMuted = Color(0xFFB0A9CC),
+        gradientTop = Color(0xFF291136),
+        gradientMid = Color(0xFF130E20),
+        gradientBottom = Color(0xFF090710),
+        privatePill = Color(0xF0280D20),
         shieldGreen = Color(0xFF00F0FF),
-        dangerRed = Color(0xFFFF0055),
+        dangerRed = Color(0xFFFF005C),
+        iconBackdropTop = Color(0xFF170B26),
+        iconBackdropBottom = Color(0xFFFF0055),
         pillCornerRadius = 14.dp,
-        cardCornerRadius = 12.dp
+        cardCornerRadius = 14.dp
     )
 
     val Retro = BrowserThemePalette(
         id = BrowserThemeId.RETRO,
         isDark = true,
         motif = ThemeMotif.RETRO_SCANLINES,
-        background = Color(0xFF140D1B),
-        surface = Color(0xFF1F152B),
-        surfaceElevated = Color(0xFF2B1E3B),
-        glassPill = Color(0xEC211530),
-        glassBorder = Color(0x66FF9E2C),
-        primaryAccent = Color(0xFFFF9E2C),
+        background = Color(0xFF150B20),
+        surface = Color(0xFF211332),
+        surfaceElevated = Color(0xFF301C47),
+        glassPill = Color(0xEE241438),
+        glassBorder = Color(0x78FFA534),
+        primaryAccent = Color(0xFFFFA534),
         secondaryAccent = Color(0xFFFF3CAC),
-        tertiaryAccent = Color(0xFF56F0C8),
-        onBackground = Color(0xFFFFF3DF),
-        onSurface = Color(0xFFFCE9CA),
-        onSurfaceMuted = Color(0xFFC29DBB),
-        gradientTop = Color(0xFF331838),
-        gradientMid = Color(0xFF1F122A),
-        gradientBottom = Color(0xFF120B18),
-        privatePill = Color(0xEC2B132C),
-        shieldGreen = Color(0xFF56F0C8),
-        dangerRed = Color(0xFFFF4B6E),
-        pillCornerRadius = 16.dp,
-        cardCornerRadius = 14.dp
+        tertiaryAccent = Color(0xFF4CF0C8),
+        onBackground = Color(0xFFFFF6E5),
+        onSurface = Color(0xFFFDECD2),
+        onSurfaceMuted = Color(0xFFCDA3C6),
+        gradientTop = Color(0xFF3E1846),
+        gradientMid = Color(0xFF221130),
+        gradientBottom = Color(0xFF12091B),
+        privatePill = Color(0xEE2F1233),
+        shieldGreen = Color(0xFF4CF0C8),
+        dangerRed = Color(0xFFFF4D73),
+        iconBackdropTop = Color(0xFF31103F),
+        iconBackdropBottom = Color(0xFFFF9E2C),
+        pillCornerRadius = 18.dp,
+        cardCornerRadius = 16.dp
     )
 
     val TheMan = BrowserThemePalette(
         id = BrowserThemeId.THE_MAN,
         isDark = true,
         motif = ThemeMotif.GOLD_LUXURY,
-        background = Color(0xFF090807),
-        surface = Color(0xFF12100E),
-        surfaceElevated = Color(0xFF1B1814),
-        glassPill = Color(0xEE14110E),
-        glassBorder = Color(0x66D4AF37),
-        primaryAccent = Color(0xFFD4AF37),
-        secondaryAccent = Color(0xFFF3E5AB),
-        tertiaryAccent = Color(0xFFB8860B),
-        onBackground = Color(0xFFFAF6EC),
-        onSurface = Color(0xFFF2EBDC),
-        onSurfaceMuted = Color(0xFFA89C85),
-        gradientTop = Color(0xFF1D1810),
-        gradientMid = Color(0xFF100E0B),
-        gradientBottom = Color(0xFF070605),
-        privatePill = Color(0xEE1C1610),
-        shieldGreen = Color(0xFFD4AF37),
-        dangerRed = Color(0xFFE05252),
+        background = Color(0xFF080705),
+        surface = Color(0xFF13110D),
+        surfaceElevated = Color(0xFF1E1A13),
+        glassPill = Color(0xF017130E),
+        glassBorder = Color(0x7AE5C158),
+        primaryAccent = Color(0xFFE5C158),
+        secondaryAccent = Color(0xFFF7E9B8),
+        tertiaryAccent = Color(0xFFC49223),
+        onBackground = Color(0xFFFCF8EE),
+        onSurface = Color(0xFFF5EFE0),
+        onSurfaceMuted = Color(0xFFB5A78C),
+        gradientTop = Color(0xFF241D11),
+        gradientMid = Color(0xFF110E09),
+        gradientBottom = Color(0xFF070604),
+        privatePill = Color(0xF01F180F),
+        shieldGreen = Color(0xFFE5C158),
+        dangerRed = Color(0xFFE65656),
+        iconBackdropTop = Color(0xFF120F09),
+        iconBackdropBottom = Color(0xFF8C6921),
         pillCornerRadius = 22.dp,
         cardCornerRadius = 18.dp
     )
@@ -248,7 +264,7 @@ object BrowserThemes {
     }
 }
 
-val LocalBrowserTheme = staticCompositionLocalOf { BrowserThemes.DarkAmoled }
+val LocalBrowserTheme = staticCompositionLocalOf { BrowserThemes.IosLight }
 
 @Composable
 fun RacikodeTheme(
@@ -256,6 +272,11 @@ fun RacikodeTheme(
     content: @Composable () -> Unit
 ) {
     val palette = BrowserThemes.paletteFor(themeId)
+    val darkOnPrimary = palette.id == BrowserThemeId.CYBERPUNK ||
+        palette.id == BrowserThemeId.THE_MAN ||
+        palette.id == BrowserThemeId.TECH ||
+        palette.id == BrowserThemeId.RETRO
+
     val materialColors = if (palette.isDark) {
         darkColorScheme(
             primary = palette.primaryAccent,
@@ -264,7 +285,7 @@ fun RacikodeTheme(
             background = palette.background,
             surface = palette.surface,
             surfaceVariant = palette.surfaceElevated,
-            onPrimary = if (palette.id == BrowserThemeId.CYBERPUNK || palette.id == BrowserThemeId.THE_MAN || palette.id == BrowserThemeId.TECH) Color(0xFF090A0D) else Color.White,
+            onPrimary = if (darkOnPrimary) Color(0xFF090A0D) else Color.White,
             onBackground = palette.onBackground,
             onSurface = palette.onSurface,
             onSurfaceVariant = palette.onSurfaceMuted,

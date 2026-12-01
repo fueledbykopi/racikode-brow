@@ -36,6 +36,14 @@ class BackgroundCapableWebView(
             super.onWindowVisibilityChanged(visibility)
         }
     }
+
+    override fun onVisibilityChanged(changedView: View, visibility: Int) {
+        if (allowBackgroundPlayback() && visibility != View.VISIBLE) {
+            super.onVisibilityChanged(changedView, View.VISIBLE)
+        } else {
+            super.onVisibilityChanged(changedView, visibility)
+        }
+    }
 }
 
 object WebViewFactory {

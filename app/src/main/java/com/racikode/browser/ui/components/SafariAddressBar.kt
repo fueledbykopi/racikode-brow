@@ -33,30 +33,31 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ArrowBackIosNew
 import androidx.compose.material.icons.rounded.ArrowForwardIos
-import androidx.compose.material.icons.rounded.AutoStories
+import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.BookmarkBorder
 import androidx.compose.material.icons.rounded.Bookmarks
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.DesktopWindows
-import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.DownloadForOffline
 import androidx.compose.material.icons.rounded.FindInPage
+import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.IosShare
 import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.LockOpen
+import androidx.compose.material.icons.rounded.MenuBook
 import androidx.compose.material.icons.rounded.MoreHoriz
-import androidx.compose.material.icons.rounded.NightlightRound
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.PhoneAndroid
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
-import androidx.compose.material.icons.rounded.Share
-import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
@@ -518,7 +519,7 @@ private fun CompactToolbarOrb(
             ToolbarAction.SHIELDS -> {
                 Box(contentAlignment = Alignment.Center) {
                     Icon(
-                        imageVector = Icons.Rounded.Shield,
+                        imageVector = Icons.Rounded.VerifiedUser,
                         contentDescription = action.label,
                         tint = iconTint,
                         modifier = Modifier.size(19.dp)
@@ -1050,7 +1051,7 @@ fun SafariEllipsisMenu(
                         onClick = { onForward(); onDismiss() }
                     )
                     PopoverQuickCircle(
-                        icon = Icons.Rounded.Share,
+                        icon = Icons.Rounded.IosShare,
                         label = "Share",
                         tint = textColor,
                         onClick = { onShare(); onDismiss() }
@@ -1062,7 +1063,7 @@ fun SafariEllipsisMenu(
                         onClick = { onBookmark(); onDismiss() }
                     )
                     PopoverQuickCircle(
-                        icon = Icons.Rounded.Shield,
+                        icon = Icons.Rounded.VerifiedUser,
                         label = if (tabBlockedCount > 0) "$tabBlockedCount" else "Shields",
                         tint = theme.shieldGreen,
                         onClick = { onDismiss(); onShields() }
@@ -1079,7 +1080,7 @@ fun SafariEllipsisMenu(
                     onClick = { onDismiss(); onAllTabs() }
                 )
                 PopoverMenuRow(
-                    icon = Icons.Rounded.Layers,
+                    icon = Icons.Rounded.GridView,
                     title = "Tab Groups",
                     trailing = activeGroup.name,
                     onClick = { onDismiss(); onTabGroups() }
@@ -1100,7 +1101,7 @@ fun SafariEllipsisMenu(
                 HorizontalDivider(color = theme.glassBorder.copy(alpha = 0.55f), thickness = 0.5.dp)
 
                 PopoverMenuRow(
-                    icon = Icons.Rounded.NightlightRound,
+                    icon = Icons.Rounded.Bedtime,
                     title = "Eye Care & Dimmer",
                     trailing = if (eyeCareEnabled) "ON" else null,
                     accentTrailing = eyeCareEnabled,
@@ -1117,7 +1118,7 @@ fun SafariEllipsisMenu(
                     onClick = { onDismiss(); onLibrary() }
                 )
                 PopoverMenuRow(
-                    icon = Icons.Rounded.Download,
+                    icon = Icons.Rounded.DownloadForOffline,
                     title = "Downloads",
                     trailing = if (activeDownloadCount > 0) "$activeDownloadCount active" else null,
                     accentTrailing = activeDownloadCount > 0,
@@ -1127,7 +1128,7 @@ fun SafariEllipsisMenu(
                 if (!tab.isStartPage) {
                     HorizontalDivider(color = theme.glassBorder.copy(alpha = 0.55f), thickness = 0.5.dp)
                     PopoverMenuRow(
-                        icon = Icons.Rounded.AutoStories,
+                        icon = Icons.Rounded.MenuBook,
                         title = if (tab.isReaderMode) "Exit Reader" else "Show Reader",
                         onClick = { onToggleReader(); onDismiss() }
                     )

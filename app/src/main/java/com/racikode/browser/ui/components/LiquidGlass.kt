@@ -169,9 +169,79 @@ fun LiquidGlassCircleButton(
 }
 
 /**
- * Authentic Apple Safari overlapping-squares Tab Switcher glyph with live tab count
- * and optional Tab Group color ring accent.
+ * Modern Chrome / iOS-grade Tab Counter Icon:
+ * - Crisp rounded-square counter box with subtle translucent fill
+ * - Clean stacked depth rim on top-right when multiple tabs exist (or tinted with active Tab Group color)
+ * - Bold centered tab count ("1..99", or ":D" at 100+ like Google Chrome)
  */
+@Composable
+fun ModernTabCounterGlyph(
+    tabCount: Int,
+    color: Color,
+    groupAccentColor: Color? = null,
+    size: Dp = 22.dp,
+    modifier: Modifier = Modifier
+) {
+    val label = if (tabCount >= 100) ":D" else tabCount.coerceAtLeast(1).toString()
+    val strokeColor = groupAccentColor ?: color
+
+    Box(
+        modifier = modifier.size(size),
+        contentAlignment = Alignment.Center
+    ) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val strokePx = 1.95.dp.toPx()
+            val radiusPx = 5.2.dp.toPx()
+            val inset = 2.dp.toPx()
+            val boxSize = Size(this.size.width - inset * 2f, this.size.height - inset * 2f)
+
+            // Subtle stacked card offset shadow stroke when multiple tabs or inside a Tab Group
+            if (tabCount > 1 || groupAccentColor != null) {
+                drawRoundRect(
+                    color = strokeColor.copy(alpha = 0.42f),
+                    topLeft = Offset(inset + 2.2.dp.toPx(), inset - 1.8.dp.toPx()),
+                    size = Size(boxSize.width - 1.5.dp.toPx(), boxSize.height - 1.5.dp.toPx()),
+                    cornerRadius = CornerRadius(radiusPx, radiusPx),
+                    style = Stroke(width = 1.4.dp.toPx())
+                )
+            }
+
+            // Soft inner tint fill
+            drawRoundRect(
+                color = strokeColor.copy(alpha = if (groupAccentColor != null) 0.16f else 0.08f),
+                topLeft = Offset(inset, inset),
+                size = boxSize,
+                cornerRadius = CornerRadius(radiusPx, radiusPx)
+            )
+
+            // Crisp primary rounded square outline
+            drawRoundRect(
+                color = strokeColor,
+                topLeft = Offset(inset, inset),
+                size = boxSize,
+                cornerRadius = CornerRadius(radiusPx, radiusPx),
+                style = Stroke(width = strokePx)
+            )
+
+            // Active Tab Group colored indicator badge dot in top-right
+            if (groupAccentColor != null) {
+                drawCircle(
+                    color = groupAccentColor,
+                    radius = 2.8.dp.toPx(),
+                    center = Offset(this.size.width - 2.4.dp.toPx(), 2.4.dp.toPx())
+                )
+            }
+        }
+        Text(
+            text = label,
+            color = strokeColor,
+            fontSize = if (tabCount >= 10) 9.5.sp else 10.5.sp,
+            fontWeight = FontWeight.ExtraBold,
+            letterSpacing = (-0.3).sp
+        )
+    }
+}
+
 @Composable
 fun SafariTabsGlyph(
     tabCount: Int,
@@ -179,45 +249,11 @@ fun SafariTabsGlyph(
     groupAccentColor: Color? = null,
     modifier: Modifier = Modifier
 ) {
-    Box(
-        modifier = modifier.size(22.dp),
-        contentAlignment = Alignment.Center
-    ) {
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            val strokePx = 1.7.dp.toPx()
-            val radiusPx = 4.2.dp.toPx()
-            val backSize = Size(size.width * 0.68f, size.height * 0.68f)
-            val frontSize = Size(size.width * 0.72f, size.height * 0.72f)
-
-            // Back overlapping Safari square (top-right offset)
-            drawRoundRect(
-                color = (groupAccentColor ?: color).copy(alpha = 0.58f),
-                topLeft = Offset(size.width - backSize.width - 1f, 1f),
-                size = backSize,
-                cornerRadius = CornerRadius(radiusPx, radiusPx),
-                style = Stroke(width = strokePx)
-            )
-            // Front primary Safari square (bottom-left, 15.dp x 15.dp)
-            drawRoundRect(
-                color = color,
-                topLeft = Offset(1f, size.height - frontSize.height - 1f),
-                size = frontSize,
-                cornerRadius = CornerRadius(radiusPx, radiusPx),
-                style = Stroke(width = strokePx)
-            )
-        }
-        Box(
-            modifier = Modifier
-                .align(Alignment.BottomStart)
-                .size(16.dp),
-            contentAlignment = Alignment.Center
-        ) {
-            Text(
-                text = if (tabCount > 99) "99" else tabCount.toString(),
-                color = color,
-                fontSize = 9.sp,
-                fontWeight = FontWeight.Bold
-            )
-        }
-    }
+    ModernTabCounterGlyph(
+        tabCount = tabCount,
+        color = color,
+        groupAccentColor = groupAccentColor,
+        size = 23.dp,
+        modifier = modifier
+    )
 }

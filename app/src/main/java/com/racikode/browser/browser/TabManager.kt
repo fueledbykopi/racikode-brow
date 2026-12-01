@@ -238,6 +238,40 @@ class TabManager(
         database.renameTabGroup(groupId, newName)
     }
 
+    fun updateTabGroupColor(groupId: String, colorHex: Long) {
+        database.updateTabGroupColor(groupId, colorHex)
+    }
+
+    /**
+     * Chrome-style Ungroup: moves every tab in the group back to normal ungrouped tabs
+     * without closing them, then deletes the empty group container.
+     */
+    fun ungroupTabGroup(groupId: String) {
+        if (groupId == TabGroup.DEFAULT_GROUP_ID || groupId == TabGroup.PRIVATE_GROUP_ID) return
+        _tabs.update { list ->
+            list.map { tab ->
+                if (tab.groupId == groupId) {
+                    tab.copy(groupId = TabGroup.DEFAULT_GROUP_ID, isPrivate = false)
+                } else tab
+            }
+        }
+        database.deleteTabGroup(groupId)
+        if (_activeGroupId.value == groupId) {
+            _activeGroupId.value = TabGroup.DEFAULT_GROUP_ID
+            lastNormalGroupId = TabGroup.DEFAULT_GROUP_ID
+        }
+        persistTabs()
+    }
+
+    fun isMediaPlayingTab(tabId: String): Boolean {
+        return activeMediaPlaying && activeMediaTabId == tabId
+    }
+
+    fun isWebViewProtectedFromDetach(view: View): Boolean {
+        val mediaId = activeMediaTabId ?: return false
+        return activeMediaPlaying && webViews[mediaId] === view
+    }
+
     fun deleteTabGroup(groupId: String) {
         if (groupId == TabGroup.DEFAULT_GROUP_ID || groupId == TabGroup.PRIVATE_GROUP_ID) return
         val toClose = _tabs.value.filter { it.groupId == groupId }
@@ -843,6 +877,7 @@ class TabManager(
         }
         webClients.remove(tabId)
         webViews.remove(tabId)?.let { wv ->
+            (wv.parent as? android.view.ViewGroup)?.removeView(wv)
             wv.stopLoading()
             wv.removeAllViews()
             wv.destroy()
