@@ -33,9 +33,9 @@ class ToolbarActionTest {
             listOf(
                 ToolbarAction.BACK,
                 ToolbarAction.FORWARD,
-                ToolbarAction.PRIVATE_SWITCH,
+                ToolbarAction.TABS,
                 ToolbarAction.BOOKMARKS,
-                ToolbarAction.TABS
+                ToolbarAction.SETTINGS
             ),
             ToolbarAction.DefaultActions
         )

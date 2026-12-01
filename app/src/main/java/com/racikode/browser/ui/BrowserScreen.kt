@@ -23,12 +23,17 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
@@ -57,6 +62,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -154,12 +160,19 @@ fun BrowserScreen(
     var movingTab by remember { mutableStateOf<BrowserTab?>(null) }
     var pendingRestartTheme by remember { mutableStateOf<BrowserThemeId?>(null) }
 
-    // Static WebView bottom clearance (NEVER resizes dynamically during scroll so scrolling to the end of
-    // a page can NEVER trigger an infinite viewport-resize bounce loop!)
-    val webViewBottomClearance = when (prefs.safariBarLayout) {
-        SafariBarLayout.COMPACT -> 44.dp
-        SafariBarLayout.BOTTOM -> 48.dp
-        SafariBarLayout.TOP -> 0.dp
+    val density = LocalDensity.current
+    val isImeVisible = WindowInsets.ime.getBottom(density) > 0
+
+    // Static WebView bottom clearance (drops to 0.dp only when keyboard is open so full space above
+    // keyboard is available; NEVER resizes dynamically during scroll so scrolling never bounces!)
+    val webViewBottomClearance = if (isImeVisible) {
+        0.dp
+    } else {
+        when (prefs.safariBarLayout) {
+            SafariBarLayout.COMPACT -> 44.dp
+            SafariBarLayout.BOTTOM -> 48.dp
+            SafariBarLayout.TOP -> 0.dp
+        }
     }
 
     val shareCurrentPage = {
@@ -226,7 +239,7 @@ fun BrowserScreen(
                             if (prefs.safariBarLayout != SafariBarLayout.TOP) Modifier.statusBarsPadding()
                             else Modifier
                         )
-                        .navigationBarsPadding()
+                        .windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime))
                         .padding(bottom = webViewBottomClearance),
                     factory = { ctx ->
                         FrameLayout(ctx).apply {
@@ -364,51 +377,53 @@ fun BrowserScreen(
             }
         }
 
-        // 3. Authentic Latest iOS Safari Floating Bottom Bar (no stacked bar above URL bar)
-        SafariAddressBar(
-            layout = prefs.safariBarLayout,
-            toolbarActions = prefs.toolbarActions,
-            tab = activeTab,
-            activeGroup = activeGroup,
-            tabCount = if (activeTab.isPrivate) tabs.count { it.isPrivate } else tabs.count { !it.isPrivate },
-            tabBlockedCount = adBlockStats.tabBlockedCounts[activeTab.id] ?: 0,
-            shieldsEnabled = prefs.shieldsEnabled,
-            eyeCareEnabled = prefs.eyeCareEnabled,
-            forceDarkWeb = prefs.forceDarkWeb,
-            activeDownloadCount = activeDownloads.size,
-            activeDownloadProgress = aggregateDownloadProgress,
-            isCollapsed = isBarCollapsed,
-            swipeTabsEnabled = prefs.swipeTabsEnabled,
-            onExpandBar = { app.tabManager.setBarCollapsed(false) },
-            onAddressTap = { showUrlSearch = true },
-            onPageMenuTap = { showPageMenu = true },
-            onShieldsTap = { showShieldsSheet = true },
-            onReloadOrStopTap = { app.tabManager.reloadOrStop() },
-            onBackTap = { app.tabManager.goBack() },
-            onForwardTap = { app.tabManager.goForward() },
-            onHomeTap = { app.tabManager.showStartPageForActive() },
-            onTogglePrivateTap = { app.tabManager.togglePrivateMode() },
-            onEyeCareTap = { showEyeCareSheet = true },
-            onToggleDarkWebTap = {
-                app.preferencesManager.setForceDarkWeb(!prefs.forceDarkWeb)
-                app.tabManager.applyPreferencesToActiveWebViews()
-            },
-            onToggleReaderTap = { app.tabManager.toggleReaderMode() },
-            onSettingsTap = { showSettings = true },
-            onShareTap = { shareCurrentPage() },
-            onDownloadsTap = { showDownloads = true },
-            onLibraryTap = { showLibrary = true },
-            onTabsTap = {
-                app.tabManager.captureThumbnailForActiveTab()
-                showTabSwitcher = true
-            },
-            onMoreMenuTap = { showEllipsisPopover = !showEllipsisPopover },
-            onNewTabQuick = {
-                app.tabManager.createTab(groupId = activeGroup.id, initialUrl = null, select = true)
-            },
-            onSwipeTabDelta = { delta -> app.tabManager.switchAdjacentTab(delta) },
-            modifier = Modifier.align(Alignment.BottomCenter)
-        )
+        // 3. Authentic Latest iOS Safari Floating Bottom Bar (hides cleanly while keyboard is open for typing)
+        if (!isImeVisible) {
+            SafariAddressBar(
+                layout = prefs.safariBarLayout,
+                toolbarActions = prefs.toolbarActions,
+                tab = activeTab,
+                activeGroup = activeGroup,
+                tabCount = if (activeTab.isPrivate) tabs.count { it.isPrivate } else tabs.count { !it.isPrivate },
+                tabBlockedCount = adBlockStats.tabBlockedCounts[activeTab.id] ?: 0,
+                shieldsEnabled = prefs.shieldsEnabled,
+                eyeCareEnabled = prefs.eyeCareEnabled,
+                forceDarkWeb = prefs.forceDarkWeb,
+                activeDownloadCount = activeDownloads.size,
+                activeDownloadProgress = aggregateDownloadProgress,
+                isCollapsed = isBarCollapsed,
+                swipeTabsEnabled = prefs.swipeTabsEnabled,
+                onExpandBar = { app.tabManager.setBarCollapsed(false) },
+                onAddressTap = { showUrlSearch = true },
+                onPageMenuTap = { showPageMenu = true },
+                onShieldsTap = { showShieldsSheet = true },
+                onReloadOrStopTap = { app.tabManager.reloadOrStop() },
+                onBackTap = { app.tabManager.goBack() },
+                onForwardTap = { app.tabManager.goForward() },
+                onHomeTap = { app.tabManager.showStartPageForActive() },
+                onTogglePrivateTap = { app.tabManager.togglePrivateMode() },
+                onEyeCareTap = { showEyeCareSheet = true },
+                onToggleDarkWebTap = {
+                    app.preferencesManager.setForceDarkWeb(!prefs.forceDarkWeb)
+                    app.tabManager.applyPreferencesToActiveWebViews()
+                },
+                onToggleReaderTap = { app.tabManager.toggleReaderMode() },
+                onSettingsTap = { showSettings = true },
+                onShareTap = { shareCurrentPage() },
+                onDownloadsTap = { showDownloads = true },
+                onLibraryTap = { showLibrary = true },
+                onTabsTap = {
+                    app.tabManager.captureThumbnailForActiveTab()
+                    showTabSwitcher = true
+                },
+                onMoreMenuTap = { showEllipsisPopover = !showEllipsisPopover },
+                onNewTabQuick = {
+                    app.tabManager.createTab(groupId = activeGroup.id, initialUrl = null, select = true)
+                },
+                onSwipeTabDelta = { delta -> app.tabManager.switchAdjacentTab(delta) },
+                modifier = Modifier.align(Alignment.BottomCenter)
+            )
+        }
 
         // 4. iOS 26 Floating Liquid Glass Ellipsis Popover Menu (`•••`)
         AnimatedVisibility(

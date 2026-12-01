@@ -23,6 +23,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.sin
 
 /**
  * Authentic Apple latest iOS Safari SF-Symbol-accurate Canvas vector icons:
@@ -354,5 +357,70 @@ fun SafariEllipsisDotsIcon(
         drawCircle(tint, r, Offset(w * 0.22f, cy))
         drawCircle(tint, r, Offset(w * 0.50f, cy))
         drawCircle(tint, r, Offset(w * 0.78f, cy))
+    }
+}
+
+/**
+ * Redesigned sleek Apple iOS SF Symbol `gearshape` precision Settings icon:
+ * Clean 8-tooth sculpted outer contour with rounded stroke + subtle inner sheen + precision center ring.
+ */
+@Composable
+fun SafariSettingsGearIcon(
+    tint: Color,
+    size: Dp = 22.dp,
+    modifier: Modifier = Modifier
+) {
+    Canvas(modifier = modifier.size(size)) {
+        val sw = 1.65.dp.toPx()
+        val cx = this.size.width / 2f
+        val cy = this.size.height / 2f
+        val outerR = this.size.minDimension * 0.44f
+        val valleyR = this.size.minDimension * 0.33f
+        val teeth = 8
+
+        val gearPath = Path()
+        for (i in 0 until teeth) {
+            val baseAngle = (i * 2.0 * PI / teeth) - (PI / 2.0)
+            val step = (2.0 * PI / teeth)
+
+            val a1 = baseAngle - step * 0.22
+            val a2 = baseAngle - step * 0.13
+            val a3 = baseAngle + step * 0.13
+            val a4 = baseAngle + step * 0.22
+            val a5 = baseAngle + step * 0.50
+
+            val p1 = Offset(cx + (valleyR * cos(a1)).toFloat(), cy + (valleyR * sin(a1)).toFloat())
+            val p2 = Offset(cx + (outerR * cos(a2)).toFloat(), cy + (outerR * sin(a2)).toFloat())
+            val p3 = Offset(cx + (outerR * cos(a3)).toFloat(), cy + (outerR * sin(a3)).toFloat())
+            val p4 = Offset(cx + (valleyR * cos(a4)).toFloat(), cy + (valleyR * sin(a4)).toFloat())
+            val p5 = Offset(cx + (valleyR * cos(a5)).toFloat(), cy + (valleyR * sin(a5)).toFloat())
+
+            if (i == 0) {
+                gearPath.moveTo(p1.x, p1.y)
+            } else {
+                gearPath.lineTo(p1.x, p1.y)
+            }
+            gearPath.lineTo(p2.x, p2.y)
+            gearPath.lineTo(p3.x, p3.y)
+            gearPath.lineTo(p4.x, p4.y)
+            gearPath.lineTo(p5.x, p5.y)
+        }
+        gearPath.close()
+
+        // Subtle translucent body fill + crisp Apple stroke
+        drawPath(path = gearPath, color = tint.copy(alpha = 0.08f))
+        drawPath(
+            path = gearPath,
+            color = tint,
+            style = Stroke(width = sw, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        )
+
+        // Precision center ring
+        drawCircle(
+            color = tint,
+            radius = this.size.minDimension * 0.155f,
+            center = Offset(cx, cy),
+            style = Stroke(width = sw)
+        )
     }
 }

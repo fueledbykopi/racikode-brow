@@ -30,19 +30,19 @@ enum class ToolbarAction(
     MORE("more", "Menu", "Buka menu cepat (•••)");
 
     companion object {
-        // Authentic Classic iOS Safari 5-icon toolbar (without Share): <  >  Private  Bookmarks  Tabs
+        // Classic iOS Safari 5-icon toolbar: <  >  Tabs  Bookmarks  Settings
         val DefaultActions = listOf(
             BACK,
             FORWARD,
-            PRIVATE_SWITCH,
+            TABS,
             BOOKMARKS,
-            TABS
+            SETTINGS
         )
 
-        val CompactPreset = listOf(BACK, TABS, MORE)
-        val PowerUserPreset = listOf(BACK, FORWARD, PRIVATE_SWITCH, EYE_CARE, TABS, MORE)
-        val PrivacyPreset = listOf(BACK, SHIELDS, PRIVATE_SWITCH, TABS, MORE)
-        val ClassicSafariPreset = listOf(BACK, FORWARD, PRIVATE_SWITCH, BOOKMARKS, TABS)
+        val CompactPreset = listOf(BACK, TABS, SETTINGS)
+        val PowerUserPreset = listOf(BACK, FORWARD, TABS, EYE_CARE, BOOKMARKS, SETTINGS)
+        val PrivacyPreset = listOf(BACK, SHIELDS, PRIVATE_SWITCH, TABS, SETTINGS)
+        val ClassicSafariPreset = listOf(BACK, FORWARD, TABS, BOOKMARKS, SETTINGS)
 
         fun fromId(id: String): ToolbarAction? = entries.firstOrNull { it.id == id }
 

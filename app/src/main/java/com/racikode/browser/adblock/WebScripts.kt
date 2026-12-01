@@ -16,12 +16,14 @@ object WebScripts {
     fun buildDocumentStartScript(
         enableShields: Boolean,
         enableAntiFingerprint: Boolean,
-        enableBackgroundMedia: Boolean = true
+        enableBackgroundMedia: Boolean = true,
+        preferDarkColorScheme: Boolean = true
     ): String {
         return """
             (function() {
               if (!window.__bgDocStartDone) {
                 window.__bgDocStartDone = true;
+                ${if (preferDarkColorScheme) PREFERS_DARK_SCHEME_HOOK else ""}
                 ${if (enableShields) ANTI_ADBLOCK_AND_POPUP_GUARD else ""}
                 ${if (enableShields) YOUTUBE_JSON_PRUNER else ""}
                 ${if (enableShields && enableAntiFingerprint) ANTI_FINGERPRINT_SCRIPT else ""}
@@ -68,23 +70,67 @@ object WebScripts {
     }
 
     /**
-     * Live toggleable Smart Force Dark Mode script.
-     * - Dedicated Native Dark Theme engine for YouTube (m.youtube.com & youtube.com):
-     *   sets official YouTube dark PREF cookie + dark CSS variables & surface overrides immediately
-     *   so YouTube turns crisp true dark with zero thumbnail/video inversion!
-     * - Smart luminance-aware Force Dark Mode for all other websites (treats transparent default canvas
-     *   as light white, skips already-dark websites, preserves natural photo/video colors, survives SPA navigation).
+     * Signals `prefers-color-scheme: dark` cleanly at document-start so websites with built-in dark themes
+     * (GitHub, Reddit, Wikipedia, X, Google, MDN, Tailwind, etc.) automatically activate THEIR OWN native
+     * dark mode BEFORE any Force Dark CSS fallback ever runs!
+     */
+    private const val PREFERS_DARK_SCHEME_HOOK = """
+        try {
+          if (!window.__bgColorSchemeHooked) {
+            window.__bgColorSchemeHooked = true;
+            window.__bgPreferDark = true;
+            const origMatchMedia = window.matchMedia ? window.matchMedia.bind(window) : null;
+            if (origMatchMedia) {
+              window.matchMedia = function(query) {
+                const res = origMatchMedia(query);
+                if (!window.__bgPreferDark || typeof query !== 'string') return res;
+                const q = query.toLowerCase().replace(/\s+/g, '');
+                if (q.includes('prefers-color-scheme:dark')) {
+                  return new Proxy(res, {
+                    get(target, prop) {
+                      if (prop === 'matches') return true;
+                      const v = target[prop];
+                      return typeof v === 'function' ? v.bind(target) : v;
+                    }
+                  });
+                }
+                if (q.includes('prefers-color-scheme:light')) {
+                  return new Proxy(res, {
+                    get(target, prop) {
+                      if (prop === 'matches') return false;
+                      const v = target[prop];
+                      return typeof v === 'function' ? v.bind(target) : v;
+                    }
+                  });
+                }
+                return res;
+              };
+            }
+          }
+        } catch (_) {}
+    """
+
+    /**
+     * Native-First Smart Dark Mode Engine:
+     * 1. Always invites the website to use ITS OWN built-in dark theme first (`color-scheme: dark`,
+     *    `prefers-color-scheme: dark`, native YouTube dark PREF cookie, and native dark-mode detection).
+     * 2. Inspects both HTML/body background luminance AND native dark attributes/meta tags.
+     * 3. ONLY applies the luminance-aware Force Dark CSS fallback if the site still renders a bright light
+     *    canvas (lum >= 90) and has no active native dark background — and auto-removes the fallback if the
+     *    site switches into its own dark mode after hydration!
      */
     fun buildForceDarkScript(enabled: Boolean): String {
         if (!enabled) {
             return """
                 try {
-                  ['bg-force-dark-style', 'bg-yt-dark-style'].forEach(id => {
+                  window.__bgPreferDark = false;
+                  ['bg-force-dark-style', 'bg-yt-dark-style', 'bg-native-scheme-style'].forEach(id => {
                     const el = document.getElementById(id);
                     if (el) el.remove();
                   });
                   if (document.documentElement) {
                     document.documentElement.removeAttribute('data-bg-dark');
+                    document.documentElement.style.removeProperty('color-scheme');
                     if (location.hostname.includes('youtube.com')) {
                       document.documentElement.removeAttribute('dark');
                       document.cookie = 'PREF=f6=80000; path=/; domain=.youtube.com; max-age=31536000; SameSite=Lax';
@@ -96,6 +142,7 @@ object WebScripts {
 
         return """
             try {
+              window.__bgPreferDark = true;
               const isYoutube = location.hostname.includes('youtube.com');
               if (isYoutube) {
                 const applyYtDark = () => {
@@ -158,9 +205,18 @@ object WebScripts {
                 setTimeout(applyYtDark, 300);
                 setTimeout(applyYtDark, 1000);
               } else {
-                const applyBgDark = () => {
+                const applyNativeFirstDark = () => {
                   const root = document.documentElement;
                   if (!root) return;
+
+                  // Step 1: Invite the website to render its OWN native dark theme first!
+                  const metaScheme = document.querySelector('meta[name="color-scheme"]');
+                  const metaContent = (metaScheme && metaScheme.getAttribute('content') || '').toLowerCase();
+                  const rootScheme = (getComputedStyle(root).colorScheme || '').toLowerCase();
+                  if (metaContent.includes('dark') || rootScheme.includes('dark')) {
+                    root.style.colorScheme = 'dark';
+                  }
+
                   const parseRgb = (c) => {
                     if (!c || c === 'transparent' || c === 'rgba(0, 0, 0, 0)') return null;
                     const m = c.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*([\d.]+))?\)/);
@@ -169,16 +225,37 @@ object WebScripts {
                     return [parseInt(m[1], 10), parseInt(m[2], 10), parseInt(m[3], 10)];
                   };
                   const lum = (rgb) => 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2];
+
+                  // Temporarily remove fallback attribute to measure the website's TRUE native background
+                  const hadFallback = root.getAttribute('data-bg-dark') === '1';
+                  if (hadFallback) root.removeAttribute('data-bg-dark');
+
                   const bodyBg = document.body ? parseRgb(getComputedStyle(document.body).backgroundColor) : null;
                   const htmlBg = parseRgb(getComputedStyle(root).backgroundColor);
-                  // Browser default canvas is pure white [255,255,255] when transparent
-                  const detected = bodyBg || htmlBg || [255, 255, 255];
-                  if (lum(detected) < 68) {
+                  const mainEl = document.querySelector('main, #app, #root, [role="main"]');
+                  const mainBg = mainEl ? parseRgb(getComputedStyle(mainEl).backgroundColor) : null;
+                  const detected = mainBg || bodyBg || htmlBg;
+
+                  // Check if website already applied its own native dark mode
+                  const hasNativeDarkAttr =
+                    root.classList.contains('dark') ||
+                    root.classList.contains('theme-dark') ||
+                    root.getAttribute('data-theme') === 'dark' ||
+                    root.getAttribute('data-color-mode') === 'dark' ||
+                    root.getAttribute('data-bs-theme') === 'dark' ||
+                    (document.body && (document.body.classList.contains('dark') || document.body.classList.contains('dark-theme')));
+
+                  const isAlreadyDark = (detected && lum(detected) < 92) || (hasNativeDarkAttr && (!detected || lum(detected) < 120));
+
+                  if (isAlreadyDark) {
+                    // Website is using its own native dark mode — keep it crisp and DO NOT apply force-dark filter!
                     const existing = document.getElementById('bg-force-dark-style');
                     if (existing) existing.remove();
                     root.removeAttribute('data-bg-dark');
                     return;
                   }
+
+                  // Step 2: Website has NO active native dark theme (bright canvas) -> apply gentle Force Dark fallback
                   let style = document.getElementById('bg-force-dark-style');
                   if (!style) {
                     style = document.createElement('style');
@@ -193,11 +270,14 @@ object WebScripts {
                   }
                   root.setAttribute('data-bg-dark', '1');
                 };
-                applyBgDark();
+                // Give native dark CSS / JS hydration a moment to take effect first, then evaluate
                 if (document.readyState === 'loading') {
-                  document.addEventListener('DOMContentLoaded', applyBgDark, { once: true });
+                  document.addEventListener('DOMContentLoaded', () => setTimeout(applyNativeFirstDark, 120), { once: true });
+                } else {
+                  setTimeout(applyNativeFirstDark, 120);
                 }
-                setTimeout(applyBgDark, 450);
+                setTimeout(applyNativeFirstDark, 650);
+                setTimeout(applyNativeFirstDark, 1500);
               }
             } catch (_) {}
         """.trimIndent()
@@ -508,14 +588,28 @@ object WebScripts {
               return { title: cleanTitle, artist: String(artist) };
             };
 
+            const getPrimaryMedia = () => {
+              const els = Array.from(document.querySelectorAll('video, audio'));
+              return els.find(m => !m.paused && !m.ended && m.readyState >= 1)
+                || els.find(m => isFinite(m.duration) && m.duration > 0)
+                || els[0]
+                || null;
+            };
+
             const notifyMediaState = (isPlaying, force) => {
               try {
                 if (!window.RacikodeMediaBridge) return;
                 const meta = resolveMeta();
-                const key = (isPlaying ? '1|' : '0|') + meta.title + '|' + meta.artist;
+                const media = getPrimaryMedia();
+                const posMs = (media && isFinite(media.currentTime) && media.currentTime >= 0)
+                  ? Math.floor(media.currentTime * 1000) : 0;
+                const durMs = (media && isFinite(media.duration) && media.duration > 0)
+                  ? Math.floor(media.duration * 1000) : 0;
+                const bucketSec = Math.floor(posMs / 2000);
+                const key = (isPlaying ? '1|' : '0|') + meta.title + '|' + meta.artist + '|' + durMs + '|' + bucketSec;
                 if (!force && key === lastSentKey) return;
                 lastSentKey = key;
-                window.RacikodeMediaBridge.onMediaStateChanged(!!isPlaying, meta.title, meta.artist);
+                window.RacikodeMediaBridge.onMediaStateChanged(!!isPlaying, meta.title, meta.artist, posMs, durMs);
               } catch (_) {}
             };
 
@@ -538,31 +632,46 @@ object WebScripts {
             const origPause = HTMLMediaElement.prototype.pause;
             HTMLMediaElement.prototype.pause = function() {
               const r = origPause.apply(this, arguments);
-              setTimeout(() => notifyMediaState(anyActiveMedia(), false), 120);
+              setTimeout(() => notifyMediaState(anyActiveMedia(), true), 120);
               return r;
             };
 
-            // 2. Capture-phase listeners catch user-gesture playback & SPA video changes
+            // 2. Capture-phase listeners catch playback, seeks, and duration metadata immediately
             origDocAdd.call(document, 'playing', (e) => {
               if (e && e.target && (e.target.tagName === 'VIDEO' || e.target.tagName === 'AUDIO')) {
                 notifyMediaState(true, true);
               }
             }, true);
+            origDocAdd.call(document, 'loadedmetadata', (e) => {
+              if (e && e.target && (e.target.tagName === 'VIDEO' || e.target.tagName === 'AUDIO')) {
+                if (anyActiveMedia()) notifyMediaState(true, true);
+              }
+            }, true);
+            origDocAdd.call(document, 'durationchange', (e) => {
+              if (e && e.target && (e.target.tagName === 'VIDEO' || e.target.tagName === 'AUDIO')) {
+                if (anyActiveMedia()) notifyMediaState(true, true);
+              }
+            }, true);
+            origDocAdd.call(document, 'seeked', (e) => {
+              if (e && e.target && (e.target.tagName === 'VIDEO' || e.target.tagName === 'AUDIO')) {
+                notifyMediaState(anyActiveMedia(), true);
+              }
+            }, true);
             origDocAdd.call(document, 'pause', (e) => {
               if (e && e.target && (e.target.tagName === 'VIDEO' || e.target.tagName === 'AUDIO')) {
-                setTimeout(() => notifyMediaState(anyActiveMedia(), false), 150);
+                setTimeout(() => notifyMediaState(anyActiveMedia(), true), 150);
               }
             }, true);
             origDocAdd.call(document, 'ended', () => {
-              setTimeout(() => notifyMediaState(anyActiveMedia(), false), 150);
+              setTimeout(() => notifyMediaState(anyActiveMedia(), true), 150);
             }, true);
 
-            // 3. Lightweight heartbeat to sync YouTube SPA title transitions while playing
+            // 3. Lightweight heartbeat to keep notification seekbar duration & position synced
             setInterval(() => {
               if (anyActiveMedia()) {
                 notifyMediaState(true, false);
               }
-            }, 2500);
+            }, 2000);
           }
         } catch (_) {}
     """
@@ -574,6 +683,17 @@ object WebScripts {
           if (target && isFinite(target.currentTime)) {
             const next = Math.max(0, target.currentTime + ($deltaSeconds));
             target.currentTime = isFinite(target.duration) ? Math.min(target.duration, next) : next;
+          }
+        })();
+    """.trimIndent()
+
+    fun buildMediaSeekToJs(positionSeconds: Double): String = """
+        (function() {
+          const media = Array.from(document.querySelectorAll('video, audio'));
+          const target = media.find(m => !m.paused && !m.ended) || media.find(m => m.readyState > 0) || media[0];
+          if (target) {
+            const safe = Math.max(0, $positionSeconds);
+            target.currentTime = (isFinite(target.duration) && target.duration > 0) ? Math.min(target.duration, safe) : safe;
           }
         })();
     """.trimIndent()

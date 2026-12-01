@@ -10,6 +10,7 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
+import android.os.SystemClock
 import android.support.v4.media.MediaMetadataCompat
 import android.support.v4.media.session.MediaSessionCompat
 import android.support.v4.media.session.PlaybackStateCompat
@@ -32,6 +33,8 @@ class MediaPlaybackService : Service() {
     private var currentTitle: String = "BrowserGuweh Media"
     private var currentArtist: String = "Playing video"
     private var isPlaying: Boolean = true
+    private var currentPositionMs: Long = 0L
+    private var currentDurationMs: Long = 0L
 
     override fun onCreate() {
         super.onCreate()
@@ -51,11 +54,15 @@ class MediaPlaybackService : Service() {
             }
             ACTION_REWIND -> {
                 app.tabManager.seekBackgroundMedia(-10)
+                currentPositionMs = (currentPositionMs - 10_000L).coerceAtLeast(0L)
                 updateSessionAndNotification()
                 return START_NOT_STICKY
             }
             ACTION_FORWARD -> {
                 app.tabManager.seekBackgroundMedia(10)
+                currentPositionMs = if (currentDurationMs > 0L) {
+                    (currentPositionMs + 10_000L).coerceAtMost(currentDurationMs)
+                } else currentPositionMs + 10_000L
                 updateSessionAndNotification()
                 return START_NOT_STICKY
             }
@@ -69,6 +76,10 @@ class MediaPlaybackService : Service() {
                 currentTitle = intent.getStringExtra(EXTRA_TITLE)?.takeIf { it.isNotBlank() } ?: currentTitle
                 currentArtist = intent.getStringExtra(EXTRA_ARTIST)?.takeIf { it.isNotBlank() } ?: "BrowserGuweh"
                 isPlaying = intent.getBooleanExtra(EXTRA_IS_PLAYING, true)
+                val pos = intent.getLongExtra(EXTRA_POSITION_MS, -1L)
+                val dur = intent.getLongExtra(EXTRA_DURATION_MS, -1L)
+                if (pos >= 0L) currentPositionMs = pos
+                if (dur > 0L) currentDurationMs = dur
             }
         }
 
@@ -114,10 +125,23 @@ class MediaPlaybackService : Service() {
 
             override fun onRewind() {
                 (application as RacikodeApp).tabManager.seekBackgroundMedia(-10)
+                currentPositionMs = (currentPositionMs - 10_000L).coerceAtLeast(0L)
+                updateSessionAndNotification()
             }
 
             override fun onFastForward() {
                 (application as RacikodeApp).tabManager.seekBackgroundMedia(10)
+                currentPositionMs = if (currentDurationMs > 0L) {
+                    (currentPositionMs + 10_000L).coerceAtMost(currentDurationMs)
+                } else currentPositionMs + 10_000L
+                updateSessionAndNotification()
+            }
+
+            override fun onSeekTo(pos: Long) {
+                val safePos = pos.coerceAtLeast(0L)
+                currentPositionMs = safePos
+                (application as RacikodeApp).tabManager.seekToBackgroundMedia(safePos)
+                updateSessionAndNotification()
             }
 
             override fun onStop() {
@@ -137,11 +161,13 @@ class MediaPlaybackService : Service() {
 
     private fun updateMediaSessionState() {
         val session = mediaSession ?: return
-        val metadata = MediaMetadataCompat.Builder()
+        val metaBuilder = MediaMetadataCompat.Builder()
             .putString(MediaMetadataCompat.METADATA_KEY_TITLE, currentTitle)
             .putString(MediaMetadataCompat.METADATA_KEY_ARTIST, currentArtist)
-            .build()
-        session.setMetadata(metadata)
+        if (currentDurationMs > 0L) {
+            metaBuilder.putLong(MediaMetadataCompat.METADATA_KEY_DURATION, currentDurationMs)
+        }
+        session.setMetadata(metaBuilder.build())
 
         val stateCode = if (isPlaying) PlaybackStateCompat.STATE_PLAYING else PlaybackStateCompat.STATE_PAUSED
         val actions = PlaybackStateCompat.ACTION_PLAY or
@@ -149,10 +175,16 @@ class MediaPlaybackService : Service() {
             PlaybackStateCompat.ACTION_PLAY_PAUSE or
             PlaybackStateCompat.ACTION_REWIND or
             PlaybackStateCompat.ACTION_FAST_FORWARD or
+            PlaybackStateCompat.ACTION_SEEK_TO or
             PlaybackStateCompat.ACTION_STOP
         val state = PlaybackStateCompat.Builder()
             .setActions(actions)
-            .setState(stateCode, PlaybackStateCompat.PLAYBACK_POSITION_UNKNOWN, if (isPlaying) 1f else 0f)
+            .setState(
+                stateCode,
+                currentPositionMs.coerceAtLeast(0L),
+                if (isPlaying) 1.0f else 0.0f,
+                SystemClock.elapsedRealtime()
+            )
             .build()
         session.setPlaybackState(state)
     }
@@ -251,14 +283,25 @@ class MediaPlaybackService : Service() {
         const val EXTRA_TITLE = "extra_media_title"
         const val EXTRA_ARTIST = "extra_media_artist"
         const val EXTRA_IS_PLAYING = "extra_media_is_playing"
+        const val EXTRA_POSITION_MS = "extra_media_position_ms"
+        const val EXTRA_DURATION_MS = "extra_media_duration_ms"
 
-        fun updatePlayback(context: Context, title: String, artist: String, isPlaying: Boolean) {
+        fun updatePlayback(
+            context: Context,
+            title: String,
+            artist: String,
+            isPlaying: Boolean,
+            positionMs: Long = -1L,
+            durationMs: Long = -1L
+        ) {
             runCatching {
                 val intent = Intent(context, MediaPlaybackService::class.java).apply {
                     action = ACTION_UPDATE
                     putExtra(EXTRA_TITLE, title)
                     putExtra(EXTRA_ARTIST, artist)
                     putExtra(EXTRA_IS_PLAYING, isPlaying)
+                    putExtra(EXTRA_POSITION_MS, positionMs)
+                    putExtra(EXTRA_DURATION_MS, durationMs)
                 }
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                     context.startForegroundService(intent)

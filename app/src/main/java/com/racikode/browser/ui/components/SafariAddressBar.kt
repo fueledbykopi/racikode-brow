@@ -548,6 +548,7 @@ private fun SafariActionGlyph(
         ToolbarAction.BACK -> SafariChevronBackIcon(tint = tint, size = size)
         ToolbarAction.FORWARD -> SafariChevronForwardIcon(tint = tint, size = size)
         ToolbarAction.BOOKMARKS -> SafariOpenBookIcon(tint = tint, size = size)
+        ToolbarAction.SETTINGS -> SafariSettingsGearIcon(tint = tint, size = size)
         ToolbarAction.MORE -> SafariEllipsisDotsIcon(tint = tint, size = size)
         ToolbarAction.RELOAD -> {
             if (tab.isLoading) {

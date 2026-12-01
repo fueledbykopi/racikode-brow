@@ -55,6 +55,12 @@ class TabManager(
     @Volatile
     private var activeMediaArtist: String = ""
 
+    @Volatile
+    private var activeMediaPositionMs: Long = 0L
+
+    @Volatile
+    private var activeMediaDurationMs: Long = 0L
+
     private val _tabs = MutableStateFlow<List<BrowserTab>>(emptyList())
     val tabs: StateFlow<List<BrowserTab>> = _tabs.asStateFlow()
 
@@ -548,33 +554,52 @@ class TabManager(
         webViews[tab.id]?.settings?.textZoom = next
     }
 
-    fun onMediaStateReported(tabId: String, isPlaying: Boolean, title: String, artist: String) {
+    fun onMediaStateReported(
+        tabId: String,
+        isPlaying: Boolean,
+        title: String,
+        artist: String,
+        positionMs: Long,
+        durationMs: Long
+    ) {
         if (isPlaying) {
             activeMediaTabId = tabId
             activeMediaPlaying = true
             val fallbackTitle = _tabs.value.firstOrNull { it.id == tabId }?.title.orEmpty()
             activeMediaTitle = title.ifBlank { fallbackTitle.ifBlank { "BrowserGuweh Media" } }
             activeMediaArtist = artist.ifBlank { "Playing in background" }
+            if (positionMs >= 0L) activeMediaPositionMs = positionMs
+            if (durationMs > 0L) activeMediaDurationMs = durationMs
             val safeTitle = activeMediaTitle
             val safeArtist = activeMediaArtist
+            val pos = activeMediaPositionMs
+            val dur = activeMediaDurationMs
             mainHandler.post {
                 MediaPlaybackService.updatePlayback(
                     context = context,
                     title = safeTitle,
                     artist = safeArtist,
-                    isPlaying = true
+                    isPlaying = true,
+                    positionMs = pos,
+                    durationMs = dur
                 )
             }
         } else if (activeMediaTabId == tabId) {
             activeMediaPlaying = false
+            if (positionMs >= 0L) activeMediaPositionMs = positionMs
+            if (durationMs > 0L) activeMediaDurationMs = durationMs
             val safeTitle = activeMediaTitle.ifBlank { "BrowserGuweh Media" }
+            val pos = activeMediaPositionMs
+            val dur = activeMediaDurationMs
             mainHandler.post {
                 if (preferences.state.value.backgroundMediaPlayback) {
                     MediaPlaybackService.updatePlayback(
                         context = context,
                         title = safeTitle,
                         artist = "Paused",
-                        isPlaying = false
+                        isPlaying = false,
+                        positionMs = pos,
+                        durationMs = dur
                     )
                 } else {
                     MediaPlaybackService.stop(context)
@@ -594,6 +619,15 @@ class TabManager(
         val targetId = activeMediaTabId ?: _activeTabId.value ?: return
         mainHandler.post {
             webViews[targetId]?.evaluateJavascript(WebScripts.buildMediaSeekJs(deltaSeconds), null)
+        }
+    }
+
+    fun seekToBackgroundMedia(positionMs: Long) {
+        val targetId = activeMediaTabId ?: _activeTabId.value ?: return
+        activeMediaPositionMs = positionMs.coerceAtLeast(0L)
+        val seconds = activeMediaPositionMs / 1000.0
+        mainHandler.post {
+            webViews[targetId]?.evaluateJavascript(WebScripts.buildMediaSeekToJs(seconds), null)
         }
     }
 
@@ -636,7 +670,9 @@ class TabManager(
                 context = context,
                 title = title,
                 artist = artist,
-                isPlaying = true
+                isPlaying = true,
+                positionMs = activeMediaPositionMs,
+                durationMs = activeMediaDurationMs
             )
         }
     }
@@ -805,8 +841,8 @@ class TabManager(
             downloadEngine = downloadEngine,
             webViewClient = client,
             webChromeClient = chrome,
-            onMediaStateChanged = { id, playing, title, artist ->
-                onMediaStateReported(id, playing, title, artist)
+            onMediaStateChanged = { id, playing, title, artist, posMs, durMs ->
+                onMediaStateReported(id, playing, title, artist, posMs, durMs)
             },
             onPendingDownload = { req ->
                 if (preferences.state.value.askBeforeDownload) {

@@ -80,7 +80,7 @@ class PreferencesManager(context: Context) {
             eyeCareEnabled = prefs.getBoolean("eye_care_enabled", false),
             eyeCareWarmth = prefs.getFloat("eye_care_warmth", 0.35f).coerceIn(0f, 0.85f),
             screenDimmerLevel = prefs.getFloat("screen_dimmer_level", 0.0f).coerceIn(0f, 0.75f),
-            toolbarActions = ToolbarAction.parseList(prefs.getString("toolbar_actions", null)),
+            toolbarActions = ToolbarAction.parseList(prefs.getString("toolbar_actions_v2", null)),
             dnsProvider = DnsProvider.fromId(prefs.getString("dns_provider", DnsProvider.CLOUDFLARE.id)),
             customDnsAddress = prefs.getString("custom_dns_address", "").orEmpty(),
             dohWebViewFallback = prefs.getBoolean("doh_webview_fallback", true),
@@ -244,7 +244,7 @@ class PreferencesManager(context: Context) {
 
     fun setToolbarActions(actions: List<ToolbarAction>) {
         val clean = actions.distinct().ifEmpty { ToolbarAction.DefaultActions }
-        prefs.edit().putString("toolbar_actions", ToolbarAction.serializeList(clean)).apply()
+        prefs.edit().putString("toolbar_actions_v2", ToolbarAction.serializeList(clean)).apply()
         _state.update { it.copy(toolbarActions = clean) }
     }
 

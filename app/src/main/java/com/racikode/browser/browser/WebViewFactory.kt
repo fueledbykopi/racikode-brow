@@ -98,7 +98,7 @@ object WebViewFactory {
         downloadEngine: AdvancedDownloadEngine,
         webViewClient: RacikodeWebViewClient,
         webChromeClient: RacikodeWebChromeClient,
-        onMediaStateChanged: (tabId: String, isPlaying: Boolean, title: String, artist: String) -> Unit,
+        onMediaStateChanged: (tabId: String, isPlaying: Boolean, title: String, artist: String, positionMs: Long, durationMs: Long) -> Unit,
         onPendingDownload: (PendingDownloadRequest) -> Unit,
         onScrollChanged: (deltaY: Int, scrollY: Int, atBottom: Boolean) -> Unit,
         onLongPressContext: (WebDialogRequest.LinkContextMenu) -> Unit
@@ -131,10 +131,13 @@ object WebViewFactory {
 
         if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
             runCatching {
+                val preferDark = prefs.forceDarkWeb ||
+                    com.racikode.browser.ui.theme.BrowserThemes.paletteFor(prefs.selectedTheme).isDark
                 val baseScript = WebScripts.buildDocumentStartScript(
                     enableShields = prefs.shieldsEnabled,
                     enableAntiFingerprint = prefs.shieldsEnabled && prefs.antiFingerprinting,
-                    enableBackgroundMedia = prefs.backgroundMediaPlayback
+                    enableBackgroundMedia = prefs.backgroundMediaPlayback,
+                    preferDarkColorScheme = preferDark
                 )
                 WebViewCompat.addDocumentStartJavaScript(webView, baseScript, setOf("*"))
             }
@@ -221,12 +224,15 @@ object WebViewFactory {
         val cookieManager = CookieManager.getInstance()
         cookieManager.setAcceptCookie(true)
         cookieManager.setAcceptThirdPartyCookies(webView, !prefs.blockThirdPartyCookies && !isPrivate)
+        val wantDarkNative = prefs.forceDarkWeb ||
+            com.racikode.browser.ui.theme.BrowserThemes.paletteFor(prefs.selectedTheme).isDark
         if (!isPrivate) {
-            syncYoutubeDarkCookie(prefs.forceDarkWeb)
+            syncYoutubeDarkCookie(wantDarkNative)
         }
 
         // Disable OEM algorithmic darkening to prevent double-inversion;
-        // BrowserGuweh's luminance-aware Dark Reader engine in WebScripts handles all Android 9-15+ pages cleanly.
+        // BrowserGuweh signals native `prefers-color-scheme: dark` first, and only falls back to
+        // luminance-aware Force Dark if the site still renders a bright light canvas.
         if (WebViewFeature.isFeatureSupported(WebViewFeature.ALGORITHMIC_DARKENING)) {
             runCatching {
                 WebSettingsCompat.setAlgorithmicDarkeningAllowed(settings, false)
