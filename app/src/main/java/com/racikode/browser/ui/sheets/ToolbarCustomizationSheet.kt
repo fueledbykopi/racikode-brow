@@ -71,7 +71,6 @@ fun toolbarActionIcon(action: ToolbarAction): ImageVector = when (action) {
     ToolbarAction.SHIELDS -> Icons.Rounded.VerifiedUser
     ToolbarAction.EYE_CARE -> Icons.Rounded.Bedtime
     ToolbarAction.DARK_MODE -> Icons.Rounded.Contrast
-    ToolbarAction.SHARE -> Icons.Rounded.IosShare
     ToolbarAction.RELOAD -> Icons.Rounded.Refresh
     ToolbarAction.READER -> Icons.Rounded.MenuBook
     ToolbarAction.SETTINGS -> Icons.Rounded.Settings

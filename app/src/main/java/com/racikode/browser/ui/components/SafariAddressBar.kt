@@ -157,7 +157,6 @@ fun SafariAddressBar(
             ToolbarAction.SHIELDS -> onShieldsTap()
             ToolbarAction.EYE_CARE -> onEyeCareTap()
             ToolbarAction.DARK_MODE -> onToggleDarkWebTap()
-            ToolbarAction.SHARE -> onShareTap()
             ToolbarAction.RELOAD -> onReloadOrStopTap()
             ToolbarAction.READER -> onToggleReaderTap()
             ToolbarAction.SETTINGS -> onSettingsTap()
@@ -548,7 +547,6 @@ private fun SafariActionGlyph(
     when (action) {
         ToolbarAction.BACK -> SafariChevronBackIcon(tint = tint, size = size)
         ToolbarAction.FORWARD -> SafariChevronForwardIcon(tint = tint, size = size)
-        ToolbarAction.SHARE -> SafariShareBoxIcon(tint = tint, size = size)
         ToolbarAction.BOOKMARKS -> SafariOpenBookIcon(tint = tint, size = size)
         ToolbarAction.MORE -> SafariEllipsisDotsIcon(tint = tint, size = size)
         ToolbarAction.RELOAD -> {

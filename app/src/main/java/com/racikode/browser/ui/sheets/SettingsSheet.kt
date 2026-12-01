@@ -17,6 +17,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CleaningServices
+import androidx.compose.material.icons.rounded.Dns
 import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.NightlightRound
 import androidx.compose.material.icons.rounded.Palette
@@ -54,6 +55,7 @@ fun SettingsSheet(
     onOpenThemePicker: () -> Unit,
     onOpenToolbarCustomization: () -> Unit,
     onOpenEyeCare: () -> Unit,
+    onOpenDnsSettings: () -> Unit,
     onOpenShields: () -> Unit,
     onOpenUrl: (String) -> Unit,
     onClearBrowsingData: () -> Unit,
@@ -266,6 +268,39 @@ fun SettingsSheet(
                             )
                         }
                     }
+                }
+            }
+
+            // Internet & DNS Tweaks Section
+            SettingsSectionCard(title = "Internet & Secure DNS (DoH)") {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable {
+                            onDismiss()
+                            onOpenDnsSettings()
+                        }
+                        .padding(vertical = 10.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(Icons.Rounded.Dns, contentDescription = null, tint = theme.primaryAccent)
+                        Column {
+                            Text("DNS Provider & Custom DNS", color = theme.onSurface, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                            val activeDnsLabel = if (prefs.dnsProvider.id == "custom" && prefs.customDnsAddress.isNotBlank()) {
+                                "Custom: ${prefs.customDnsAddress}"
+                            } else {
+                                prefs.dnsProvider.displayName
+                            }
+                            Text(activeDnsLabel, color = theme.onSurfaceMuted, fontSize = 12.sp)
+                        }
+                    }
+                    Text("Configure", color = theme.primaryAccent, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                 }
             }
 

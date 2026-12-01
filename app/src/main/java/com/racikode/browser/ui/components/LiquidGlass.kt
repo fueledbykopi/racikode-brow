@@ -33,6 +33,8 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.text.PlatformTextStyle
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -235,9 +237,15 @@ fun ModernTabCounterGlyph(
         Text(
             text = label,
             color = strokeColor,
-            fontSize = if (tabCount >= 10) 9.5.sp else 10.5.sp,
-            fontWeight = FontWeight.ExtraBold,
-            letterSpacing = (-0.3).sp
+            style = TextStyle(
+                fontSize = if (tabCount >= 10) 9.sp else 10.sp,
+                lineHeight = 10.sp,
+                fontWeight = FontWeight.ExtraBold,
+                letterSpacing = (-0.3).sp,
+                platformStyle = PlatformTextStyle(includeFontPadding = false)
+            ),
+            maxLines = 1,
+            softWrap = false
         )
     }
 }

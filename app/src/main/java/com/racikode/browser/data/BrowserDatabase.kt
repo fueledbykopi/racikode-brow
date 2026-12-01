@@ -11,6 +11,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 
 data class BookmarkItem(
     val id: Long,
@@ -32,6 +33,8 @@ data class HistoryItem(
 class BrowserDatabase(context: Context) : SQLiteOpenHelper(context, "racikode_browser.db", null, 2) {
 
     private val lock = Any()
+    private val siteShieldsCache = ConcurrentHashMap<String, SiteShieldSettings>()
+    private val missingSiteShields = ConcurrentHashMap.newKeySet<String>()
 
     private val _bookmarks = MutableStateFlow<List<BookmarkItem>>(emptyList())
     val bookmarks: StateFlow<List<BookmarkItem>> = _bookmarks.asStateFlow()
@@ -44,6 +47,11 @@ class BrowserDatabase(context: Context) : SQLiteOpenHelper(context, "racikode_br
 
     init {
         refreshFlows()
+    }
+
+    override fun onConfigure(db: SQLiteDatabase) {
+        super.onConfigure(db)
+        db.enableWriteAheadLogging()
     }
 
     override fun onCreate(db: SQLiteDatabase) {
@@ -370,13 +378,26 @@ class BrowserDatabase(context: Context) : SQLiteOpenHelper(context, "racikode_br
                 blockThirdPartyCookies = defaultPrefs.blockThirdPartyCookies
             )
         }
+        siteShieldsCache[norm]?.let { return it }
+        if (missingSiteShields.contains(norm)) {
+            return SiteShieldSettings(
+                domain = norm,
+                shieldsEnabled = defaultPrefs.shieldsEnabled,
+                blockTrackers = defaultPrefs.blockTrackers,
+                cosmeticFiltering = defaultPrefs.cosmeticFiltering,
+                antiFingerprinting = defaultPrefs.antiFingerprinting,
+                httpsUpgrade = defaultPrefs.httpsUpgrade,
+                blockScripts = false,
+                blockThirdPartyCookies = defaultPrefs.blockThirdPartyCookies
+            )
+        }
         synchronized(lock) {
             readableDatabase.rawQuery(
                 "SELECT shields_enabled, block_trackers, cosmetic_filtering, anti_fingerprinting, https_upgrade, block_scripts, block_3p_cookies FROM site_shields WHERE domain = ? LIMIT 1",
                 arrayOf(norm)
             ).use { cursor ->
                 if (cursor.moveToFirst()) {
-                    return SiteShieldSettings(
+                    val found = SiteShieldSettings(
                         domain = norm,
                         shieldsEnabled = cursor.getInt(0) == 1,
                         blockTrackers = cursor.getInt(1) == 1,
@@ -386,9 +407,12 @@ class BrowserDatabase(context: Context) : SQLiteOpenHelper(context, "racikode_br
                         blockScripts = cursor.getInt(5) == 1,
                         blockThirdPartyCookies = cursor.getInt(6) == 1
                     )
+                    siteShieldsCache[norm] = found
+                    return found
                 }
             }
         }
+        missingSiteShields.add(norm)
         return SiteShieldSettings(
             domain = norm,
             shieldsEnabled = defaultPrefs.shieldsEnabled,
@@ -416,6 +440,8 @@ class BrowserDatabase(context: Context) : SQLiteOpenHelper(context, "racikode_br
                 put("block_3p_cookies", if (settings.blockThirdPartyCookies) 1 else 0)
             }
             writableDatabase.insertWithOnConflict("site_shields", null, values, SQLiteDatabase.CONFLICT_REPLACE)
+            missingSiteShields.remove(norm)
+            siteShieldsCache[norm] = settings.copy(domain = norm)
         }
     }
 

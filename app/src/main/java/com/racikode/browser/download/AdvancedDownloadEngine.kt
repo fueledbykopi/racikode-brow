@@ -28,7 +28,10 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
+import okhttp3.ConnectionPool
+import okhttp3.Dns
 import okhttp3.OkHttpClient
+import okhttp3.Protocol
 import okhttp3.Request
 import java.io.File
 import java.io.FileInputStream
@@ -45,7 +48,8 @@ import java.util.concurrent.atomic.AtomicLong
  */
 class AdvancedDownloadEngine(
     private val context: Context,
-    private val preferences: PreferencesManager
+    private val preferences: PreferencesManager,
+    private val dns: Dns = Dns.SYSTEM
 ) {
     private val db = DownloadDatabase(context)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -56,7 +60,10 @@ class AdvancedDownloadEngine(
     private var semaphore = Semaphore(preferences.state.value.maxConcurrentDownloads)
 
     private val httpClient = OkHttpClient.Builder()
-        .connectTimeout(20, TimeUnit.SECONDS)
+        .protocols(listOf(Protocol.HTTP_2, Protocol.HTTP_1_1))
+        .connectionPool(ConnectionPool(16, 5, TimeUnit.MINUTES))
+        .dns(dns)
+        .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(35, TimeUnit.SECONDS)
         .followRedirects(true)
         .followSslRedirects(true)

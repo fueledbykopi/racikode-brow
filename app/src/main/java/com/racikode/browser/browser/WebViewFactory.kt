@@ -51,10 +51,10 @@ object WebViewFactory {
     private var serviceWorkerHooked = false
 
     const val MOBILE_USER_AGENT =
-        "Mozilla/5.0 (Linux; Android 15; Pixel 9 Pro) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
+        "Mozilla/5.0 (Linux; Android 15; Pixel 9 Pro) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Mobile Safari/537.36"
 
     const val DESKTOP_USER_AGENT =
-        "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+        "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36"
 
     fun initServiceWorkerAdBlock(
         adBlockEngine: AdBlockEngine,
@@ -100,7 +100,7 @@ object WebViewFactory {
         webChromeClient: RacikodeWebChromeClient,
         onMediaStateChanged: (tabId: String, isPlaying: Boolean, title: String, artist: String) -> Unit,
         onPendingDownload: (PendingDownloadRequest) -> Unit,
-        onScrollChanged: (deltaY: Int, scrollY: Int) -> Unit,
+        onScrollChanged: (deltaY: Int, scrollY: Int, atBottom: Boolean) -> Unit,
         onLongPressContext: (WebDialogRequest.LinkContextMenu) -> Unit
     ): WebView {
         val webView = BackgroundCapableWebView(
@@ -113,9 +113,10 @@ object WebViewFactory {
             )
             setBackgroundColor(Color.BLACK)
             setLayerType(View.LAYER_TYPE_HARDWARE, null)
+            setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false)
             isVerticalScrollBarEnabled = true
             isHorizontalScrollBarEnabled = false
-            overScrollMode = View.OVER_SCROLL_ALWAYS
+            overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
         }
 
         configureSettings(webView, desktopMode, prefs, isPrivate)
@@ -158,8 +159,9 @@ object WebViewFactory {
             )
         }
 
-        webView.setOnScrollChangeListener { _, _, scrollY, _, oldScrollY ->
-            onScrollChanged(scrollY - oldScrollY, scrollY)
+        webView.setOnScrollChangeListener { v, _, scrollY, _, oldScrollY ->
+            val atBottom = !v.canScrollVertically(1)
+            onScrollChanged(scrollY - oldScrollY, scrollY, atBottom)
         }
 
         webView.setOnLongClickListener {
@@ -211,6 +213,7 @@ object WebViewFactory {
         settings.javaScriptCanOpenWindowsAutomatically = false
         settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
         settings.cacheMode = if (isPrivate) WebSettings.LOAD_NO_CACHE else WebSettings.LOAD_DEFAULT
+        settings.offscreenPreRaster = prefs.offscreenPreRaster
         settings.textZoom = prefs.textZoom
         settings.safeBrowsingEnabled = true
         settings.userAgentString = if (desktopMode) DESKTOP_USER_AGENT else MOBILE_USER_AGENT

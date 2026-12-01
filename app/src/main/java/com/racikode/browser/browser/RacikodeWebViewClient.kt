@@ -7,6 +7,7 @@ import android.net.Uri
 import android.net.http.SslError
 import android.os.Handler
 import android.os.Looper
+import android.webkit.CookieManager
 import android.webkit.SslErrorHandler
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
@@ -19,13 +20,21 @@ import com.racikode.browser.adblock.TrackingParamStripper
 import com.racikode.browser.adblock.WebScripts
 import com.racikode.browser.data.BrowserDatabase
 import com.racikode.browser.data.BrowserPreferences
+import com.racikode.browser.network.DnsOverHttpsResolver
+import com.racikode.browser.network.DnsProvider
+import okhttp3.ConnectionPool
+import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Request
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeUnit
 
 class RacikodeWebViewClient(
     private val tabId: String,
     private val context: Context,
     private val adBlockEngine: AdBlockEngine,
     private val database: BrowserDatabase,
+    private val dnsResolver: DnsOverHttpsResolver,
     private val preferencesProvider: () -> BrowserPreferences,
     private val isPrivate: Boolean,
     private val onPageStartedCallback: (url: String) -> Unit,
@@ -40,6 +49,19 @@ class RacikodeWebViewClient(
     var currentPageUrl: String = ""
 
     private val httpsFallbackHosts = ConcurrentHashMap.newKeySet<String>()
+    private val dohTunnelHosts = ConcurrentHashMap.newKeySet<String>()
+
+    private val dohHttpClient: OkHttpClient by lazy {
+        OkHttpClient.Builder()
+            .protocols(listOf(Protocol.HTTP_2, Protocol.HTTP_1_1))
+            .connectionPool(ConnectionPool(12, 5, TimeUnit.MINUTES))
+            .dns(dnsResolver)
+            .connectTimeout(12, TimeUnit.SECONDS)
+            .readTimeout(20, TimeUnit.SECONDS)
+            .followRedirects(true)
+            .followSslRedirects(true)
+            .build()
+    }
 
     override fun shouldInterceptRequest(
         view: WebView,
@@ -69,7 +91,55 @@ class RacikodeWebViewClient(
             return WebViewFactory.emptyBlockedResponse()
         }
 
+        // If host previously failed ISP DNS lookup, transparently tunnel GET requests via chosen DoH/Custom DNS!
+        if (prefs.dohWebViewFallback &&
+            prefs.dnsProvider != DnsProvider.SYSTEM &&
+            request.method.equals("GET", ignoreCase = true)
+        ) {
+            val reqHost = UrlUtils.extractDomain(url)
+            if (reqHost.isNotEmpty() && dohTunnelHosts.contains(reqHost)) {
+                fetchViaDoH(url, request)?.let { return it }
+            }
+        }
+
         return super.shouldInterceptRequest(view, request)
+    }
+
+    private fun fetchViaDoH(url: String, webRequest: WebResourceRequest): WebResourceResponse? {
+        return runCatching {
+            val reqBuilder = Request.Builder().url(url)
+            webRequest.requestHeaders.forEach { (k, v) ->
+                if (!k.equals("Host", true) && !k.equals("Accept-Encoding", true)) {
+                    reqBuilder.header(k, v)
+                }
+            }
+            CookieManager.getInstance().getCookie(url)?.takeIf { it.isNotBlank() }?.let { cookie ->
+                reqBuilder.header("Cookie", cookie)
+            }
+            val resp = dohHttpClient.newCall(reqBuilder.build()).execute()
+            val body = resp.body ?: return null
+            val contentType = resp.header("Content-Type") ?: "text/html"
+            val mimeType = contentType.substringBefore(';').trim().ifBlank { "text/html" }
+            val charset = contentType.substringAfter("charset=", "").substringBefore(';').trim().ifBlank { "UTF-8" }
+            val respHeaders = mutableMapOf<String, String>()
+            resp.headers.names().forEach { name ->
+                if (name.equals("Set-Cookie", true)) {
+                    resp.headers.values(name).forEach { c ->
+                        CookieManager.getInstance().setCookie(url, c)
+                    }
+                } else {
+                    resp.header(name)?.let { respHeaders[name] = it }
+                }
+            }
+            WebResourceResponse(
+                mimeType,
+                charset,
+                resp.code.coerceIn(100, 599),
+                resp.message.ifBlank { "OK" },
+                respHeaders,
+                body.byteStream()
+            )
+        }.getOrNull()
     }
 
     override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
@@ -151,8 +221,19 @@ class RacikodeWebViewClient(
         super.onReceivedError(view, request, error)
         if (request.isForMainFrame) {
             val failedUrl = request.url.toString()
+            val host = UrlUtils.extractDomain(failedUrl)
+            val prefs = preferencesProvider()
+            // Automatically retry via chosen DoH/Custom DNS when ISP blocks/poisons DNS lookup
+            if (prefs.dohWebViewFallback &&
+                prefs.dnsProvider != DnsProvider.SYSTEM &&
+                (error.errorCode == ERROR_HOST_LOOKUP || error.errorCode == ERROR_CONNECT) &&
+                host.isNotEmpty() &&
+                dohTunnelHosts.add(host)
+            ) {
+                mainHandler.post { view.loadUrl(failedUrl) }
+                return
+            }
             if (failedUrl.startsWith("https://")) {
-                val host = UrlUtils.extractDomain(failedUrl)
                 if (host.isNotEmpty() && httpsFallbackHosts.add(host)) {
                     // Only fallback when user came from upgraded HTTP or connection refused
                     if (error.errorCode == ERROR_CONNECT || error.errorCode == ERROR_FAILED_SSL_HANDSHAKE) {
@@ -257,7 +338,8 @@ class RacikodeWebViewClient(
             enableAntiFingerprint = shieldsOn && siteSettings.antiFingerprinting,
             enableYoutubeAdSkip = shieldsOn,
             forceDarkWeb = prefs.forceDarkWeb,
-            enableBackgroundMedia = prefs.backgroundMediaPlayback
+            enableBackgroundMedia = prefs.backgroundMediaPlayback,
+            enableDnsPrefetch = prefs.dnsPrefetchEnabled
         )
         view.evaluateJavascript(js, null)
     }

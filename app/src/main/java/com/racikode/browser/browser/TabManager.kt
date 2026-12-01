@@ -17,6 +17,7 @@ import com.racikode.browser.data.BrowserDatabase
 import com.racikode.browser.data.PreferencesManager
 import com.racikode.browser.download.AdvancedDownloadEngine
 import com.racikode.browser.download.PendingDownloadRequest
+import com.racikode.browser.network.DnsOverHttpsResolver
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -29,11 +30,15 @@ class TabManager(
     private val preferences: PreferencesManager,
     private val database: BrowserDatabase,
     private val adBlockEngine: AdBlockEngine,
-    private val downloadEngine: AdvancedDownloadEngine
+    private val downloadEngine: AdvancedDownloadEngine,
+    private val dnsResolver: DnsOverHttpsResolver
 ) {
     private val webViews = ConcurrentHashMap<String, WebView>()
     private val webClients = ConcurrentHashMap<String, RacikodeWebViewClient>()
     private val mainHandler = Handler(Looper.getMainLooper())
+
+    @Volatile
+    private var lastBarToggleMs: Long = 0L
 
     @Volatile
     private var lastNormalGroupId: String = TabGroup.DEFAULT_GROUP_ID
@@ -550,25 +555,30 @@ class TabManager(
             val fallbackTitle = _tabs.value.firstOrNull { it.id == tabId }?.title.orEmpty()
             activeMediaTitle = title.ifBlank { fallbackTitle.ifBlank { "BrowserGuweh Media" } }
             activeMediaArtist = artist.ifBlank { "Playing in background" }
-            if (preferences.state.value.backgroundMediaPlayback) {
+            val safeTitle = activeMediaTitle
+            val safeArtist = activeMediaArtist
+            mainHandler.post {
                 MediaPlaybackService.updatePlayback(
                     context = context,
-                    title = activeMediaTitle,
-                    artist = activeMediaArtist,
+                    title = safeTitle,
+                    artist = safeArtist,
                     isPlaying = true
                 )
             }
         } else if (activeMediaTabId == tabId) {
             activeMediaPlaying = false
-            if (preferences.state.value.backgroundMediaPlayback) {
-                MediaPlaybackService.updatePlayback(
-                    context = context,
-                    title = activeMediaTitle.ifBlank { "BrowserGuweh Media" },
-                    artist = "Paused",
-                    isPlaying = false
-                )
-            } else {
-                MediaPlaybackService.stop(context)
+            val safeTitle = activeMediaTitle.ifBlank { "BrowserGuweh Media" }
+            mainHandler.post {
+                if (preferences.state.value.backgroundMediaPlayback) {
+                    MediaPlaybackService.updatePlayback(
+                        context = context,
+                        title = safeTitle,
+                        artist = "Paused",
+                        isPlaying = false
+                    )
+                } else {
+                    MediaPlaybackService.stop(context)
+                }
             }
         }
     }
@@ -577,6 +587,13 @@ class TabManager(
         val targetId = activeMediaTabId ?: _activeTabId.value ?: return
         mainHandler.post {
             webViews[targetId]?.evaluateJavascript(WebScripts.MEDIA_PLAY_PAUSE_TOGGLE_JS, null)
+        }
+    }
+
+    fun seekBackgroundMedia(deltaSeconds: Int) {
+        val targetId = activeMediaTabId ?: _activeTabId.value ?: return
+        mainHandler.post {
+            webViews[targetId]?.evaluateJavascript(WebScripts.buildMediaSeekJs(deltaSeconds), null)
         }
     }
 
@@ -703,6 +720,7 @@ class TabManager(
             context = context,
             adBlockEngine = adBlockEngine,
             database = database,
+            dnsResolver = dnsResolver,
             preferencesProvider = { preferences.state.value },
             isPrivate = tab.isPrivate,
             onPageStartedCallback = { url ->
@@ -803,12 +821,26 @@ class TabManager(
                     )
                 }
             },
-            onScrollChanged = { deltaY, scrollY ->
+            onScrollChanged = { deltaY, scrollY, atBottom ->
                 if (!preferences.state.value.autoHideBottomBar) return@createWebView
-                if (scrollY <= 24 || deltaY < -14) {
-                    _isBarCollapsed.value = false
-                } else if (deltaY > 18 && scrollY > 120) {
-                    _isBarCollapsed.value = true
+                val now = System.currentTimeMillis()
+                // Debounce rapid flips and ignore bounce deltas at the very bottom of the document
+                if (now - lastBarToggleMs < 380L) return@createWebView
+                if (scrollY <= 24) {
+                    if (_isBarCollapsed.value) {
+                        _isBarCollapsed.value = false
+                        lastBarToggleMs = now
+                    }
+                } else if (!atBottom && deltaY < -28) {
+                    if (_isBarCollapsed.value) {
+                        _isBarCollapsed.value = false
+                        lastBarToggleMs = now
+                    }
+                } else if (!atBottom && deltaY > 28 && scrollY > 140) {
+                    if (!_isBarCollapsed.value) {
+                        _isBarCollapsed.value = true
+                        lastBarToggleMs = now
+                    }
                 }
             },
             onLongPressContext = { ctxMenu ->

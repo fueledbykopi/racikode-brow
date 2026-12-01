@@ -24,18 +24,17 @@ enum class ToolbarAction(
     SHIELDS("shields", "Shields", "Status & pengaturan Ad Blocker"),
     EYE_CARE("eye_care", "Eye Care", "Mode Eye Care & Screen Dimmer"),
     DARK_MODE("dark_mode", "Dark Web", "Toggle Force Dark Mode situs"),
-    SHARE("share", "Share", "Bagikan halaman saat ini"),
     RELOAD("reload", "Reload", "Muat ulang / hentikan halaman"),
     READER("reader", "Reader", "Mode baca artikel bersih"),
     SETTINGS("settings", "Settings", "Buka pengaturan browser"),
     MORE("more", "Menu", "Buka menu cepat (•••)");
 
     companion object {
-        // Authentic Classic iOS Safari 5-icon toolbar as default: <  >  Share  Bookmarks  Tabs
+        // Authentic Classic iOS Safari 5-icon toolbar (without Share): <  >  Private  Bookmarks  Tabs
         val DefaultActions = listOf(
             BACK,
             FORWARD,
-            SHARE,
+            PRIVATE_SWITCH,
             BOOKMARKS,
             TABS
         )
@@ -43,14 +42,16 @@ enum class ToolbarAction(
         val CompactPreset = listOf(BACK, TABS, MORE)
         val PowerUserPreset = listOf(BACK, FORWARD, PRIVATE_SWITCH, EYE_CARE, TABS, MORE)
         val PrivacyPreset = listOf(BACK, SHIELDS, PRIVATE_SWITCH, TABS, MORE)
-        val ClassicSafariPreset = listOf(BACK, FORWARD, SHARE, BOOKMARKS, TABS)
+        val ClassicSafariPreset = listOf(BACK, FORWARD, PRIVATE_SWITCH, BOOKMARKS, TABS)
 
         fun fromId(id: String): ToolbarAction? = entries.firstOrNull { it.id == id }
 
         fun parseList(raw: String?): List<ToolbarAction> {
             if (raw.isNullOrBlank()) return DefaultActions
             val parsed = raw.split(',')
-                .mapNotNull { fromId(it.trim()) }
+                .map { it.trim() }
+                .filter { it != "share" }
+                .mapNotNull { fromId(it) }
                 .distinct()
             return if (parsed.size >= 2) parsed else DefaultActions
         }

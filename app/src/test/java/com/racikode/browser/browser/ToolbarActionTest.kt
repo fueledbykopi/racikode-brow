@@ -28,18 +28,23 @@ class ToolbarActionTest {
     }
 
     @Test
-    fun defaultsToClassicFiveIconSafariToolbar() {
+    fun defaultsToClassicFiveIconSafariToolbarWithoutShare() {
         assertEquals(
             listOf(
                 ToolbarAction.BACK,
                 ToolbarAction.FORWARD,
-                ToolbarAction.SHARE,
+                ToolbarAction.PRIVATE_SWITCH,
                 ToolbarAction.BOOKMARKS,
                 ToolbarAction.TABS
             ),
             ToolbarAction.DefaultActions
         )
         assertEquals(SafariBarLayout.BOTTOM, SafariBarLayout.fromId(null))
+        // Legacy saved "share" action is stripped cleanly
+        assertEquals(
+            listOf(ToolbarAction.BACK, ToolbarAction.TABS),
+            ToolbarAction.parseList("back,share,tabs")
+        )
     }
 
     @Test

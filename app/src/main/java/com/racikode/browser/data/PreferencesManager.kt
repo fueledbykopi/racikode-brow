@@ -4,6 +4,7 @@ import android.content.Context
 import com.racikode.browser.browser.SafariBarLayout
 import com.racikode.browser.browser.SearchEngine
 import com.racikode.browser.browser.ToolbarAction
+import com.racikode.browser.network.DnsProvider
 import com.racikode.browser.ui.theme.BrowserThemeId
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -13,6 +14,7 @@ import kotlinx.coroutines.flow.update
 data class BrowserPreferences(
     val selectedTheme: BrowserThemeId = BrowserThemeId.DARK_AMOLED,
     val syncAppIconWithTheme: Boolean = true,
+    val pendingIconThemeId: String? = null,
     val safariBarLayout: SafariBarLayout = SafariBarLayout.BOTTOM,
     val searchEngine: SearchEngine = SearchEngine.GOOGLE,
     val shieldsEnabled: Boolean = true,
@@ -32,6 +34,11 @@ data class BrowserPreferences(
     val eyeCareWarmth: Float = 0.35f,
     val screenDimmerLevel: Float = 0.0f,
     val toolbarActions: List<ToolbarAction> = ToolbarAction.DefaultActions,
+    val dnsProvider: DnsProvider = DnsProvider.CLOUDFLARE,
+    val customDnsAddress: String = "",
+    val dohWebViewFallback: Boolean = true,
+    val dnsPrefetchEnabled: Boolean = true,
+    val offscreenPreRaster: Boolean = true,
     val downloadThreads: Int = 8,
     val maxConcurrentDownloads: Int = 3,
     val askBeforeDownload: Boolean = true,
@@ -54,6 +61,7 @@ class PreferencesManager(context: Context) {
         return BrowserPreferences(
             selectedTheme = BrowserThemeId.fromId(prefs.getString("selected_theme", BrowserThemeId.DARK_AMOLED.id)),
             syncAppIconWithTheme = prefs.getBoolean("sync_app_icon_with_theme", true),
+            pendingIconThemeId = prefs.getString("pending_icon_theme_id", null),
             safariBarLayout = SafariBarLayout.fromId(prefs.getString("safari_bar_layout", SafariBarLayout.BOTTOM.id)),
             searchEngine = SearchEngine.fromId(prefs.getString("search_engine", SearchEngine.GOOGLE.id)),
             shieldsEnabled = prefs.getBoolean("shields_enabled", true),
@@ -73,6 +81,11 @@ class PreferencesManager(context: Context) {
             eyeCareWarmth = prefs.getFloat("eye_care_warmth", 0.35f).coerceIn(0f, 0.85f),
             screenDimmerLevel = prefs.getFloat("screen_dimmer_level", 0.0f).coerceIn(0f, 0.75f),
             toolbarActions = ToolbarAction.parseList(prefs.getString("toolbar_actions", null)),
+            dnsProvider = DnsProvider.fromId(prefs.getString("dns_provider", DnsProvider.CLOUDFLARE.id)),
+            customDnsAddress = prefs.getString("custom_dns_address", "").orEmpty(),
+            dohWebViewFallback = prefs.getBoolean("doh_webview_fallback", true),
+            dnsPrefetchEnabled = prefs.getBoolean("dns_prefetch_enabled", true),
+            offscreenPreRaster = prefs.getBoolean("offscreen_pre_raster", true),
             downloadThreads = prefs.getInt("download_threads", 8).coerceIn(1, 16),
             maxConcurrentDownloads = prefs.getInt("max_concurrent_downloads", 3).coerceIn(1, 5),
             askBeforeDownload = prefs.getBoolean("ask_before_download", true),
@@ -93,6 +106,15 @@ class PreferencesManager(context: Context) {
     fun setSyncAppIconWithTheme(enabled: Boolean) {
         prefs.edit().putBoolean("sync_app_icon_with_theme", enabled).apply()
         _state.update { it.copy(syncAppIconWithTheme = enabled) }
+    }
+
+    fun setPendingIconTheme(theme: BrowserThemeId?) {
+        if (theme == null) {
+            prefs.edit().remove("pending_icon_theme_id").apply()
+        } else {
+            prefs.edit().putString("pending_icon_theme_id", theme.id).apply()
+        }
+        _state.update { it.copy(pendingIconThemeId = theme?.id) }
     }
 
     fun setSafariBarLayout(layout: SafariBarLayout) {
@@ -224,6 +246,32 @@ class PreferencesManager(context: Context) {
         val clean = actions.distinct().ifEmpty { ToolbarAction.DefaultActions }
         prefs.edit().putString("toolbar_actions", ToolbarAction.serializeList(clean)).apply()
         _state.update { it.copy(toolbarActions = clean) }
+    }
+
+    fun setDnsProvider(provider: DnsProvider) {
+        prefs.edit().putString("dns_provider", provider.id).apply()
+        _state.update { it.copy(dnsProvider = provider) }
+    }
+
+    fun setCustomDnsAddress(address: String) {
+        val clean = address.trim()
+        prefs.edit().putString("custom_dns_address", clean).apply()
+        _state.update { it.copy(customDnsAddress = clean) }
+    }
+
+    fun setDohWebViewFallback(enabled: Boolean) {
+        prefs.edit().putBoolean("doh_webview_fallback", enabled).apply()
+        _state.update { it.copy(dohWebViewFallback = enabled) }
+    }
+
+    fun setDnsPrefetchEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean("dns_prefetch_enabled", enabled).apply()
+        _state.update { it.copy(dnsPrefetchEnabled = enabled) }
+    }
+
+    fun setOffscreenPreRaster(enabled: Boolean) {
+        prefs.edit().putBoolean("offscreen_pre_raster", enabled).apply()
+        _state.update { it.copy(offscreenPreRaster = enabled) }
     }
 
     fun persistAdBlockStats(totalBlocked: Long, bytesSaved: Long, httpsUpgrades: Long) {

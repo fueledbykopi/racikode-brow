@@ -7,7 +7,10 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.withContext
+import okhttp3.ConnectionPool
+import okhttp3.Dns
 import okhttp3.OkHttpClient
+import okhttp3.Protocol
 import okhttp3.Request
 import java.io.File
 import java.util.concurrent.TimeUnit
@@ -18,12 +21,16 @@ import java.util.concurrent.TimeUnit
  */
 class FilterListUpdater(
     private val context: Context,
-    private val adBlockEngine: AdBlockEngine
+    private val adBlockEngine: AdBlockEngine,
+    private val dns: Dns = Dns.SYSTEM
 ) {
     private val prefs = context.getSharedPreferences("racikode_filter_lists", Context.MODE_PRIVATE)
     private val cacheDir = File(context.filesDir, "adblock_cache").apply { mkdirs() }
 
     private val httpClient = OkHttpClient.Builder()
+        .protocols(listOf(Protocol.HTTP_2, Protocol.HTTP_1_1))
+        .connectionPool(ConnectionPool(8, 5, TimeUnit.MINUTES))
+        .dns(dns)
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(25, TimeUnit.SECONDS)
         .followRedirects(true)

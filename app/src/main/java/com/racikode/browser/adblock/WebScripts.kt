@@ -43,7 +43,8 @@ object WebScripts {
         enableAntiFingerprint: Boolean,
         enableYoutubeAdSkip: Boolean,
         forceDarkWeb: Boolean,
-        enableBackgroundMedia: Boolean = true
+        enableBackgroundMedia: Boolean = true,
+        enableDnsPrefetch: Boolean = true
     ): String {
         val escapedCss = cosmeticCss
             .replace("\\", "\\\\")
@@ -59,6 +60,7 @@ object WebScripts {
               ${if (enableCosmetic) DOM_AD_SWEEPER_SCRIPT else ""}
               ${if (enableYoutubeAdSkip) YOUTUBE_AD_SKIP_SCRIPT else ""}
               ${if (enableBackgroundMedia) BACKGROUND_MEDIA_SCRIPT else ""}
+              ${if (enableDnsPrefetch) DNS_PREFETCH_SCRIPT else ""}
               ${buildForceDarkScript(forceDarkWeb)}
               $BLOB_INTERCEPT_SCRIPT
             })();
@@ -465,9 +467,11 @@ object WebScripts {
     """
 
     /**
-     * Enables seamless YouTube & HTML5 media playback in the background (screen off or switched app):
+     * Enables seamless YouTube & HTML5 media playback in the background (screen off or switched app)
+     * and reliably drives the Android MediaStyle Notification controls via RacikodeMediaBridge:
      * - Spoofs Page Visibility API so YouTube never auto-pauses on tab/app hide
-     * - Reports playing/paused media metadata to Kotlin MediaPlaybackService via RacikodeMediaBridge
+     * - Hooks HTMLMediaElement.prototype.play/pause AND capture-phase playing/pause events
+     * - Tracks SPA video title updates cleanly
      */
     const val BACKGROUND_MEDIA_SCRIPT = """
         try {
@@ -495,41 +499,84 @@ object WebScripts {
               return origWinAdd.call(this, type, listener, options);
             };
 
-            const notifyMediaState = (isPlaying) => {
+            let lastSentKey = '';
+            const resolveMeta = () => {
+              const ms = navigator.mediaSession && navigator.mediaSession.metadata;
+              const rawTitle = (ms && ms.title) || document.title || location.hostname;
+              const cleanTitle = String(rawTitle).replace(/\s*-\s*YouTube$/i, '').trim() || location.hostname;
+              const artist = (ms && ms.artist) || location.hostname.replace(/^www\./, '').replace(/^m\./, '');
+              return { title: cleanTitle, artist: String(artist) };
+            };
+
+            const notifyMediaState = (isPlaying, force) => {
               try {
                 if (!window.RacikodeMediaBridge) return;
-                const title = (navigator.mediaSession && navigator.mediaSession.metadata && navigator.mediaSession.metadata.title)
-                  || document.title || location.hostname;
-                const artist = (navigator.mediaSession && navigator.mediaSession.metadata && navigator.mediaSession.metadata.artist)
-                  || location.hostname;
-                window.RacikodeMediaBridge.onMediaStateChanged(!!isPlaying, String(title), String(artist));
+                const meta = resolveMeta();
+                const key = (isPlaying ? '1|' : '0|') + meta.title + '|' + meta.artist;
+                if (!force && key === lastSentKey) return;
+                lastSentKey = key;
+                window.RacikodeMediaBridge.onMediaStateChanged(!!isPlaying, meta.title, meta.artist);
               } catch (_) {}
             };
 
-            const hookMediaEl = (el) => {
-              if (!el || el.__bgMediaHooked) return;
-              el.__bgMediaHooked = true;
-              el.addEventListener('play', () => notifyMediaState(true));
-              el.addEventListener('playing', () => notifyMediaState(true));
-              el.addEventListener('pause', () => notifyMediaState(false));
-              el.addEventListener('ended', () => notifyMediaState(false));
-              if (!el.paused && !el.ended) notifyMediaState(true);
+            const anyActiveMedia = () => {
+              const els = document.querySelectorAll('video, audio');
+              for (let i = 0; i < els.length; i++) {
+                const m = els[i];
+                if (!m.paused && !m.ended && m.readyState >= 2) return true;
+              }
+              return false;
             };
 
-            const scanMedia = () => {
-              document.querySelectorAll('video, audio').forEach(hookMediaEl);
+            // 1. Prototype hook catches 100% of video/audio .play()/.pause() calls immediately
+            const origPlay = HTMLMediaElement.prototype.play;
+            HTMLMediaElement.prototype.play = function() {
+              const p = origPlay.apply(this, arguments);
+              notifyMediaState(true, true);
+              return p;
             };
-            scanMedia();
-            const startObs = () => {
-              if (!document.body) return;
-              const obs = new MutationObserver(scanMedia);
-              obs.observe(document.body, { childList: true, subtree: true });
+            const origPause = HTMLMediaElement.prototype.pause;
+            HTMLMediaElement.prototype.pause = function() {
+              const r = origPause.apply(this, arguments);
+              setTimeout(() => notifyMediaState(anyActiveMedia(), false), 120);
+              return r;
             };
-            if (document.body) startObs();
-            else document.addEventListener('DOMContentLoaded', startObs, { once: true });
+
+            // 2. Capture-phase listeners catch user-gesture playback & SPA video changes
+            origDocAdd.call(document, 'playing', (e) => {
+              if (e && e.target && (e.target.tagName === 'VIDEO' || e.target.tagName === 'AUDIO')) {
+                notifyMediaState(true, true);
+              }
+            }, true);
+            origDocAdd.call(document, 'pause', (e) => {
+              if (e && e.target && (e.target.tagName === 'VIDEO' || e.target.tagName === 'AUDIO')) {
+                setTimeout(() => notifyMediaState(anyActiveMedia(), false), 150);
+              }
+            }, true);
+            origDocAdd.call(document, 'ended', () => {
+              setTimeout(() => notifyMediaState(anyActiveMedia(), false), 150);
+            }, true);
+
+            // 3. Lightweight heartbeat to sync YouTube SPA title transitions while playing
+            setInterval(() => {
+              if (anyActiveMedia()) {
+                notifyMediaState(true, false);
+              }
+            }, 2500);
           }
         } catch (_) {}
     """
+
+    fun buildMediaSeekJs(deltaSeconds: Int): String = """
+        (function() {
+          const media = Array.from(document.querySelectorAll('video, audio'));
+          const target = media.find(m => !m.paused && !m.ended) || media.find(m => m.readyState > 0) || media[0];
+          if (target && isFinite(target.currentTime)) {
+            const next = Math.max(0, target.currentTime + ($deltaSeconds));
+            target.currentTime = isFinite(target.duration) ? Math.min(target.duration, next) : next;
+          }
+        })();
+    """.trimIndent()
 
     const val MEDIA_PLAY_PAUSE_TOGGLE_JS = """
         (function() {
@@ -552,6 +599,36 @@ object WebScripts {
         (function() {
           document.querySelectorAll('video, audio').forEach(m => { try { m.pause(); } catch(_){} });
         })();
+    """
+
+    const val DNS_PREFETCH_SCRIPT = """
+        try {
+          if (!window.__bgDnsPrefetchDone) {
+            window.__bgDnsPrefetchDone = true;
+            const runPrefetch = () => {
+              const head = document.head;
+              if (!head) return;
+              const seen = new Set([location.hostname]);
+              const anchors = document.querySelectorAll('a[href^="https://"]');
+              let added = 0;
+              for (let i = 0; i < anchors.length && added < 8; i++) {
+                try {
+                  const u = new URL(anchors[i].href);
+                  if (!seen.has(u.hostname)) {
+                    seen.add(u.hostname);
+                    const l = document.createElement('link');
+                    l.rel = 'dns-prefetch';
+                    l.href = '//' + u.hostname;
+                    head.appendChild(l);
+                    added++;
+                  }
+                } catch (_) {}
+              }
+            };
+            if (window.requestIdleCallback) requestIdleCallback(runPrefetch, { timeout: 1500 });
+            else setTimeout(runPrefetch, 900);
+          }
+        } catch (_) {}
     """
 
     const val BLOB_INTERCEPT_SCRIPT = """

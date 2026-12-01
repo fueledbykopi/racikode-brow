@@ -3,6 +3,7 @@ package com.racikode.browser.ui.components
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -16,6 +17,8 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.text.PlatformTextStyle
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -162,14 +165,14 @@ fun SafariOpenBookIcon(
 
 /**
  * Authentic Apple latest iOS Safari overlapping rounded-squares Tabs glyph (`square.on.square`)
- * with crisp centered count and optional Tab Group color ring.
+ * with crisp, completely unobstructed centered tab count and optional Tab Group color ring.
  */
 @Composable
 fun SafariOverlappingTabsIcon(
     tabCount: Int,
     tint: Color,
     groupAccentColor: Color? = null,
-    size: Dp = 23.dp,
+    size: Dp = 24.dp,
     modifier: Modifier = Modifier
 ) {
     val label = if (tabCount >= 100) ":D" else tabCount.coerceAtLeast(1).toString()
@@ -180,41 +183,43 @@ fun SafariOverlappingTabsIcon(
         contentAlignment = Alignment.Center
     ) {
         Canvas(modifier = Modifier.fillMaxSize()) {
-            val sw = 1.75.dp.toPx()
+            val sw = 1.65.dp.toPx()
             val w = this.size.width
             val h = this.size.height
-            val cr = 4.2.dp.toPx()
+            val cr = 3.8.dp.toPx()
 
-            val frontW = w * 0.68f
-            val frontH = h * 0.68f
-            val frontTop = h - frontH - 1.4.dp.toPx()
-            val frontLeft = 1.4.dp.toPx()
+            val pad = 1.2.dp.toPx()
+            val offset = 3.6.dp.toPx()
+            val frontW = w - pad * 2f - offset
+            val frontH = h - pad * 2f - offset
+            val frontLeft = pad
+            val frontTop = pad + offset
 
-            // Back overlapping rounded corner arc (top-right, exact iOS Safari `square.on.square`!)
-            val backRight = w - 1.4.dp.toPx()
-            val backTop = 1.4.dp.toPx()
-            val backLeft = backRight - frontW
-            val backBottom = backTop + frontH
+            // Back overlapping rounded corner strictly OUTSIDE the front square (never crosses the number!)
+            val backRight = w - pad
+            val backTop = pad
+            val backLeft = frontLeft + offset
+            val backBottom = frontTop + frontH - offset
 
             val backPath = Path().apply {
-                moveTo(backLeft, frontTop - 1.2.dp.toPx())
+                moveTo(backLeft, frontTop - 1.5.dp.toPx())
                 lineTo(backLeft, backTop + cr)
                 quadraticTo(backLeft, backTop, backLeft + cr, backTop)
                 lineTo(backRight - cr, backTop)
                 quadraticTo(backRight, backTop, backRight, backTop + cr)
                 lineTo(backRight, backBottom - cr)
                 quadraticTo(backRight, backBottom, backRight - cr, backBottom)
-                lineTo(frontLeft + frontW + 1.2.dp.toPx(), backBottom)
+                lineTo(frontLeft + frontW + 1.5.dp.toPx(), backBottom)
             }
             drawPath(
                 path = backPath,
-                color = strokeTint.copy(alpha = 0.72f),
+                color = strokeTint.copy(alpha = 0.65f),
                 style = Stroke(width = sw, cap = StrokeCap.Round, join = StrokeJoin.Round)
             )
 
             // Front rounded square
             drawRoundRect(
-                color = strokeTint.copy(alpha = if (groupAccentColor != null) 0.14f else 0.06f),
+                color = strokeTint.copy(alpha = if (groupAccentColor != null) 0.14f else 0.05f),
                 topLeft = Offset(frontLeft, frontTop),
                 size = Size(frontW, frontH),
                 cornerRadius = CornerRadius(cr, cr)
@@ -228,19 +233,25 @@ fun SafariOverlappingTabsIcon(
             )
         }
 
-        // Centered tab count inside front square
+        // Crisp unobstructed count centered precisely inside the front square
         Box(
             modifier = Modifier
-                .align(Alignment.BottomStart)
-                .size(size * 0.72f),
+                .fillMaxSize()
+                .padding(top = 3.8.dp, end = 3.8.dp),
             contentAlignment = Alignment.Center
         ) {
             Text(
                 text = label,
                 color = strokeTint,
-                fontSize = if (tabCount >= 10) 8.5.sp else 9.5.sp,
-                fontWeight = FontWeight.Bold,
-                letterSpacing = (-0.3).sp
+                style = TextStyle(
+                    fontSize = if (tabCount >= 10) 9.sp else 10.sp,
+                    lineHeight = 10.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    letterSpacing = (-0.4).sp,
+                    platformStyle = PlatformTextStyle(includeFontPadding = false)
+                ),
+                maxLines = 1,
+                softWrap = false
             )
         }
     }

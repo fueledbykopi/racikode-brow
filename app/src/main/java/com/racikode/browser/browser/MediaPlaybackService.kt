@@ -8,23 +8,29 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
-import android.media.MediaMetadata
-import android.media.session.MediaSession
-import android.media.session.PlaybackState
 import android.os.Build
 import android.os.IBinder
+import android.support.v4.media.MediaMetadataCompat
+import android.support.v4.media.session.MediaSessionCompat
+import android.support.v4.media.session.PlaybackStateCompat
 import androidx.core.app.NotificationCompat
+import androidx.media.app.NotificationCompat.MediaStyle
 import com.racikode.browser.MainActivity
 import com.racikode.browser.R
 import com.racikode.browser.RacikodeApp
 
+/**
+ * Native Android MediaStyle Foreground Service (`mediaPlayback`) so YouTube & web video/audio
+ * always show rich SystemUI Media Controls (Quick Settings, Notification Shade & Lock Screen)
+ * with Rewind -10s, Play/Pause, Forward +10s, and Stop controls.
+ */
 class MediaPlaybackService : Service() {
 
     private lateinit var notificationManager: NotificationManager
-    private var mediaSession: MediaSession? = null
+    private var mediaSession: MediaSessionCompat? = null
 
     private var currentTitle: String = "BrowserGuweh Media"
-    private var currentArtist: String = "Playing in background"
+    private var currentArtist: String = "Playing video"
     private var isPlaying: Boolean = true
 
     override fun onCreate() {
@@ -43,6 +49,16 @@ class MediaPlaybackService : Service() {
                 updateSessionAndNotification()
                 return START_NOT_STICKY
             }
+            ACTION_REWIND -> {
+                app.tabManager.seekBackgroundMedia(-10)
+                updateSessionAndNotification()
+                return START_NOT_STICKY
+            }
+            ACTION_FORWARD -> {
+                app.tabManager.seekBackgroundMedia(10)
+                updateSessionAndNotification()
+                return START_NOT_STICKY
+            }
             ACTION_STOP -> {
                 app.tabManager.stopBackgroundMedia()
                 stopForeground(STOP_FOREGROUND_REMOVE)
@@ -51,11 +67,12 @@ class MediaPlaybackService : Service() {
             }
             ACTION_UPDATE -> {
                 currentTitle = intent.getStringExtra(EXTRA_TITLE)?.takeIf { it.isNotBlank() } ?: currentTitle
-                currentArtist = intent.getStringExtra(EXTRA_ARTIST)?.takeIf { it.isNotBlank() } ?: "YouTube • Background Play"
+                currentArtist = intent.getStringExtra(EXTRA_ARTIST)?.takeIf { it.isNotBlank() } ?: "BrowserGuweh"
                 isPlaying = intent.getBooleanExtra(EXTRA_IS_PLAYING, true)
             }
         }
 
+        updateMediaSessionState()
         val notif = buildNotification()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             startForeground(
@@ -66,7 +83,6 @@ class MediaPlaybackService : Service() {
         } else {
             startForeground(NOTIFICATION_ID, notif)
         }
-        updateMediaSessionState()
         return START_NOT_STICKY
     }
 
@@ -82,8 +98,8 @@ class MediaPlaybackService : Service() {
     }
 
     private fun initMediaSession() {
-        val session = MediaSession(this, "BrowserGuwehMedia")
-        session.setCallback(object : MediaSession.Callback() {
+        val session = MediaSessionCompat(this, "BrowserGuwehMedia")
+        session.setCallback(object : MediaSessionCompat.Callback() {
             override fun onPlay() {
                 (application as RacikodeApp).tabManager.toggleBackgroundMediaPlayPause()
                 isPlaying = true
@@ -94,6 +110,14 @@ class MediaPlaybackService : Service() {
                 (application as RacikodeApp).tabManager.toggleBackgroundMediaPlayPause()
                 isPlaying = false
                 updateSessionAndNotification()
+            }
+
+            override fun onRewind() {
+                (application as RacikodeApp).tabManager.seekBackgroundMedia(-10)
+            }
+
+            override fun onFastForward() {
+                (application as RacikodeApp).tabManager.seekBackgroundMedia(10)
             }
 
             override fun onStop() {
@@ -113,20 +137,22 @@ class MediaPlaybackService : Service() {
 
     private fun updateMediaSessionState() {
         val session = mediaSession ?: return
-        val metadata = MediaMetadata.Builder()
-            .putString(MediaMetadata.METADATA_KEY_TITLE, currentTitle)
-            .putString(MediaMetadata.METADATA_KEY_ARTIST, currentArtist)
+        val metadata = MediaMetadataCompat.Builder()
+            .putString(MediaMetadataCompat.METADATA_KEY_TITLE, currentTitle)
+            .putString(MediaMetadataCompat.METADATA_KEY_ARTIST, currentArtist)
             .build()
         session.setMetadata(metadata)
 
-        val stateCode = if (isPlaying) PlaybackState.STATE_PLAYING else PlaybackState.STATE_PAUSED
-        val actions = PlaybackState.ACTION_PLAY or
-            PlaybackState.ACTION_PAUSE or
-            PlaybackState.ACTION_PLAY_PAUSE or
-            PlaybackState.ACTION_STOP
-        val state = PlaybackState.Builder()
+        val stateCode = if (isPlaying) PlaybackStateCompat.STATE_PLAYING else PlaybackStateCompat.STATE_PAUSED
+        val actions = PlaybackStateCompat.ACTION_PLAY or
+            PlaybackStateCompat.ACTION_PAUSE or
+            PlaybackStateCompat.ACTION_PLAY_PAUSE or
+            PlaybackStateCompat.ACTION_REWIND or
+            PlaybackStateCompat.ACTION_FAST_FORWARD or
+            PlaybackStateCompat.ACTION_STOP
+        val state = PlaybackStateCompat.Builder()
             .setActions(actions)
-            .setState(stateCode, PlaybackState.PLAYBACK_POSITION_UNKNOWN, if (isPlaying) 1f else 0f)
+            .setState(stateCode, PlaybackStateCompat.PLAYBACK_POSITION_UNKNOWN, if (isPlaying) 1f else 0f)
             .build()
         session.setPlaybackState(state)
     }
@@ -141,38 +167,60 @@ class MediaPlaybackService : Service() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
+        val rewindIntent = PendingIntent.getService(
+            this,
+            203,
+            Intent(this, MediaPlaybackService::class.java).apply { action = ACTION_REWIND },
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
         val toggleIntent = PendingIntent.getService(
             this,
             201,
-            Intent(this, MediaPlaybackService::class.java).apply {
-                action = ACTION_TOGGLE_PLAY_PAUSE
-            },
+            Intent(this, MediaPlaybackService::class.java).apply { action = ACTION_TOGGLE_PLAY_PAUSE },
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val forwardIntent = PendingIntent.getService(
+            this,
+            204,
+            Intent(this, MediaPlaybackService::class.java).apply { action = ACTION_FORWARD },
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
         val stopIntent = PendingIntent.getService(
             this,
             202,
-            Intent(this, MediaPlaybackService::class.java).apply {
-                action = ACTION_STOP
-            },
+            Intent(this, MediaPlaybackService::class.java).apply { action = ACTION_STOP },
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
         val toggleIcon = if (isPlaying) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play
         val toggleLabel = if (isPlaying) "Pause" else "Play"
 
+        val style = MediaStyle()
+            .setShowActionsInCompactView(0, 1, 2)
+        mediaSession?.sessionToken?.let { token ->
+            style.setMediaSession(token)
+        }
+
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.ic_media_play)
             .setContentTitle(currentTitle)
             .setContentText(currentArtist)
-            .setSubText("Background Playback")
+            .setSilent(true)
             .setOnlyAlertOnce(true)
             .setOngoing(isPlaying)
+            .setShowWhen(false)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setCategory(NotificationCompat.CATEGORY_TRANSPORT)
+            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
             .setContentIntent(openIntent)
+            .setDeleteIntent(stopIntent)
+            .setStyle(style)
+            .addAction(android.R.drawable.ic_media_rew, "-10s", rewindIntent)
             .addAction(toggleIcon, toggleLabel, toggleIntent)
+            .addAction(android.R.drawable.ic_media_ff, "+10s", forwardIntent)
             .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Stop", stopIntent)
             .build()
     }
@@ -181,9 +229,11 @@ class MediaPlaybackService : Service() {
         val channel = NotificationChannel(
             CHANNEL_ID,
             getString(R.string.media_channel_name),
-            NotificationManager.IMPORTANCE_LOW
+            NotificationManager.IMPORTANCE_DEFAULT
         ).apply {
             description = getString(R.string.media_channel_desc)
+            setSound(null, null)
+            enableVibration(false)
             setShowBadge(false)
             lockscreenVisibility = Notification.VISIBILITY_PUBLIC
         }
@@ -191,10 +241,12 @@ class MediaPlaybackService : Service() {
     }
 
     companion object {
-        const val CHANNEL_ID = "racikode_media_playback"
+        const val CHANNEL_ID = "racikode_media_controls_v2"
         const val NOTIFICATION_ID = 7010
         const val ACTION_UPDATE = "com.racikode.browser.action.MEDIA_UPDATE"
         const val ACTION_TOGGLE_PLAY_PAUSE = "com.racikode.browser.action.MEDIA_TOGGLE"
+        const val ACTION_REWIND = "com.racikode.browser.action.MEDIA_REWIND"
+        const val ACTION_FORWARD = "com.racikode.browser.action.MEDIA_FORWARD"
         const val ACTION_STOP = "com.racikode.browser.action.MEDIA_STOP"
         const val EXTRA_TITLE = "extra_media_title"
         const val EXTRA_ARTIST = "extra_media_artist"

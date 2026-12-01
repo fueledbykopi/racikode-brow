@@ -78,6 +78,7 @@ import com.racikode.browser.ui.components.TabSwitcherOverlay
 import com.racikode.browser.ui.components.UrlSearchOverlay
 import com.racikode.browser.ui.components.WebDialogHost
 import com.racikode.browser.ui.sheets.ConfirmDownloadSheet
+import com.racikode.browser.ui.sheets.DnsSettingsSheet
 import com.racikode.browser.ui.sheets.DownloadManagerSheet
 import com.racikode.browser.ui.sheets.EyeCareSheet
 import com.racikode.browser.ui.sheets.LibrarySheet
@@ -146,21 +147,20 @@ fun BrowserScreen(
     var showDownloads by remember(openDownloadsTrigger) { mutableStateOf(openDownloadsTrigger > 0) }
     var showLibrary by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
+    var showDnsSettings by remember { mutableStateOf(false) }
     var showEyeCareSheet by remember { mutableStateOf(false) }
     var showToolbarCustomization by remember { mutableStateOf(false) }
     var showAddFavoriteDialog by remember { mutableStateOf(false) }
     var movingTab by remember { mutableStateOf<BrowserTab?>(null) }
     var pendingRestartTheme by remember { mutableStateOf<BrowserThemeId?>(null) }
 
-    val webViewBottomClearance by animateDpAsState(
-        targetValue = when (prefs.safariBarLayout) {
-            SafariBarLayout.COMPACT -> if (isBarCollapsed) 44.dp else 68.dp
-            SafariBarLayout.BOTTOM -> if (isBarCollapsed) 44.dp else 108.dp
-            SafariBarLayout.TOP -> if (isBarCollapsed) 0.dp else 64.dp
-        },
-        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
-        label = "webview_bottom_clearance"
-    )
+    // Static WebView bottom clearance (NEVER resizes dynamically during scroll so scrolling to the end of
+    // a page can NEVER trigger an infinite viewport-resize bounce loop!)
+    val webViewBottomClearance = when (prefs.safariBarLayout) {
+        SafariBarLayout.COMPACT -> 44.dp
+        SafariBarLayout.BOTTOM -> 48.dp
+        SafariBarLayout.TOP -> 0.dp
+    }
 
     val shareCurrentPage = {
         val shareTarget = activeTab.url.ifBlank { "https://vibecodingmom.ai" }
@@ -714,7 +714,7 @@ fun BrowserScreen(
         AlertDialog(
             onDismissRequest = {
                 if (prefs.syncAppIconWithTheme) {
-                    AppIconManager.applyThemeIcon(context, chosenTheme)
+                    app.preferencesManager.setPendingIconTheme(chosenTheme)
                 }
                 pendingRestartTheme = null
             },
@@ -739,7 +739,7 @@ fun BrowserScreen(
             text = {
                 Text(
                     text = if (prefs.syncAppIconWithTheme) {
-                        "Ikon aplikasi & tampilan baru siap diterapkan. Ingin mulai ulang browser sekarang atau tetap di browser?"
+                        "Tema langsung aktif. Pilih 'Mulai Ulang Browser' untuk langsung mengganti ikon di home screen sekarang, atau 'Tetap di Browser' (ikon otomatis diperbarui saat kamu keluar dari browser nanti)."
                     } else {
                         "Tema baru telah diterapkan. Ingin mulai ulang browser sekarang atau tetap di browser?"
                     },
@@ -751,6 +751,7 @@ fun BrowserScreen(
                 Button(
                     onClick = {
                         pendingRestartTheme = null
+                        app.preferencesManager.setPendingIconTheme(null)
                         if (prefs.syncAppIconWithTheme) {
                             AppIconManager.applyThemeIcon(context, chosenTheme)
                         }
@@ -766,8 +767,9 @@ fun BrowserScreen(
                 TextButton(
                     onClick = {
                         pendingRestartTheme = null
+                        // Defer alias switch to MainActivity.onStop() so Android OS NEVER kills the live session!
                         if (prefs.syncAppIconWithTheme) {
-                            AppIconManager.applyThemeIcon(context, chosenTheme)
+                            app.preferencesManager.setPendingIconTheme(chosenTheme)
                         }
                     }
                 ) {
@@ -819,6 +821,7 @@ fun BrowserScreen(
             onOpenThemePicker = { showThemePicker = true },
             onOpenToolbarCustomization = { showToolbarCustomization = true },
             onOpenEyeCare = { showEyeCareSheet = true },
+            onOpenDnsSettings = { showDnsSettings = true },
             onOpenShields = { showShieldsSheet = true },
             onOpenUrl = { url -> app.tabManager.loadInTab(activeTab.id, url) },
             onClearBrowsingData = {
@@ -828,6 +831,28 @@ fun BrowserScreen(
             },
             onApplyWebPreferences = { app.tabManager.applyPreferencesToActiveWebViews() },
             onDismiss = { showSettings = false }
+        )
+    }
+
+    if (showDnsSettings) {
+        DnsSettingsSheet(
+            prefs = prefs,
+            dnsResolver = app.dnsResolver,
+            onSelectDnsProvider = { provider ->
+                app.preferencesManager.setDnsProvider(provider)
+                app.dnsResolver.clearCache()
+            },
+            onSaveCustomDns = { custom ->
+                app.preferencesManager.setCustomDnsAddress(custom)
+                app.dnsResolver.clearCache()
+            },
+            onToggleDohWebView = { app.preferencesManager.setDohWebViewFallback(it) },
+            onToggleDnsPrefetch = { app.preferencesManager.setDnsPrefetchEnabled(it) },
+            onTogglePreRaster = {
+                app.preferencesManager.setOffscreenPreRaster(it)
+                app.tabManager.applyPreferencesToActiveWebViews()
+            },
+            onDismiss = { showDnsSettings = false }
         )
     }
 

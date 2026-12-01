@@ -124,6 +124,15 @@ class MainActivity : ComponentActivity() {
     override fun onStop() {
         super.onStop()
         app.tabManager.onAppBackgrounded()
+        // Safely apply deferred launcher icon change only after user leaves the app,
+        // so choosing "Tetap di Browser" NEVER causes Android OS to kill the session!
+        val prefs = app.preferencesManager.state.value
+        val pendingId = prefs.pendingIconThemeId
+        if (prefs.syncAppIconWithTheme && !pendingId.isNullOrBlank()) {
+            val targetTheme = com.racikode.browser.ui.theme.BrowserThemeId.fromId(pendingId)
+            app.preferencesManager.setPendingIconTheme(null)
+            com.racikode.browser.ui.theme.AppIconManager.applyThemeIcon(applicationContext, targetTheme)
+        }
     }
 
     override fun onNewIntent(intent: Intent) {
