@@ -8,6 +8,68 @@ import android.webkit.JsResult
 import android.webkit.PermissionRequest
 import android.webkit.SslErrorHandler
 
+enum class ToolbarAction(
+    val id: String,
+    val label: String,
+    val description: String
+) {
+    BACK("back", "Back", "Kembali ke halaman sebelumnya"),
+    FORWARD("forward", "Forward", "Maju ke halaman berikutnya"),
+    HOME("home", "Home", "Buka Start Page"),
+    NEW_TAB("new_tab", "New Tab", "Buat tab baru di grup aktif"),
+    TABS("tabs", "Tabs", "Buka daftar tab & Tab Groups"),
+    PRIVATE_SWITCH("private_switch", "Private", "Pindah cepat Normal ↔ Private"),
+    BOOKMARKS("bookmarks", "Bookmarks", "Buka Bookmarks & History"),
+    DOWNLOADS("downloads", "Downloads", "Buka Download Manager"),
+    SHIELDS("shields", "Shields", "Status & pengaturan Ad Blocker"),
+    EYE_CARE("eye_care", "Eye Care", "Mode Eye Care & Screen Dimmer"),
+    DARK_MODE("dark_mode", "Dark Web", "Toggle Force Dark Mode situs"),
+    SHARE("share", "Share", "Bagikan halaman saat ini"),
+    RELOAD("reload", "Reload", "Muat ulang / hentikan halaman"),
+    READER("reader", "Reader", "Mode baca artikel bersih"),
+    SETTINGS("settings", "Settings", "Buka pengaturan browser"),
+    MORE("more", "Menu", "Buka menu cepat (•••)");
+
+    companion object {
+        val DefaultActions = listOf(
+            BACK,
+            PRIVATE_SWITCH,
+            BOOKMARKS,
+            TABS,
+            MORE
+        )
+
+        val CompactPreset = listOf(BACK, TABS, MORE)
+        val PowerUserPreset = listOf(BACK, FORWARD, PRIVATE_SWITCH, EYE_CARE, TABS, MORE)
+        val PrivacyPreset = listOf(BACK, SHIELDS, PRIVATE_SWITCH, TABS, MORE)
+        val ClassicSafariPreset = listOf(BACK, FORWARD, SHARE, BOOKMARKS, TABS)
+
+        fun fromId(id: String): ToolbarAction? = entries.firstOrNull { it.id == id }
+
+        fun parseList(raw: String?): List<ToolbarAction> {
+            if (raw.isNullOrBlank()) return DefaultActions
+            val parsed = raw.split(',')
+                .mapNotNull { fromId(it.trim()) }
+                .distinct()
+            return if (parsed.size >= 2) parsed else DefaultActions
+        }
+
+        fun serializeList(actions: List<ToolbarAction>): String {
+            return actions.distinct().joinToString(",") { it.id }
+        }
+    }
+}
+
+enum class EyeCarePreset(
+    val label: String,
+    val warmth: Float,
+    val dimmer: Float
+) {
+    READING("Reading", 0.25f, 0.08f),
+    EVENING("Evening", 0.45f, 0.24f),
+    DEEP_NIGHT("Deep Night", 0.65f, 0.52f)
+}
+
 enum class TabGroupMode {
     NORMAL,
     PRIVATE
@@ -158,5 +220,15 @@ sealed interface WebDialogRequest {
         val url: String?,
         val imageUrl: String?,
         val title: String?
+    ) : WebDialogRequest
+
+    data class ExternalAppPrompt(
+        val sourceDomain: String,
+        val targetUrl: String,
+        val appName: String?,
+        val packageName: String?,
+        val fallbackUrl: String?,
+        val onAllow: () -> Unit,
+        val onFallback: (() -> Unit)? = null
     ) : WebDialogRequest
 }

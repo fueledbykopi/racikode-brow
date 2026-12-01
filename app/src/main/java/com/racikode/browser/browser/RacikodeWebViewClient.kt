@@ -5,13 +5,14 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.net.Uri
 import android.net.http.SslError
+import android.os.Handler
+import android.os.Looper
 import android.webkit.SslErrorHandler
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
-import androidx.webkit.WebViewFeature
 import com.racikode.browser.adblock.AdBlockEngine
 import com.racikode.browser.adblock.ResourceType
 import com.racikode.browser.adblock.TrackingParamStripper
@@ -29,8 +30,11 @@ class RacikodeWebViewClient(
     private val isPrivate: Boolean,
     private val onPageStartedCallback: (url: String) -> Unit,
     private val onPageFinishedCallback: (url: String, title: String?, canGoBack: Boolean, canGoForward: Boolean) -> Unit,
-    private val onSslErrorDialog: (WebDialogRequest.SslWarning) -> Unit
+    private val onSslErrorDialog: (WebDialogRequest.SslWarning) -> Unit,
+    private val onExternalAppDialog: (WebDialogRequest.ExternalAppPrompt) -> Unit
 ) : WebViewClient() {
+
+    private val mainHandler = Handler(Looper.getMainLooper())
 
     @Volatile
     var currentPageUrl: String = ""
@@ -78,33 +82,16 @@ class RacikodeWebViewClient(
             return true
         }
 
-        // Handle intent:// and custom app schemes cleanly
-        if (!lower.startsWith("http://") && !lower.startsWith("https://") && !lower.startsWith("about:") && !lower.startsWith("blob:")) {
-            if (lower.startsWith("intent://")) {
-                val handled = runCatching {
-                    val intent = Intent.parseUri(rawUrl, Intent.URI_INTENT_SCHEME).apply {
-                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    }
-                    if (intent.resolveActivity(context.packageManager) != null) {
-                        context.startActivity(intent)
-                        true
-                    } else false
-                }.getOrDefault(false)
+        // Always intercept intent:// and custom external app schemes and ask user first!
+        val isNonWebScheme = !lower.startsWith("http://") &&
+            !lower.startsWith("https://") &&
+            !lower.startsWith("about:") &&
+            !lower.startsWith("blob:") &&
+            !lower.startsWith("data:") &&
+            !lower.startsWith("javascript:")
 
-                if (!handled) {
-                    UrlUtils.extractIntentFallbackUrl(rawUrl)?.let { fallback ->
-                        view.loadUrl(fallback)
-                    }
-                }
-                return true
-            }
-
-            runCatching {
-                val intent = Intent(Intent.ACTION_VIEW, Uri.parse(rawUrl)).apply {
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                }
-                context.startActivity(intent)
-            }
+        if (isNonWebScheme) {
+            handleExternalAppUrl(view, rawUrl)
             return true
         }
 
@@ -190,6 +177,69 @@ class RacikodeWebViewClient(
         )
     }
 
+    fun handleExternalAppUrl(view: WebView?, rawUrl: String) {
+        val prefs = preferencesProvider()
+        val lower = rawUrl.lowercase()
+        val fallbackUrl = UrlUtils.extractIntentFallbackUrl(rawUrl)
+
+        val resolvedIntent: Intent? = runCatching {
+            if (lower.startsWith("intent://")) {
+                Intent.parseUri(rawUrl, Intent.URI_INTENT_SCHEME).apply {
+                    addCategory(Intent.CATEGORY_BROWSABLE)
+                    component = null
+                    selector = null
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+            } else {
+                Intent(Intent.ACTION_VIEW, Uri.parse(rawUrl)).apply {
+                    addCategory(Intent.CATEGORY_BROWSABLE)
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+            }
+        }.getOrNull()
+
+        val resolveInfo = resolvedIntent?.let {
+            runCatching { context.packageManager.resolveActivity(it, 0) }.getOrNull()
+        }
+        val appName = resolveInfo?.loadLabel(context.packageManager)?.toString()?.takeIf { it.isNotBlank() }
+        val packageName = resolveInfo?.activityInfo?.packageName
+            ?: resolvedIntent?.`package`
+            ?: rawUrl.substringBefore(':').takeIf { it.isNotBlank() }
+
+        val launchAction = {
+            if (resolvedIntent != null) {
+                val launched = runCatching {
+                    context.startActivity(resolvedIntent)
+                    true
+                }.getOrDefault(false)
+                if (!launched && !fallbackUrl.isNullOrBlank() && view != null) {
+                    mainHandler.post { view.loadUrl(fallbackUrl) }
+                }
+            } else if (!fallbackUrl.isNullOrBlank() && view != null) {
+                mainHandler.post { view.loadUrl(fallbackUrl) }
+            }
+        }
+
+        if (!prefs.askBeforeOpeningApps) {
+            launchAction()
+            return
+        }
+
+        val sourceDomain = UrlUtils.extractDomain(currentPageUrl).ifBlank { "Situs ini" }
+        val prompt = WebDialogRequest.ExternalAppPrompt(
+            sourceDomain = sourceDomain,
+            targetUrl = rawUrl,
+            appName = appName,
+            packageName = packageName,
+            fallbackUrl = fallbackUrl,
+            onAllow = launchAction,
+            onFallback = if (!fallbackUrl.isNullOrBlank() && view != null) {
+                { mainHandler.post { view.loadUrl(fallbackUrl) } }
+            } else null
+        )
+        mainHandler.post { onExternalAppDialog(prompt) }
+    }
+
     private fun injectShields(view: WebView, url: String) {
         if (!url.startsWith("http")) return
         val prefs = preferencesProvider()
@@ -206,7 +256,8 @@ class RacikodeWebViewClient(
             enableAntiAdblock = shieldsOn,
             enableAntiFingerprint = shieldsOn && siteSettings.antiFingerprinting,
             enableYoutubeAdSkip = shieldsOn,
-            forceDarkWeb = prefs.forceDarkWeb
+            forceDarkWeb = prefs.forceDarkWeb,
+            enableBackgroundMedia = prefs.backgroundMediaPlayback
         )
         view.evaluateJavascript(js, null)
     }

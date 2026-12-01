@@ -65,6 +65,24 @@ class FilterListUpdater(
             name = "ABPindo (Indonesia & SEA)",
             description = "Indonesian & regional publisher ad filters",
             url = "https://raw.githubusercontent.com/ABPindo/indonesianadblockrules/master/subscriptions/abpindo.txt"
+        ),
+        FilterListSubscription(
+            id = "ublock_quick_fixes",
+            name = "uBlock Quick Fixes",
+            description = "Fast YouTube, streaming & anti-adblock fixes",
+            url = "https://ublockorigin.github.io/uAssets/filters/quick-fixes.txt"
+        ),
+        FilterListSubscription(
+            id = "ublock_annoyances",
+            name = "uBlock Annoyances & Popups",
+            description = "Blocks cookie banners, app-open nags & overlays",
+            url = "https://ublockorigin.github.io/uAssets/filters/annoyances-others.txt"
+        ),
+        FilterListSubscription(
+            id = "adguard_dns",
+            name = "AdGuard DNS Superlist",
+            description = "Massive global ad, telemetry & malware domain blocklist",
+            url = "https://adguardteam.github.io/AdGuardSDNSFilter/Filters/filter.txt"
         )
     )
 
@@ -91,7 +109,7 @@ class FilterListUpdater(
      */
     suspend fun autoUpdateIfStale() {
         val lastGlobalSync = prefs.getLong("last_global_sync_ms", 0L)
-        val staleWindowMs = 48L * 60L * 60L * 1000L
+        val staleWindowMs = 24L * 60L * 60L * 1000L
         val now = System.currentTimeMillis()
         if (now - lastGlobalSync > staleWindowMs) {
             val updated = updateAllEnabled()

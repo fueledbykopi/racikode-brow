@@ -43,32 +43,35 @@ class AdBlockEngine(
     val stats: StateFlow<AdBlockStats> = _stats.asStateFlow()
 
     private val heuristicAdSubdomainPrefixes = listOf(
-        "ads.", "ad.", "adx.", "ad1.", "ad2.", "ad3.", "ad4.",
-        "adserver.", "adservice.", "adsystem.", "adnetwork.", "adclick.",
-        "adtrack.", "admanager.", "adserving.", "adengine.", "adtag.",
-        "adsrv.", "adcdn.", "adimg.", "admedia.", "adframe.",
-        "pagead.", "pagead2.", "pubads.", "securepubads.",
-        "pop.", "pops.", "popunder.", "popads.", "popcash.",
-        "banner.", "banners.", "syndication.", "prebid.",
+        "ads.", "ad.", "adx.", "ad1.", "ad2.", "ad3.", "ad4.", "ads-", "ad-",
+        "adserver.", "adserver-", "adservice.", "adsystem.", "adnetwork.", "adclick.",
+        "adtrack.", "admanager.", "adserving.", "adengine.", "adtag.", "adtech.",
+        "adsrv.", "adcdn.", "adimg.", "admedia.", "adframe.", "adnxs.", "adslot.",
+        "cdn-ads.", "static-ads.", "mobileads.", "mads.", "nativeads.", "videoads.", "video-ads.",
+        "pagead.", "pagead2.", "pubads.", "securepubads.", "s-ads.",
+        "pop.", "pops.", "popunder.", "popads.", "popcash.", "pu.",
+        "banner.", "banners.", "syndication.", "prebid.", "bid.", "bidding.", "rtb.", "ssp.", "dsp.",
         "vast.", "vpaid.", "pixel.", "pixels.",
-        "tracker.", "trackers.", "telemetry.", "beacon.", "beacons.",
-        "metrics.", "analytics.", "clicktrack.", "sponsored.", "promo-ads."
+        "tracker.", "trackers.", "telemetry.", "beacon.", "beacons.", "collect.",
+        "metrics.", "analytics.", "clicktrack.", "sponsored.", "promo-ads.", "trk.", "trc.", "yield."
     )
 
     private val heuristicAdPathTokens = listOf(
-        "/pagead/", "/adsbygoogle", "/pubads_impl", "/gpt.js",
-        "/adserver/", "/adservice/", "/adsystem/", "/admanager/",
-        "/ads.js", "/ad.js", "/ads.min.js", "/advert.js", "/adverts.js",
-        "/popunder", "/popads", "/popcash", "/adframe", "/adbanner",
-        "/prebid.js", "/prebid.min.js", "/pbjs.js",
-        "/interstitial-ad", "/banner_ads/", "/ads/banners/",
-        "/vast.xml", "/vmap.xml", "/preroll", "/midroll",
-        "youtube.com/pagead/", "youtube.com/ptracking",
-        "youtube.com/api/stats/ads", "youtube.com/get_midroll_",
-        "/youtubei/v1/log_event", "/fbevents.js", "/gtm.js?id=",
-        "/gtag/js?id=", "/analytics.js", "/outbrain", "/taboola",
-        "mgid.com/", "/adsterra", "/exoclick", "/propellerads",
-        "/clickadu", "/hilltopads", "/monetag"
+        "/pagead/", "/pagead2/", "/adsbygoogle", "/pubads_impl", "/gpt.js", "/gpt/pubads",
+        "/adserver/", "/adservice/", "/adsystem/", "/admanager/", "/adunit", "/adslot",
+        "/ads.js", "/ad.js", "/ads.min.js", "/advert.js", "/adverts.js", "/show_ads.js", "/ad_status.js",
+        "/popunder", "/popads", "/popcash", "/adframe", "/adbanner", "/ad_banner", "/ad-banner",
+        "/prebid.js", "/prebid.min.js", "/pbjs.js", "/ima3.js", "/imasdk", "/abg.js", "/osd.js", "/sodar",
+        "/interstitial-ad", "/interstitial.", "/banner_ads/", "/ads/banners/", "/native-ads", "/inread", "/outstream",
+        "/vast.xml", "/vmap.xml", "/preroll", "/midroll", "/adbreak", "/ad_break",
+        "youtube.com/pagead/", "youtube.com/ptracking", "youtube.com/pcs/activeview",
+        "youtube.com/api/stats/ads", "youtube.com/get_midroll_", "youtube.com/api/stats/qoe?adformat=",
+        "youtube.com/get_video_info?adformat=", "/youtubei/v1/log_event", "/youtubei/v1/ad_",
+        "/pagead/interaction", "/fbevents.js", "/gtm.js?id=", "/gtag/js?id=", "/analytics.js",
+        "/j/collect", "/g/collect", "/outbrain", "/taboola", "mgid.com/",
+        "/adsterra", "/exoclick", "/propellerads", "/clickadu", "/hilltopads", "/monetag",
+        "/juicyads", "/trafficjunky", "/revcontent", "/adskeeper", "/bidgear",
+        "/pop.js", "/pops.js", "/pu.js", "/popunder.js", "/clicktrack", "/sponsored-content"
     )
 
     private val safeCoreDomains = hashSetOf(
@@ -77,7 +80,12 @@ class AdBlockEngine(
         "challenges.cloudflare.com", "hcaptcha.com", "js.hcaptcha.com",
         "github.com", "githubusercontent.com", "githubassets.com",
         "cdn.jsdelivr.net", "cdnjs.cloudflare.com", "unpkg.com",
-        "stripe.com", "js.stripe.com", "paypal.com", "midtrans.com", "xendit.co"
+        "stripe.com", "js.stripe.com", "paypal.com", "midtrans.com", "xendit.co",
+        // Essential streaming & Widevine DRM license/media hosts
+        "widevine.com", "license.widevine.com", "proxy.uat.widevine.com",
+        "nflxvideo.net", "nflxso.net", "nflxext.com", "nflximg.net",
+        "scdn.co", "spotify.com", "audio-ak-spotify-com.akamaized.net",
+        "ytimg.com", "ggpht.com", "googlevideo.com"
     )
 
     fun initializeFromContext(context: Context) {
@@ -204,7 +212,7 @@ class AdBlockEngine(
         // 2. Check exception URL rules first
         for (rule in snapshot.urlRules) {
             if (!rule.isException) continue
-            if (matchesUrlRule(rule, lowerUrl, pageHost, isThirdParty)) {
+            if (matchesUrlRule(rule, lowerUrl, pageHost, isThirdParty, resourceType)) {
                 return BlockDecision(false)
             }
         }
@@ -212,7 +220,7 @@ class AdBlockEngine(
         // 3. Compiled URL pattern rules
         for (rule in snapshot.urlRules) {
             if (rule.isException) continue
-            if (matchesUrlRule(rule, lowerUrl, pageHost, isThirdParty)) {
+            if (matchesUrlRule(rule, lowerUrl, pageHost, isThirdParty, resourceType)) {
                 return BlockDecision(true, "Filter Pattern", rule.pattern)
             }
         }
@@ -225,10 +233,14 @@ class AdBlockEngine(
             for (token in heuristicAdPathTokens) {
                 if (lowerUrl.contains(token)) {
                     // For first-party requests, still block unmistakable Google/YouTube/popunder ad endpoints
-                    if (isThirdParty || token.contains("youtube") || token.contains("pagead") || token.contains("popunder")) {
+                    if (isThirdParty || token.contains("youtube") || token.contains("pagead") || token.contains("popunder") || token.contains("adsbygoogle")) {
                         return BlockDecision(true, "Heuristic Ad Path", token)
                     }
                 }
+            }
+            // Block unmistakable 3rd-party tracking pixel / ad query signatures
+            if (isThirdParty && (lowerUrl.contains("&adformat=") || lowerUrl.contains("?adformat=") || lowerUrl.contains("zoneid=") && lowerUrl.contains("clickid="))) {
+                return BlockDecision(true, "Heuristic Ad Query", reqHost)
             }
         }
 
@@ -383,11 +395,11 @@ class AdBlockEngine(
                     !selector.contains(":style(")
                 ) {
                     if (domainsPart.isEmpty()) {
-                        if (globalCosmetics.size < 650) globalCosmetics.add(selector)
+                        if (globalCosmetics.size < 1200) globalCosmetics.add(selector)
                     } else {
                         domainsPart.split(',').map { normalizeHost(it) }.filter { it.isNotEmpty() }.forEach { dom ->
                             val list = domainCosmetics.getOrPut(dom) { ArrayList() }
-                            if (list.size < 120) list.add(selector)
+                            if (list.size < 250) list.add(selector)
                         }
                     }
                     count++
@@ -423,22 +435,37 @@ class AdBlockEngine(
                 }
             }
 
-            if (patternPart.length >= 4 && urlRules.size < 4500) {
+            if (patternPart.length >= 4 && urlRules.size < 14000) {
                 val cleanPattern = patternPart
                     .removePrefix("||")
                     .removePrefix("|")
                     .removeSuffix("^")
                     .lowercase()
-                if (cleanPattern.length >= 4 && !cleanPattern.startsWith("/\\") && !cleanPattern.contains('*')) {
+                if (cleanPattern.length >= 4 && !cleanPattern.startsWith("/\\") && !(cleanPattern.startsWith("/") && cleanPattern.endsWith("/") && cleanPattern.length > 6)) {
+                    val wildcardParts = if (cleanPattern.contains('*')) {
+                        cleanPattern.split('*').filter { it.isNotEmpty() }
+                    } else {
+                        emptyList()
+                    }
+                    if (cleanPattern.contains('*') && (wildcardParts.isEmpty() || wildcardParts.sumOf { it.length } < 4)) {
+                        continue
+                    }
                     val options = if (optionsPart.isEmpty()) emptyList() else optionsPart.lowercase().split(',')
                     var thirdPartyOnly = false
                     var firstPartyOnly = false
                     val included = HashSet<String>()
                     val excluded = HashSet<String>()
+                    val resTypes = HashSet<ResourceType>()
                     for (opt in options) {
                         when {
                             opt == "third-party" || opt == "3p" -> thirdPartyOnly = true
                             opt == "~third-party" || opt == "1p" -> firstPartyOnly = true
+                            opt == "script" -> resTypes.add(ResourceType.SCRIPT)
+                            opt == "image" -> resTypes.add(ResourceType.IMAGE)
+                            opt == "stylesheet" || opt == "css" -> resTypes.add(ResourceType.STYLESHEET)
+                            opt == "xmlhttprequest" || opt == "xhr" || opt == "fetch" -> resTypes.add(ResourceType.XHR)
+                            opt == "subdocument" || opt == "frame" -> resTypes.add(ResourceType.SUB_FRAME)
+                            opt == "media" -> resTypes.add(ResourceType.MEDIA)
                             opt.startsWith("domain=") -> {
                                 opt.removePrefix("domain=").split('|').forEach { d ->
                                     if (d.startsWith("~")) {
@@ -455,11 +482,13 @@ class AdBlockEngine(
                     urlRules.add(
                         UrlFilterRule(
                             pattern = cleanPattern,
+                            wildcardParts = wildcardParts,
                             isException = isException,
                             thirdPartyOnly = thirdPartyOnly,
                             firstPartyOnly = firstPartyOnly,
                             includedDomains = included,
-                            excludedDomains = excluded
+                            excludedDomains = excluded,
+                            resourceTypes = resTypes
                         )
                     )
                     count++
@@ -484,13 +513,24 @@ class AdBlockEngine(
         rule: UrlFilterRule,
         lowerUrl: String,
         pageHost: String,
-        isThirdParty: Boolean
+        isThirdParty: Boolean,
+        resourceType: ResourceType
     ): Boolean {
         if (rule.thirdPartyOnly && !isThirdParty) return false
         if (rule.firstPartyOnly && isThirdParty) return false
+        if (rule.resourceTypes.isNotEmpty() && !rule.resourceTypes.contains(resourceType)) return false
         if (rule.includedDomains.isNotEmpty() && !matchesDomainSet(pageHost, rule.includedDomains)) return false
         if (rule.excludedDomains.isNotEmpty() && matchesDomainSet(pageHost, rule.excludedDomains)) return false
-        return lowerUrl.contains(rule.pattern)
+        if (rule.wildcardParts.isEmpty()) {
+            return lowerUrl.contains(rule.pattern)
+        }
+        var searchIdx = 0
+        for (part in rule.wildcardParts) {
+            val found = lowerUrl.indexOf(part, searchIdx)
+            if (found < 0) return false
+            searchIdx = found + part.length
+        }
+        return true
     }
 
     private fun findMatchingDomain(host: String, domainSet: Set<String>): String? {
@@ -511,14 +551,19 @@ class AdBlockEngine(
 
     private fun isKnownAdPopupHost(host: String): Boolean {
         val popupRoots = listOf(
-            "popads.net", "popcash.net", "propellerads.com", "propellerclick.com",
+            "popads.net", "popcash.net", "propellerads.com", "propellerclick.com", "propeller-tracking.com",
             "adsterra.com", "effectivegatecpm.com", "highperformanceformat.com",
             "profitabledisplaynetwork.com", "profitablecpmrate.com", "highcpmrevenuegate.com",
             "clickadu.com", "hilltopads.net", "hilltopads.com", "exoclick.com", "exosrv.com",
-            "trafficjunky.net", "juicyads.com", "admaven.com", "ad-maven.com",
-            "monetag.com", "onclickalgo.com", "onclickmax.com", "propush.me",
+            "exdynsrv.com", "realsrv.com", "trafficjunky.net", "juicyads.com", "admaven.com", "ad-maven.com",
+            "monetag.com", "onclickalgo.com", "onclickmax.com", "onclkds.com", "propush.me",
             "galaksion.com", "alwingulla.com", "thaudray.com", "glizauvo.net",
-            "dolohen.com", "clickaine.com", "rollerads.com", "mybid.io"
+            "dolohen.com", "clickaine.com", "rollerads.com", "mybid.io",
+            "adcash.com", "adspyglass.com", "popmyads.com", "adpop.me", "evadav.com", "notix.io",
+            "richpush.co", "pushame.com", "plugrush.com", "zeroredirect1.com", "acscdn.com",
+            "bidgear.com", "adskeeper.com", "adskeeper.co.uk", "mgid.com", "revcontent.com",
+            "dable.io", "innity.com", "innity.net", "adbro.me", "cpmstar.com", "a-ads.com",
+            "coinzilla.com", "bitmedia.io", "shorte.st", "adf.ly", "ouo.io", "shrinkme.io", "bc.vc"
         )
         return popupRoots.any { host == it || host.endsWith(".$it") }
     }

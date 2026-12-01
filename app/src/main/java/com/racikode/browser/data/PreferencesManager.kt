@@ -3,6 +3,7 @@ package com.racikode.browser.data
 import android.content.Context
 import com.racikode.browser.browser.SafariBarLayout
 import com.racikode.browser.browser.SearchEngine
+import com.racikode.browser.browser.ToolbarAction
 import com.racikode.browser.ui.theme.BrowserThemeId
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -14,6 +15,7 @@ data class BrowserPreferences(
     val safariBarLayout: SafariBarLayout = SafariBarLayout.COMPACT,
     val searchEngine: SearchEngine = SearchEngine.GOOGLE,
     val shieldsEnabled: Boolean = true,
+    val strictAdBlock: Boolean = true,
     val blockTrackers: Boolean = true,
     val cosmeticFiltering: Boolean = true,
     val antiFingerprinting: Boolean = true,
@@ -22,6 +24,13 @@ data class BrowserPreferences(
     val blockThirdPartyCookies: Boolean = true,
     val forceDarkWeb: Boolean = false,
     val desktopModeDefault: Boolean = false,
+    val backgroundMediaPlayback: Boolean = true,
+    val widevineDrmEnabled: Boolean = true,
+    val askBeforeOpeningApps: Boolean = true,
+    val eyeCareEnabled: Boolean = false,
+    val eyeCareWarmth: Float = 0.35f,
+    val screenDimmerLevel: Float = 0.0f,
+    val toolbarActions: List<ToolbarAction> = ToolbarAction.DefaultActions,
     val downloadThreads: Int = 8,
     val maxConcurrentDownloads: Int = 3,
     val askBeforeDownload: Boolean = true,
@@ -46,6 +55,7 @@ class PreferencesManager(context: Context) {
             safariBarLayout = SafariBarLayout.fromId(prefs.getString("safari_bar_layout", SafariBarLayout.COMPACT.id)),
             searchEngine = SearchEngine.fromId(prefs.getString("search_engine", SearchEngine.GOOGLE.id)),
             shieldsEnabled = prefs.getBoolean("shields_enabled", true),
+            strictAdBlock = prefs.getBoolean("strict_ad_block", true),
             blockTrackers = prefs.getBoolean("block_trackers", true),
             cosmeticFiltering = prefs.getBoolean("cosmetic_filtering", true),
             antiFingerprinting = prefs.getBoolean("anti_fingerprinting", true),
@@ -54,6 +64,13 @@ class PreferencesManager(context: Context) {
             blockThirdPartyCookies = prefs.getBoolean("block_3p_cookies", true),
             forceDarkWeb = prefs.getBoolean("force_dark_web", false),
             desktopModeDefault = prefs.getBoolean("desktop_mode_default", false),
+            backgroundMediaPlayback = prefs.getBoolean("background_media_playback", true),
+            widevineDrmEnabled = prefs.getBoolean("widevine_drm_enabled", true),
+            askBeforeOpeningApps = prefs.getBoolean("ask_before_opening_apps", true),
+            eyeCareEnabled = prefs.getBoolean("eye_care_enabled", false),
+            eyeCareWarmth = prefs.getFloat("eye_care_warmth", 0.35f).coerceIn(0f, 0.85f),
+            screenDimmerLevel = prefs.getFloat("screen_dimmer_level", 0.0f).coerceIn(0f, 0.75f),
+            toolbarActions = ToolbarAction.parseList(prefs.getString("toolbar_actions", null)),
             downloadThreads = prefs.getInt("download_threads", 8).coerceIn(1, 16),
             maxConcurrentDownloads = prefs.getInt("max_concurrent_downloads", 3).coerceIn(1, 5),
             askBeforeDownload = prefs.getBoolean("ask_before_download", true),
@@ -157,6 +174,49 @@ class PreferencesManager(context: Context) {
         val clamped = zoom.coerceIn(50, 200)
         prefs.edit().putInt("text_zoom", clamped).apply()
         _state.update { it.copy(textZoom = clamped) }
+    }
+
+    fun setStrictAdBlock(enabled: Boolean) {
+        prefs.edit().putBoolean("strict_ad_block", enabled).apply()
+        _state.update { it.copy(strictAdBlock = enabled) }
+    }
+
+    fun setBackgroundMediaPlayback(enabled: Boolean) {
+        prefs.edit().putBoolean("background_media_playback", enabled).apply()
+        _state.update { it.copy(backgroundMediaPlayback = enabled) }
+    }
+
+    fun setWidevineDrmEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean("widevine_drm_enabled", enabled).apply()
+        _state.update { it.copy(widevineDrmEnabled = enabled) }
+    }
+
+    fun setAskBeforeOpeningApps(enabled: Boolean) {
+        prefs.edit().putBoolean("ask_before_opening_apps", enabled).apply()
+        _state.update { it.copy(askBeforeOpeningApps = enabled) }
+    }
+
+    fun setEyeCareEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean("eye_care_enabled", enabled).apply()
+        _state.update { it.copy(eyeCareEnabled = enabled) }
+    }
+
+    fun setEyeCareWarmth(warmth: Float) {
+        val clamped = warmth.coerceIn(0f, 0.85f)
+        prefs.edit().putFloat("eye_care_warmth", clamped).apply()
+        _state.update { it.copy(eyeCareWarmth = clamped) }
+    }
+
+    fun setScreenDimmerLevel(level: Float) {
+        val clamped = level.coerceIn(0f, 0.75f)
+        prefs.edit().putFloat("screen_dimmer_level", clamped).apply()
+        _state.update { it.copy(screenDimmerLevel = clamped) }
+    }
+
+    fun setToolbarActions(actions: List<ToolbarAction>) {
+        val clean = actions.distinct().ifEmpty { ToolbarAction.DefaultActions }
+        prefs.edit().putString("toolbar_actions", ToolbarAction.serializeList(clean)).apply()
+        _state.update { it.copy(toolbarActions = clean) }
     }
 
     fun persistAdBlockStats(totalBlocked: Long, bytesSaved: Long, httpsUpgrades: Long) {

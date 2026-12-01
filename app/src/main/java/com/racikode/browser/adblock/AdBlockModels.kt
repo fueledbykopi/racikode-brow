@@ -38,11 +38,13 @@ data class BlockDecision(
 
 data class UrlFilterRule(
     val pattern: String,
+    val wildcardParts: List<String> = emptyList(),
     val isException: Boolean = false,
     val thirdPartyOnly: Boolean = false,
     val firstPartyOnly: Boolean = false,
     val includedDomains: Set<String> = emptySet(),
-    val excludedDomains: Set<String> = emptySet()
+    val excludedDomains: Set<String> = emptySet(),
+    val resourceTypes: Set<ResourceType> = emptySet()
 )
 
 data class FilterSnapshot(

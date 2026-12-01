@@ -18,7 +18,9 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CleaningServices
 import androidx.compose.material.icons.rounded.Language
+import androidx.compose.material.icons.rounded.NightlightRound
 import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -50,6 +52,8 @@ fun SettingsSheet(
     prefs: BrowserPreferences,
     preferencesManager: PreferencesManager,
     onOpenThemePicker: () -> Unit,
+    onOpenToolbarCustomization: () -> Unit,
+    onOpenEyeCare: () -> Unit,
     onOpenShields: () -> Unit,
     onOpenUrl: (String) -> Unit,
     onClearBrowsingData: () -> Unit,
@@ -154,6 +158,62 @@ fun SettingsSheet(
                     Text("Change", color = theme.primaryAccent, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                 }
 
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable {
+                            onDismiss()
+                            onOpenToolbarCustomization()
+                        }
+                        .padding(vertical = 10.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(Icons.Rounded.Tune, contentDescription = null, tint = theme.primaryAccent)
+                        Column {
+                            Text("Customize Toolbar Icons", color = theme.onSurface, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                            Text("${prefs.toolbarActions.size} active icons", color = theme.onSurfaceMuted, fontSize = 12.sp)
+                        }
+                    }
+                    Text("Edit", color = theme.primaryAccent, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                }
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable {
+                            onDismiss()
+                            onOpenEyeCare()
+                        }
+                        .padding(vertical = 10.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(Icons.Rounded.NightlightRound, contentDescription = null, tint = theme.primaryAccent)
+                        Column {
+                            Text("Eye Care & Screen Dimmer", color = theme.onSurface, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                            Text(
+                                text = if (prefs.eyeCareEnabled) {
+                                    "ON • Warm ${(prefs.eyeCareWarmth * 100).roundToInt()}% • Dim ${(prefs.screenDimmerLevel * 100).roundToInt()}%"
+                                } else {
+                                    "Off • Blue-light filter & night dimmer"
+                                },
+                                color = theme.onSurfaceMuted,
+                                fontSize = 12.sp
+                            )
+                        }
+                    }
+                    Text("Adjust", color = theme.primaryAccent, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                }
+
                 SettingsSwitchRow(
                     title = "Auto-Hide Floating Bar on Scroll",
                     subtitle = "Compact Safari capsule pill while reading",
@@ -209,13 +269,38 @@ fun SettingsSheet(
                 }
             }
 
+            // Media & Playback Section (YouTube Background Play + Widevine DRM)
+            SettingsSectionCard(title = "Media & DRM Playback") {
+                SettingsSwitchRow(
+                    title = "YouTube & Media Background Play",
+                    subtitle = "Tetap putar audio YouTube saat layar mati atau pindah aplikasi",
+                    checked = prefs.backgroundMediaPlayback,
+                    onCheckedChange = {
+                        preferencesManager.setBackgroundMediaPlayback(it)
+                        onApplyWebPreferences()
+                    }
+                )
+                SettingsSwitchRow(
+                    title = "Widevine DRM Support",
+                    subtitle = "Aktifkan pemutaran konten terproteksi (Netflix, Spotify, Vidio, dll.)",
+                    checked = prefs.widevineDrmEnabled,
+                    onCheckedChange = { preferencesManager.setWidevineDrmEnabled(it) }
+                )
+            }
+
             // Privacy & Ad Blocker Section
             SettingsSectionCard(title = "Privacy & Ultra Ad Blocker") {
                 SettingsSwitchRow(
                     title = "BrowserGuweh Shields (Ultra)",
-                    subtitle = "EasyList, uBlock, AdGuard, ABPindo & YT ad pruner",
+                    subtitle = "EasyList, uBlock, AdGuard DNS, ABPindo & YT ad pruner",
                     checked = prefs.shieldsEnabled,
                     onCheckedChange = { preferencesManager.setShieldsEnabled(it) }
+                )
+                SettingsSwitchRow(
+                    title = "Always Ask Before Opening Apps",
+                    subtitle = "Selalu tanyakan dulu jika website ingin membuka aplikasi eksternal",
+                    checked = prefs.askBeforeOpeningApps,
+                    onCheckedChange = { preferencesManager.setAskBeforeOpeningApps(it) }
                 )
                 SettingsSwitchRow(
                     title = "Strip Tracking Query Params",

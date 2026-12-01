@@ -38,15 +38,19 @@ import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.BookmarkBorder
 import androidx.compose.material.icons.rounded.Bookmarks
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.DesktopWindows
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.FindInPage
+import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.MoreHoriz
+import androidx.compose.material.icons.rounded.NightlightRound
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.PhoneAndroid
+import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
@@ -83,7 +87,9 @@ import androidx.compose.ui.unit.sp
 import com.racikode.browser.browser.BrowserTab
 import com.racikode.browser.browser.SafariBarLayout
 import com.racikode.browser.browser.TabGroup
+import com.racikode.browser.browser.ToolbarAction
 import com.racikode.browser.browser.UrlUtils
+import com.racikode.browser.ui.sheets.toolbarActionIcon
 import com.racikode.browser.ui.theme.LocalBrowserTheme
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -98,11 +104,14 @@ import kotlin.math.roundToInt
 @Composable
 fun SafariAddressBar(
     layout: SafariBarLayout,
+    toolbarActions: List<ToolbarAction>,
     tab: BrowserTab,
     activeGroup: TabGroup,
     tabCount: Int,
     tabBlockedCount: Int,
     shieldsEnabled: Boolean,
+    eyeCareEnabled: Boolean,
+    forceDarkWeb: Boolean,
     activeDownloadCount: Int,
     activeDownloadProgress: Float,
     isCollapsed: Boolean,
@@ -114,6 +123,12 @@ fun SafariAddressBar(
     onReloadOrStopTap: () -> Unit,
     onBackTap: () -> Unit,
     onForwardTap: () -> Unit,
+    onHomeTap: () -> Unit,
+    onTogglePrivateTap: () -> Unit,
+    onEyeCareTap: () -> Unit,
+    onToggleDarkWebTap: () -> Unit,
+    onToggleReaderTap: () -> Unit,
+    onSettingsTap: () -> Unit,
     onShareTap: () -> Unit,
     onDownloadsTap: () -> Unit,
     onLibraryTap: () -> Unit,
@@ -126,14 +141,39 @@ fun SafariAddressBar(
     val theme = LocalBrowserTheme.current
     val pillTextColor = if (tab.isPrivate) Color.White else theme.onSurface
     val pillMutedColor = if (tab.isPrivate) Color(0xFFB8B4CC) else theme.onSurfaceMuted
+    val effectiveActions = toolbarActions.ifEmpty { ToolbarAction.DefaultActions }
+
+    val dispatchAction: (ToolbarAction) -> Unit = { action ->
+        when (action) {
+            ToolbarAction.BACK -> onBackTap()
+            ToolbarAction.FORWARD -> onForwardTap()
+            ToolbarAction.HOME -> onHomeTap()
+            ToolbarAction.NEW_TAB -> onNewTabQuick()
+            ToolbarAction.TABS -> onTabsTap()
+            ToolbarAction.PRIVATE_SWITCH -> onTogglePrivateTap()
+            ToolbarAction.BOOKMARKS -> onLibraryTap()
+            ToolbarAction.DOWNLOADS -> onDownloadsTap()
+            ToolbarAction.SHIELDS -> onShieldsTap()
+            ToolbarAction.EYE_CARE -> onEyeCareTap()
+            ToolbarAction.DARK_MODE -> onToggleDarkWebTap()
+            ToolbarAction.SHARE -> onShareTap()
+            ToolbarAction.RELOAD -> onReloadOrStopTap()
+            ToolbarAction.READER -> onToggleReaderTap()
+            ToolbarAction.SETTINGS -> onSettingsTap()
+            ToolbarAction.MORE -> onMoreMenuTap()
+        }
+    }
 
     if (layout == SafariBarLayout.COMPACT) {
         CompactIos26FloatingBar(
+            toolbarActions = effectiveActions,
             tab = tab,
             activeGroup = activeGroup,
             tabCount = tabCount,
             tabBlockedCount = tabBlockedCount,
             shieldsEnabled = shieldsEnabled,
+            eyeCareEnabled = eyeCareEnabled,
+            forceDarkWeb = forceDarkWeb,
             activeDownloadCount = activeDownloadCount,
             activeDownloadProgress = activeDownloadProgress,
             isCollapsed = isCollapsed,
@@ -144,20 +184,22 @@ fun SafariAddressBar(
             onAddressTap = onAddressTap,
             onPageMenuTap = onPageMenuTap,
             onReloadOrStopTap = onReloadOrStopTap,
-            onBackTap = onBackTap,
-            onTabsTap = onTabsTap,
+            onActionTap = dispatchAction,
             onNewTabQuick = onNewTabQuick,
-            onMoreMenuTap = onMoreMenuTap,
+            onTabsTap = onTabsTap,
             onSwipeTabDelta = onSwipeTabDelta,
             modifier = modifier
         )
     } else if (layout == SafariBarLayout.BOTTOM) {
         BottomClassicSafariBar(
+            toolbarActions = effectiveActions,
             tab = tab,
             activeGroup = activeGroup,
             tabCount = tabCount,
             tabBlockedCount = tabBlockedCount,
             shieldsEnabled = shieldsEnabled,
+            eyeCareEnabled = eyeCareEnabled,
+            forceDarkWeb = forceDarkWeb,
             activeDownloadCount = activeDownloadCount,
             activeDownloadProgress = activeDownloadProgress,
             isCollapsed = isCollapsed,
@@ -168,12 +210,9 @@ fun SafariAddressBar(
             onAddressTap = onAddressTap,
             onPageMenuTap = onPageMenuTap,
             onReloadOrStopTap = onReloadOrStopTap,
-            onBackTap = onBackTap,
-            onForwardTap = onForwardTap,
-            onShareTap = onShareTap,
-            onLibraryTap = onLibraryTap,
-            onTabsTap = onTabsTap,
+            onActionTap = dispatchAction,
             onNewTabQuick = onNewTabQuick,
+            onTabsTap = onTabsTap,
             onSwipeTabDelta = onSwipeTabDelta,
             modifier = modifier
         )
@@ -195,18 +234,19 @@ fun SafariAddressBar(
                     shape = RoundedCornerShape(50),
                     isPrivate = tab.isPrivate
                 ) {
-                    SafariClassicIconRow(
+                    SafariCustomizableIconRow(
+                        actions = effectiveActions,
                         tab = tab,
                         activeGroup = activeGroup,
                         tabCount = tabCount,
+                        tabBlockedCount = tabBlockedCount,
+                        shieldsEnabled = shieldsEnabled,
+                        eyeCareEnabled = eyeCareEnabled,
+                        forceDarkWeb = forceDarkWeb,
                         activeDownloadCount = activeDownloadCount,
                         activeDownloadProgress = activeDownloadProgress,
                         mutedColor = pillMutedColor,
-                        onBackTap = onBackTap,
-                        onForwardTap = onForwardTap,
-                        onShareTap = onShareTap,
-                        onLibraryTap = onLibraryTap,
-                        onTabsTap = onTabsTap,
+                        onActionTap = dispatchAction,
                         onNewTabQuick = onNewTabQuick
                     )
                 }
@@ -260,16 +300,19 @@ fun SafariTopAddressPill(
 }
 
 /**
- * Apple iOS 26 Liquid Glass Compact Floating Dock:
- * [ ‹ ]  [ ⬚  domain.com  ↻ ]  [ ⧉ N ]  [ ••• ]
+ * Apple iOS 26 Liquid Glass Compact Floating Dock with customizable orb icons:
+ * [ Left Orb ]  [ ⬚  domain.com  ↻ ]  [ Right Orbs (up to 3) ]
  */
 @Composable
 private fun CompactIos26FloatingBar(
+    toolbarActions: List<ToolbarAction>,
     tab: BrowserTab,
     activeGroup: TabGroup,
     tabCount: Int,
     tabBlockedCount: Int,
     shieldsEnabled: Boolean,
+    eyeCareEnabled: Boolean,
+    forceDarkWeb: Boolean,
     activeDownloadCount: Int,
     activeDownloadProgress: Float,
     isCollapsed: Boolean,
@@ -280,22 +323,25 @@ private fun CompactIos26FloatingBar(
     onAddressTap: () -> Unit,
     onPageMenuTap: () -> Unit,
     onReloadOrStopTap: () -> Unit,
-    onBackTap: () -> Unit,
-    onTabsTap: () -> Unit,
+    onActionTap: (ToolbarAction) -> Unit,
     onNewTabQuick: () -> Unit,
-    onMoreMenuTap: () -> Unit,
+    onTabsTap: () -> Unit,
     onSwipeTabDelta: (Int) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val theme = LocalBrowserTheme.current
     val haptics = LocalHapticFeedback.current
     val horizontalPad by animateDpAsState(
-        targetValue = if (isCollapsed) 78.dp else 12.dp,
+        targetValue = if (isCollapsed) 78.dp else 10.dp,
         animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
         label = "ios26_compact_pad"
     )
-    val canBack = tab.canGoBack || !tab.isStartPage
-    val groupAccent = if (!activeGroup.isDefault && !activeGroup.isPrivate) Color(activeGroup.colorHex) else null
+    val leftAction = toolbarActions.firstOrNull() ?: ToolbarAction.BACK
+    // Pick up to 3 right orbs (preferring the tail items so TABS / MORE stay visible when user picks 5-6 items)
+    val remaining = toolbarActions.drop(1)
+    val rightActions = if (remaining.size <= 3) remaining else remaining.takeLast(3)
+    val orbSize = if (rightActions.size >= 3) 40.dp else 44.dp
+    val orbSpacing = if (rightActions.size >= 3) 6.dp else 8.dp
 
     Box(
         modifier = modifier
@@ -315,27 +361,36 @@ private fun CompactIos26FloatingBar(
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.spacedBy(orbSpacing)
         ) {
-            // 1. Detached Liquid Glass Back Orb
+            // 1. Left Customizable Liquid Glass Orb
             AnimatedVisibility(
                 visible = !isCollapsed,
                 enter = fadeIn() + scaleIn(initialScale = 0.82f),
                 exit = fadeOut() + scaleOut(targetScale = 0.82f)
             ) {
-                LiquidGlassCircleButton(
-                    onClick = onBackTap,
-                    enabled = canBack,
-                    size = 44.dp,
-                    isPrivate = tab.isPrivate
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.ArrowBackIosNew,
-                        contentDescription = "Back",
-                        tint = if (canBack) pillTextColor else pillMutedColor.copy(alpha = 0.36f),
-                        modifier = Modifier.size(17.dp)
-                    )
-                }
+                CompactToolbarOrb(
+                    action = leftAction,
+                    orbSize = orbSize,
+                    tab = tab,
+                    activeGroup = activeGroup,
+                    tabCount = tabCount,
+                    tabBlockedCount = tabBlockedCount,
+                    shieldsEnabled = shieldsEnabled,
+                    eyeCareEnabled = eyeCareEnabled,
+                    forceDarkWeb = forceDarkWeb,
+                    activeDownloadCount = activeDownloadCount,
+                    activeDownloadProgress = activeDownloadProgress,
+                    pillTextColor = pillTextColor,
+                    pillMutedColor = pillMutedColor,
+                    onClick = { onActionTap(leftAction) },
+                    onLongClick = if (leftAction == ToolbarAction.TABS) {
+                        {
+                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                            onNewTabQuick()
+                        }
+                    } else null
+                )
             }
 
             // 2. Center Floating Liquid Glass Address Pill
@@ -357,57 +412,35 @@ private fun CompactIos26FloatingBar(
                 modifier = Modifier.weight(1f)
             )
 
-            // 3. Dedicated Liquid Glass Tabs Orb (Tap = Tab Overview & Tab Groups, Long-press = Quick New Tab!)
-            AnimatedVisibility(
-                visible = !isCollapsed,
-                enter = fadeIn() + scaleIn(initialScale = 0.82f),
-                exit = fadeOut() + scaleOut(targetScale = 0.82f)
-            ) {
-                LiquidGlassCircleButton(
-                    onClick = onTabsTap,
-                    onLongClick = {
-                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                        onNewTabQuick()
-                    },
-                    size = 44.dp,
-                    isPrivate = tab.isPrivate
+            // 3. Right Customizable Liquid Glass Orbs
+            rightActions.forEach { action ->
+                AnimatedVisibility(
+                    visible = !isCollapsed,
+                    enter = fadeIn() + scaleIn(initialScale = 0.82f),
+                    exit = fadeOut() + scaleOut(targetScale = 0.82f)
                 ) {
-                    SafariTabsGlyph(
+                    CompactToolbarOrb(
+                        action = action,
+                        orbSize = orbSize,
+                        tab = tab,
+                        activeGroup = activeGroup,
                         tabCount = tabCount,
-                        color = pillTextColor,
-                        groupAccentColor = groupAccent
+                        tabBlockedCount = tabBlockedCount,
+                        shieldsEnabled = shieldsEnabled,
+                        eyeCareEnabled = eyeCareEnabled,
+                        forceDarkWeb = forceDarkWeb,
+                        activeDownloadCount = activeDownloadCount,
+                        activeDownloadProgress = activeDownloadProgress,
+                        pillTextColor = pillTextColor,
+                        pillMutedColor = pillMutedColor,
+                        onClick = { onActionTap(action) },
+                        onLongClick = if (action == ToolbarAction.TABS) {
+                            {
+                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                onNewTabQuick()
+                            }
+                        } else null
                     )
-                }
-            }
-
-            // 4. Detached Liquid Glass Ellipsis More Orb
-            AnimatedVisibility(
-                visible = !isCollapsed,
-                enter = fadeIn() + scaleIn(initialScale = 0.82f),
-                exit = fadeOut() + scaleOut(targetScale = 0.82f)
-            ) {
-                LiquidGlassCircleButton(
-                    onClick = onMoreMenuTap,
-                    size = 44.dp,
-                    isPrivate = tab.isPrivate
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        if (activeDownloadCount > 0) {
-                            CircularProgressIndicator(
-                                progress = { activeDownloadProgress.coerceIn(0.08f, 1f) },
-                                modifier = Modifier.size(34.dp),
-                                color = theme.primaryAccent,
-                                trackColor = theme.glassBorder,
-                                strokeWidth = 2.dp
-                            )
-                        }
-                        Icon(
-                            imageVector = Icons.Rounded.MoreHoriz,
-                            contentDescription = "More",
-                            tint = pillTextColor,
-                            modifier = Modifier.size(21.dp)
-                        )
-                    }
                 }
             }
         }
@@ -415,12 +448,115 @@ private fun CompactIos26FloatingBar(
 }
 
 @Composable
-private fun BottomClassicSafariBar(
+private fun CompactToolbarOrb(
+    action: ToolbarAction,
+    orbSize: androidx.compose.ui.unit.Dp,
     tab: BrowserTab,
     activeGroup: TabGroup,
     tabCount: Int,
     tabBlockedCount: Int,
     shieldsEnabled: Boolean,
+    eyeCareEnabled: Boolean,
+    forceDarkWeb: Boolean,
+    activeDownloadCount: Int,
+    activeDownloadProgress: Float,
+    pillTextColor: Color,
+    pillMutedColor: Color,
+    onClick: () -> Unit,
+    onLongClick: (() -> Unit)? = null
+) {
+    val theme = LocalBrowserTheme.current
+    val enabled = isToolbarActionEnabled(action, tab)
+    val groupAccent = if (!activeGroup.isDefault && !activeGroup.isPrivate) Color(activeGroup.colorHex) else null
+
+    val iconTint = resolveToolbarActionTint(
+        action = action,
+        enabled = enabled,
+        tab = tab,
+        shieldsEnabled = shieldsEnabled,
+        eyeCareEnabled = eyeCareEnabled,
+        forceDarkWeb = forceDarkWeb,
+        defaultTint = pillTextColor,
+        mutedTint = pillMutedColor
+    )
+
+    LiquidGlassCircleButton(
+        onClick = onClick,
+        onLongClick = onLongClick,
+        enabled = enabled,
+        size = orbSize,
+        isPrivate = tab.isPrivate,
+        accentFill = if (action == ToolbarAction.PRIVATE_SWITCH && tab.isPrivate) Color(0xFF6D28D9) else null
+    ) {
+        when (action) {
+            ToolbarAction.TABS -> {
+                SafariTabsGlyph(
+                    tabCount = tabCount,
+                    color = pillTextColor,
+                    groupAccentColor = groupAccent
+                )
+            }
+            ToolbarAction.MORE, ToolbarAction.DOWNLOADS -> {
+                Box(contentAlignment = Alignment.Center) {
+                    if (activeDownloadCount > 0) {
+                        CircularProgressIndicator(
+                            progress = { activeDownloadProgress.coerceIn(0.08f, 1f) },
+                            modifier = Modifier.size(orbSize - 10.dp),
+                            color = theme.primaryAccent,
+                            trackColor = theme.glassBorder,
+                            strokeWidth = 2.dp
+                        )
+                    }
+                    Icon(
+                        imageVector = toolbarActionIcon(action),
+                        contentDescription = action.label,
+                        tint = iconTint,
+                        modifier = Modifier.size(19.dp)
+                    )
+                }
+            }
+            ToolbarAction.SHIELDS -> {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.Rounded.Shield,
+                        contentDescription = action.label,
+                        tint = iconTint,
+                        modifier = Modifier.size(19.dp)
+                    )
+                    if (shieldsEnabled && tabBlockedCount > 0) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .padding(top = 6.dp, end = 6.dp)
+                                .size(6.dp)
+                                .clip(CircleShape)
+                                .background(theme.shieldGreen)
+                        )
+                    }
+                }
+            }
+            else -> {
+                Icon(
+                    imageVector = if (action == ToolbarAction.RELOAD && tab.isLoading) Icons.Rounded.Close else toolbarActionIcon(action),
+                    contentDescription = action.label,
+                    tint = iconTint,
+                    modifier = Modifier.size(if (action == ToolbarAction.BACK || action == ToolbarAction.FORWARD) 17.dp else 19.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun BottomClassicSafariBar(
+    toolbarActions: List<ToolbarAction>,
+    tab: BrowserTab,
+    activeGroup: TabGroup,
+    tabCount: Int,
+    tabBlockedCount: Int,
+    shieldsEnabled: Boolean,
+    eyeCareEnabled: Boolean,
+    forceDarkWeb: Boolean,
     activeDownloadCount: Int,
     activeDownloadProgress: Float,
     isCollapsed: Boolean,
@@ -431,12 +567,9 @@ private fun BottomClassicSafariBar(
     onAddressTap: () -> Unit,
     onPageMenuTap: () -> Unit,
     onReloadOrStopTap: () -> Unit,
-    onBackTap: () -> Unit,
-    onForwardTap: () -> Unit,
-    onShareTap: () -> Unit,
-    onLibraryTap: () -> Unit,
-    onTabsTap: () -> Unit,
+    onActionTap: (ToolbarAction) -> Unit,
     onNewTabQuick: () -> Unit,
+    onTabsTap: () -> Unit,
     onSwipeTabDelta: (Int) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -475,18 +608,19 @@ private fun BottomClassicSafariBar(
         )
 
         AnimatedVisibility(visible = !isCollapsed) {
-            SafariClassicIconRow(
+            SafariCustomizableIconRow(
+                actions = toolbarActions,
                 tab = tab,
                 activeGroup = activeGroup,
                 tabCount = tabCount,
+                tabBlockedCount = tabBlockedCount,
+                shieldsEnabled = shieldsEnabled,
+                eyeCareEnabled = eyeCareEnabled,
+                forceDarkWeb = forceDarkWeb,
                 activeDownloadCount = activeDownloadCount,
                 activeDownloadProgress = activeDownloadProgress,
                 mutedColor = pillMutedColor,
-                onBackTap = onBackTap,
-                onForwardTap = onForwardTap,
-                onShareTap = onShareTap,
-                onLibraryTap = onLibraryTap,
-                onTabsTap = onTabsTap,
+                onActionTap = onActionTap,
                 onNewTabQuick = onNewTabQuick,
                 modifier = Modifier.padding(top = 4.dp)
             )
@@ -496,94 +630,140 @@ private fun BottomClassicSafariBar(
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun SafariClassicIconRow(
+private fun SafariCustomizableIconRow(
+    actions: List<ToolbarAction>,
     tab: BrowserTab,
     activeGroup: TabGroup,
     tabCount: Int,
+    tabBlockedCount: Int,
+    shieldsEnabled: Boolean,
+    eyeCareEnabled: Boolean,
+    forceDarkWeb: Boolean,
     activeDownloadCount: Int,
     activeDownloadProgress: Float,
     mutedColor: Color,
-    onBackTap: () -> Unit,
-    onForwardTap: () -> Unit,
-    onShareTap: () -> Unit,
-    onLibraryTap: () -> Unit,
-    onTabsTap: () -> Unit,
+    onActionTap: (ToolbarAction) -> Unit,
     onNewTabQuick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val theme = LocalBrowserTheme.current
     val haptics = LocalHapticFeedback.current
-    val canBack = tab.canGoBack || !tab.isStartPage
     val groupAccent = if (!activeGroup.isDefault && !activeGroup.isPrivate) Color(activeGroup.colorHex) else null
 
     Row(
         modifier = modifier
             .fillMaxWidth()
             .height(44.dp)
-            .padding(horizontal = 8.dp),
+            .padding(horizontal = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween
+        horizontalArrangement = Arrangement.SpaceEvenly
     ) {
-        IconButton(onClick = onBackTap, enabled = canBack) {
-            Icon(
-                imageVector = Icons.Rounded.ArrowBackIosNew,
-                contentDescription = "Back",
-                tint = if (canBack) theme.primaryAccent else mutedColor.copy(alpha = 0.35f),
-                modifier = Modifier.size(19.dp)
+        actions.forEach { action ->
+            val enabled = isToolbarActionEnabled(action, tab)
+            val tint = resolveToolbarActionTint(
+                action = action,
+                enabled = enabled,
+                tab = tab,
+                shieldsEnabled = shieldsEnabled,
+                eyeCareEnabled = eyeCareEnabled,
+                forceDarkWeb = forceDarkWeb,
+                defaultTint = theme.primaryAccent,
+                mutedTint = mutedColor
             )
-        }
-        IconButton(onClick = onForwardTap, enabled = tab.canGoForward) {
-            Icon(
-                imageVector = Icons.Rounded.ArrowForwardIos,
-                contentDescription = "Forward",
-                tint = if (tab.canGoForward) theme.primaryAccent else mutedColor.copy(alpha = 0.35f),
-                modifier = Modifier.size(19.dp)
-            )
-        }
-        IconButton(onClick = onShareTap) {
-            Icon(
-                imageVector = Icons.Rounded.Share,
-                contentDescription = "Share",
-                tint = theme.primaryAccent,
-                modifier = Modifier.size(21.dp)
-            )
-        }
-        IconButton(onClick = onLibraryTap) {
-            Icon(
-                imageVector = Icons.Rounded.Bookmarks,
-                contentDescription = "Bookmarks",
-                tint = theme.primaryAccent,
-                modifier = Modifier.size(21.dp)
-            )
-        }
-        Box(
-            modifier = Modifier
-                .size(42.dp)
-                .clip(RoundedCornerShape(10.dp))
-                .combinedClickable(
-                    onClick = onTabsTap,
-                    onLongClick = {
-                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                        onNewTabQuick()
+            if (action == ToolbarAction.TABS) {
+                Box(
+                    modifier = Modifier
+                        .size(42.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .combinedClickable(
+                            onClick = { onActionTap(action) },
+                            onLongClick = {
+                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                onNewTabQuick()
+                            }
+                        ),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (activeDownloadCount > 0) {
+                        CircularProgressIndicator(
+                            progress = { activeDownloadProgress.coerceIn(0.08f, 1f) },
+                            modifier = Modifier.size(30.dp),
+                            color = theme.primaryAccent,
+                            trackColor = theme.glassBorder,
+                            strokeWidth = 2.dp
+                        )
                     }
-                ),
-            contentAlignment = Alignment.Center
-        ) {
-            if (activeDownloadCount > 0) {
-                CircularProgressIndicator(
-                    progress = { activeDownloadProgress.coerceIn(0.08f, 1f) },
-                    modifier = Modifier.size(30.dp),
-                    color = theme.primaryAccent,
-                    trackColor = theme.glassBorder,
-                    strokeWidth = 2.dp
-                )
+                    SafariTabsGlyph(
+                        tabCount = tabCount,
+                        color = theme.primaryAccent,
+                        groupAccentColor = groupAccent
+                    )
+                }
+            } else {
+                IconButton(
+                    onClick = { onActionTap(action) },
+                    enabled = enabled,
+                    modifier = Modifier.size(42.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        if (action == ToolbarAction.DOWNLOADS && activeDownloadCount > 0) {
+                            CircularProgressIndicator(
+                                progress = { activeDownloadProgress.coerceIn(0.08f, 1f) },
+                                modifier = Modifier.size(30.dp),
+                                color = theme.primaryAccent,
+                                trackColor = theme.glassBorder,
+                                strokeWidth = 2.dp
+                            )
+                        }
+                        Icon(
+                            imageVector = if (action == ToolbarAction.RELOAD && tab.isLoading) Icons.Rounded.Close else toolbarActionIcon(action),
+                            contentDescription = action.label,
+                            tint = tint,
+                            modifier = Modifier.size(if (action == ToolbarAction.BACK || action == ToolbarAction.FORWARD) 19.dp else 21.dp)
+                        )
+                        if (action == ToolbarAction.SHIELDS && shieldsEnabled && tabBlockedCount > 0) {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .size(6.dp)
+                                    .clip(CircleShape)
+                                    .background(theme.shieldGreen)
+                            )
+                        }
+                    }
+                }
             }
-            SafariTabsGlyph(
-                tabCount = tabCount,
-                color = theme.primaryAccent,
-                groupAccentColor = groupAccent
-            )
         }
+    }
+}
+
+private fun isToolbarActionEnabled(action: ToolbarAction, tab: BrowserTab): Boolean = when (action) {
+    ToolbarAction.BACK -> tab.canGoBack || !tab.isStartPage
+    ToolbarAction.FORWARD -> tab.canGoForward
+    ToolbarAction.READER -> !tab.isStartPage
+    ToolbarAction.RELOAD -> !tab.isStartPage
+    else -> true
+}
+
+@Composable
+private fun resolveToolbarActionTint(
+    action: ToolbarAction,
+    enabled: Boolean,
+    tab: BrowserTab,
+    shieldsEnabled: Boolean,
+    eyeCareEnabled: Boolean,
+    forceDarkWeb: Boolean,
+    defaultTint: Color,
+    mutedTint: Color
+): Color {
+    val theme = LocalBrowserTheme.current
+    if (!enabled) return mutedTint.copy(alpha = 0.35f)
+    return when (action) {
+        ToolbarAction.PRIVATE_SWITCH -> if (tab.isPrivate) Color.White else defaultTint
+        ToolbarAction.SHIELDS -> if (shieldsEnabled) theme.shieldGreen else mutedTint
+        ToolbarAction.EYE_CARE -> if (eyeCareEnabled) Color(0xFFFF9500) else defaultTint
+        ToolbarAction.DARK_MODE -> if (forceDarkWeb) theme.primaryAccent else defaultTint
+        else -> defaultTint
     }
 }
 
@@ -816,6 +996,7 @@ fun SafariEllipsisMenu(
     tabBlockedCount: Int,
     activeDownloadCount: Int,
     isBookmarked: Boolean,
+    eyeCareEnabled: Boolean,
     themeName: String,
     onForward: () -> Unit,
     onShare: () -> Unit,
@@ -824,7 +1005,9 @@ fun SafariEllipsisMenu(
     onAllTabs: () -> Unit,
     onTabGroups: () -> Unit,
     onNewTab: () -> Unit,
-    onNewPrivateTab: () -> Unit,
+    onTogglePrivateMode: () -> Unit,
+    onEyeCare: () -> Unit,
+    onCustomizeToolbar: () -> Unit,
     onLibrary: () -> Unit,
     onDownloads: () -> Unit,
     onToggleReader: () -> Unit,
@@ -907,13 +1090,27 @@ fun SafariEllipsisMenu(
                     onClick = { onNewTab(); onDismiss() }
                 )
                 PopoverMenuRow(
-                    icon = Icons.Rounded.VisibilityOff,
-                    title = "New Private Tab",
-                    onClick = { onNewPrivateTab(); onDismiss() }
+                    icon = if (tab.isPrivate) Icons.Rounded.Public else Icons.Rounded.VisibilityOff,
+                    title = if (tab.isPrivate) "Switch to Normal Tabs" else "Switch to Private Mode",
+                    trailing = if (tab.isPrivate) "Normal" else "Private",
+                    accentTrailing = true,
+                    onClick = { onTogglePrivateMode(); onDismiss() }
                 )
 
                 HorizontalDivider(color = theme.glassBorder.copy(alpha = 0.55f), thickness = 0.5.dp)
 
+                PopoverMenuRow(
+                    icon = Icons.Rounded.NightlightRound,
+                    title = "Eye Care & Dimmer",
+                    trailing = if (eyeCareEnabled) "ON" else null,
+                    accentTrailing = eyeCareEnabled,
+                    onClick = { onDismiss(); onEyeCare() }
+                )
+                PopoverMenuRow(
+                    icon = Icons.Rounded.Tune,
+                    title = "Customize Toolbar",
+                    onClick = { onDismiss(); onCustomizeToolbar() }
+                )
                 PopoverMenuRow(
                     icon = Icons.Rounded.Bookmarks,
                     title = "Bookmarks & History",

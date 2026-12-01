@@ -24,6 +24,20 @@ import com.racikode.browser.download.DownloadChunkPlanner
 import com.racikode.browser.download.PendingDownloadRequest
 import java.io.ByteArrayInputStream
 
+class BackgroundCapableWebView(
+    context: Context,
+    private val allowBackgroundPlayback: () -> Boolean
+) : WebView(context) {
+
+    override fun onWindowVisibilityChanged(visibility: Int) {
+        if (allowBackgroundPlayback() && visibility != View.VISIBLE) {
+            super.onWindowVisibilityChanged(View.VISIBLE)
+        } else {
+            super.onWindowVisibilityChanged(visibility)
+        }
+    }
+}
+
 object WebViewFactory {
 
     private var serviceWorkerHooked = false
@@ -68,17 +82,23 @@ object WebViewFactory {
     @SuppressLint("SetJavaScriptEnabled")
     fun createWebView(
         context: Context,
+        tabId: String,
         isPrivate: Boolean,
         desktopMode: Boolean,
         prefs: BrowserPreferences,
+        preferencesProvider: () -> BrowserPreferences,
         downloadEngine: AdvancedDownloadEngine,
         webViewClient: RacikodeWebViewClient,
         webChromeClient: RacikodeWebChromeClient,
+        onMediaStateChanged: (tabId: String, isPlaying: Boolean, title: String, artist: String) -> Unit,
         onPendingDownload: (PendingDownloadRequest) -> Unit,
         onScrollChanged: (deltaY: Int, scrollY: Int) -> Unit,
         onLongPressContext: (WebDialogRequest.LinkContextMenu) -> Unit
     ): WebView {
-        val webView = WebView(context).apply {
+        val webView = BackgroundCapableWebView(
+            context = context,
+            allowBackgroundPlayback = { preferencesProvider().backgroundMediaPlayback }
+        ).apply {
             layoutParams = ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT
@@ -93,6 +113,10 @@ object WebViewFactory {
         configureSettings(webView, desktopMode, prefs, isPrivate)
 
         webView.addJavascriptInterface(BlobDownloadBridge(downloadEngine), "RacikodeBlobBridge")
+        webView.addJavascriptInterface(
+            MediaPlaybackBridge(tabId, onMediaStateChanged),
+            "RacikodeMediaBridge"
+        )
         webView.webViewClient = webViewClient
         webView.webChromeClient = webChromeClient
 
@@ -100,7 +124,8 @@ object WebViewFactory {
             runCatching {
                 val baseScript = WebScripts.buildDocumentStartScript(
                     enableShields = prefs.shieldsEnabled,
-                    enableAntiFingerprint = prefs.shieldsEnabled && prefs.antiFingerprinting
+                    enableAntiFingerprint = prefs.shieldsEnabled && prefs.antiFingerprinting,
+                    enableBackgroundMedia = prefs.backgroundMediaPlayback
                 )
                 WebViewCompat.addDocumentStartJavaScript(webView, baseScript, setOf("*"))
             }

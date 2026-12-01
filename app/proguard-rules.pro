@@ -6,6 +6,10 @@
 -keepclassmembers class com.racikode.browser.browser.BlobDownloadBridge {
     public *;
 }
+-keep class com.racikode.browser.browser.MediaPlaybackBridge { *; }
+-keepclassmembers class com.racikode.browser.browser.MediaPlaybackBridge {
+    public *;
+}
 
 # OkHttp & Okio
 -dontwarn okhttp3.**

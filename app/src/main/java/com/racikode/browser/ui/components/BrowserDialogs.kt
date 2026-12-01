@@ -287,6 +287,73 @@ fun WebDialogHost(
                 }
             )
         }
+
+        is WebDialogRequest.ExternalAppPrompt -> {
+            val targetLabel = request.appName
+                ?: request.packageName
+                ?: request.targetUrl.substringBefore(':').ifBlank { "Aplikasi Eksternal" }
+
+            AlertDialog(
+                onDismissRequest = onDismiss,
+                containerColor = theme.surface,
+                titleContentColor = theme.onSurface,
+                textContentColor = theme.onSurface,
+                shape = RoundedCornerShape(22.dp),
+                icon = {
+                    Icon(
+                        imageVector = Icons.Rounded.OpenInNew,
+                        contentDescription = null,
+                        tint = theme.primaryAccent
+                    )
+                },
+                title = {
+                    Text("Buka Aplikasi Eksternal?", fontWeight = FontWeight.Bold)
+                },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            text = "${request.sourceDomain} ingin membuka aplikasi \"$targetLabel\".",
+                            fontSize = 14.sp
+                        )
+                        Text(
+                            text = request.targetUrl,
+                            color = theme.onSurfaceMuted,
+                            fontSize = 11.sp,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                },
+                confirmButton = {
+                    Button(
+                        onClick = {
+                            onDismiss()
+                            request.onAllow()
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = theme.primaryAccent)
+                    ) {
+                        Text("Buka Aplikasi")
+                    }
+                },
+                dismissButton = {
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        if (request.onFallback != null) {
+                            TextButton(
+                                onClick = {
+                                    onDismiss()
+                                    request.onFallback.invoke()
+                                }
+                            ) {
+                                Text("Di Browser")
+                            }
+                        }
+                        TextButton(onClick = onDismiss) {
+                            Text("Batal")
+                        }
+                    }
+                }
+            )
+        }
     }
 }
 

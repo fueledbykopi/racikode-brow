@@ -15,7 +15,8 @@ object WebScripts {
      */
     fun buildDocumentStartScript(
         enableShields: Boolean,
-        enableAntiFingerprint: Boolean
+        enableAntiFingerprint: Boolean,
+        enableBackgroundMedia: Boolean = true
     ): String {
         return """
             (function() {
@@ -24,6 +25,7 @@ object WebScripts {
                 ${if (enableShields) ANTI_ADBLOCK_AND_POPUP_GUARD else ""}
                 ${if (enableShields) YOUTUBE_JSON_PRUNER else ""}
                 ${if (enableShields && enableAntiFingerprint) ANTI_FINGERPRINT_SCRIPT else ""}
+                ${if (enableBackgroundMedia) BACKGROUND_MEDIA_SCRIPT else ""}
                 $BLOB_INTERCEPT_SCRIPT
               }
             })();
@@ -32,7 +34,7 @@ object WebScripts {
 
     /**
      * Runs on onPageStarted / onPageCommitVisible / onPageFinished with host-specific cosmetic CSS,
-     * dynamic DOM ad sweeper, YouTube player ad skipper, and Force Dark Mode.
+     * dynamic DOM ad sweeper, YouTube player ad skipper, background media hook, and Force Dark Mode.
      */
     fun buildPageShieldsScript(
         cosmeticCss: String,
@@ -40,7 +42,8 @@ object WebScripts {
         enableAntiAdblock: Boolean,
         enableAntiFingerprint: Boolean,
         enableYoutubeAdSkip: Boolean,
-        forceDarkWeb: Boolean
+        forceDarkWeb: Boolean,
+        enableBackgroundMedia: Boolean = true
     ): String {
         val escapedCss = cosmeticCss
             .replace("\\", "\\\\")
@@ -50,10 +53,12 @@ object WebScripts {
         return """
             (function() {
               ${if (enableAntiAdblock) ANTI_ADBLOCK_AND_POPUP_GUARD else ""}
+              ${if (enableAntiAdblock) YOUTUBE_JSON_PRUNER else ""}
               ${if (enableAntiFingerprint) ANTI_FINGERPRINT_SCRIPT else ""}
               ${if (enableCosmetic && escapedCss.isNotEmpty()) buildCosmeticInjector(escapedCss) else ""}
               ${if (enableCosmetic) DOM_AD_SWEEPER_SCRIPT else ""}
               ${if (enableYoutubeAdSkip) YOUTUBE_AD_SKIP_SCRIPT else ""}
+              ${if (enableBackgroundMedia) BACKGROUND_MEDIA_SCRIPT else ""}
               ${buildForceDarkScript(forceDarkWeb)}
               $BLOB_INTERCEPT_SCRIPT
             })();
@@ -224,12 +229,19 @@ object WebScripts {
           if (!window.__bgAntiAdblock) {
             window.__bgAntiAdblock = true;
             Object.defineProperty(window, 'canRunAds', { get: () => true, set: () => {}, configurable: true });
+            Object.defineProperty(window, 'showAds', { get: () => true, set: () => {}, configurable: true });
             Object.defineProperty(window, 'isAdBlockActive', { get: () => false, set: () => {}, configurable: true });
             Object.defineProperty(window, 'adBlockEnabled', { get: () => false, set: () => {}, configurable: true });
             Object.defineProperty(window, 'adblock', { get: () => false, set: () => {}, configurable: true });
+            Object.defineProperty(window, 'adsBlocked', { get: () => false, set: () => {}, configurable: true });
+            Object.defineProperty(window, 'hasAdBlock', { get: () => false, set: () => {}, configurable: true });
+            const noopDetector = { onDetected: () => noopDetector, onNotDetected: (fn) => { try { if (fn) fn(); } catch(_){} return noopDetector; }, on: () => noopDetector, check: () => false };
+            window.fuckAdBlock = window.fuckAdBlock || noopDetector;
+            window.blockAdBlock = window.blockAdBlock || noopDetector;
+            window.sniffAdBlock = window.sniffAdBlock || noopDetector;
             window.google_ad_status = 1;
             window.adsbygoogle = window.adsbygoogle || { loaded: true, push: function() {} };
-            const badPopupRe = /(popads|popcash|propeller|adsterra|clickadu|monetag|exoclick|hilltopads|admaven|onclick|juicyads|trafficjunky|effectivegatecpm|highperformanceformat|profitablecpmrate)/i;
+            const badPopupRe = /(popads|popcash|propeller|adsterra|clickadu|monetag|exoclick|exdynsrv|hilltopads|admaven|onclick|onclkds|juicyads|trafficjunky|effectivegatecpm|highperformanceformat|profitablecpmrate|adcash|bidgear|adskeeper|plugrush|evadav|notix|propush|galaksion)/i;
             const origOpen = window.open;
             window.open = function(url, name, specs) {
               if (!url || url === 'about:blank' || (typeof url === 'string' && badPopupRe.test(url))) {
@@ -237,13 +249,21 @@ object WebScripts {
               }
               return origOpen ? origOpen.apply(window, arguments) : null;
             };
+            if (navigator.sendBeacon) {
+              const origBeacon = navigator.sendBeacon.bind(navigator);
+              const beaconBlockRe = /(doubleclick|googlesyndication|google-analytics|analytics|pagead|ptracking|log_event|fbevents|taboola|outbrain|mgid|hotjar|clarity\.ms|scorecardresearch|quantserve|mixpanel|amplitude|adsterra|propeller)/i;
+              navigator.sendBeacon = function(url, data) {
+                if (typeof url === 'string' && beaconBlockRe.test(url)) return true;
+                return origBeacon(url, data);
+              };
+            }
           }
         } catch (_) {}
     """
 
     /**
-     * Strips adPlacements / playerAds / adSlots directly out of YouTube JSON responses
-     * before the HTML5 player initializes (Brave / uBlock Origin technique).
+     * Strips adPlacements / playerAds / adSlots / promoted feed renderers directly out of
+     * YouTube initial page globals, JSON.parse, fetch, and XHR responses before the player initializes.
      */
     private const val YOUTUBE_JSON_PRUNER = """
         try {
@@ -255,25 +275,48 @@ object WebScripts {
               if (obj.playerAds) obj.playerAds = [];
               if (obj.adSlots) obj.adSlots = [];
               if (obj.adBreakHeartbeatParams) delete obj.adBreakHeartbeatParams;
+              if (obj.adBreakParams) delete obj.adBreakParams;
+              if (obj.playbackTracking) {
+                delete obj.playbackTracking.ptrackingUrl;
+                delete obj.playbackTracking.atrUrl;
+              }
+              if (obj.playerResponse && typeof obj.playerResponse === 'object') {
+                pruneObj(obj.playerResponse);
+              }
               return obj;
             };
+            const trapGlobal = (prop) => {
+              try {
+                let val = window[prop];
+                if (val && typeof val === 'object') pruneObj(val);
+                Object.defineProperty(window, prop, {
+                  configurable: true,
+                  get: () => val,
+                  set: (v) => { val = (v && typeof v === 'object') ? pruneObj(v) : v; }
+                });
+              } catch (_) {}
+            };
+            trapGlobal('ytInitialPlayerResponse');
+            trapGlobal('ytInitialData');
+
             const origParse = JSON.parse;
             JSON.parse = function(text, reviver) {
               const res = origParse.call(this, text, reviver);
-              if (res && typeof res === 'object' && (res.adPlacements || res.playerAds || res.adSlots)) {
+              if (res && typeof res === 'object' && (res.adPlacements || res.playerAds || res.adSlots || res.playerResponse)) {
                 return pruneObj(res);
               }
               return res;
             };
+            const ytAdUrlRe = /(\/pagead\/|\/ptracking|\/pcs\/activeview|\/api\/stats\/ads|\/get_midroll_|youtubei\/v1\/log_event|youtubei\/v1\/ad_|adformat=)/i;
             const origFetch = window.fetch;
             if (origFetch) {
               window.fetch = async function() {
                 const url = typeof arguments[0] === 'string' ? arguments[0] : (arguments[0] && arguments[0].url) || '';
-                if (/(\/pagead\/|\/ptracking|\/api\/stats\/ads|\/get_midroll_|youtubei\/v1\/log_event)/i.test(url)) {
+                if (ytAdUrlRe.test(url)) {
                   return new Response('', { status: 204 });
                 }
                 const resp = await origFetch.apply(this, arguments);
-                if (url.includes('/youtubei/v1/player') || url.includes('/youtubei/v1/next')) {
+                if (url.includes('/youtubei/v1/player') || url.includes('/youtubei/v1/next') || url.includes('/youtubei/v1/browse')) {
                   try {
                     const clone = resp.clone();
                     const data = await clone.json();
@@ -288,6 +331,19 @@ object WebScripts {
                 return resp;
               };
             }
+            const origXhrOpen = XMLHttpRequest.prototype.open;
+            XMLHttpRequest.prototype.open = function(method, url) {
+              this.__bgUrl = typeof url === 'string' ? url : '';
+              return origXhrOpen.apply(this, arguments);
+            };
+            const origXhrSend = XMLHttpRequest.prototype.send;
+            XMLHttpRequest.prototype.send = function() {
+              if (this.__bgUrl && ytAdUrlRe.test(this.__bgUrl)) {
+                try { this.abort(); } catch (_) {}
+                return;
+              }
+              return origXhrSend.apply(this, arguments);
+            };
           }
         } catch (_) {}
     """
@@ -296,27 +352,30 @@ object WebScripts {
         try {
           if (!window.__bgDomSweeper) {
             window.__bgDomSweeper = true;
-            const adSrcRe = /(doubleclick|googlesyndication|adnxs|taboola|outbrain|mgid|adsterra|propeller|exoclick|popads|popcash|a-ads|hilltopads|clickadu|monetag|dable\.io|innity|adbro\.me|revcontent)/i;
+            const adSrcRe = /(doubleclick|googlesyndication|adnxs|taboola|outbrain|mgid|adsterra|propeller|exoclick|exdynsrv|popads|popcash|a-ads|hilltopads|clickadu|monetag|dable\.io|innity|adbro\.me|revcontent|adskeeper|bidgear|criteo|pubmatic|rubiconproject|openx)/i;
             const sweepAds = () => {
-              // Remove ad iframes & ins.adsbygoogle directly from DOM
-              document.querySelectorAll('iframe, ins.adsbygoogle, amp-ad, amp-sticky-ad').forEach(el => {
+              document.querySelectorAll('iframe, ins.adsbygoogle, amp-ad, amp-sticky-ad, [id^="div-gpt-ad"], [data-google-query-id], [data-ad-slot], .sticky-ad, .sticky-ads, .floating-ad, .floating-ads, .iklan-sticky, .iklan-floating').forEach(el => {
                 const src = (el.getAttribute('src') || el.getAttribute('data-src') || '').toLowerCase();
                 const id = (el.id || '').toLowerCase();
-                if (el.tagName === 'INS' || el.tagName.startsWith('AMP-') || adSrcRe.test(src) || id.startsWith('google_ads') || id.startsWith('aswift_')) {
+                if (el.tagName !== 'IFRAME' || adSrcRe.test(src) || id.startsWith('google_ads') || id.startsWith('aswift_')) {
                   el.remove();
                 }
               });
-              // Remove invisible full-screen click-hijack popunder overlays (empty fixed high-z overlays)
-              document.querySelectorAll('body > div, body > a').forEach(el => {
+              // Remove invisible full-screen click-hijack popunder overlays & adblock scroll locks
+              document.querySelectorAll('body > div, body > a, body > section').forEach(el => {
                 try {
                   const st = getComputedStyle(el);
                   const z = parseInt(st.zIndex, 10);
-                  if (st.position === 'fixed' && z > 99999) {
+                  if (st.position === 'fixed' && z > 9999) {
                     const rect = el.getBoundingClientRect();
-                    const coversScreen = rect.width >= window.innerWidth * 0.85 && rect.height >= window.innerHeight * 0.85;
-                    const textLen = (el.innerText || '').trim().length;
-                    if (coversScreen && textLen === 0 && !el.querySelector('video, input, button, form')) {
+                    const coversScreen = rect.width >= window.innerWidth * 0.82 && rect.height >= window.innerHeight * 0.82;
+                    const txt = (el.innerText || '').trim();
+                    if (coversScreen && txt.length === 0 && !el.querySelector('video, input, button, form')) {
                       el.remove();
+                    } else if (coversScreen && /(disable adblock|turn off adblock|matikan adblock|nonaktifkan adblock|adblocker detected)/i.test(txt)) {
+                      el.remove();
+                      document.documentElement.style.setProperty('overflow', 'auto', 'important');
+                      if (document.body) document.body.style.setProperty('overflow', 'auto', 'important');
                     }
                   }
                 } catch (_) {}
@@ -329,7 +388,7 @@ object WebScripts {
               const obs = new MutationObserver(() => {
                 if (scheduled) return;
                 scheduled = true;
-                setTimeout(() => { scheduled = false; sweepAds(); }, 350);
+                setTimeout(() => { scheduled = false; sweepAds(); }, 300);
               });
               obs.observe(document.body, { childList: true, subtree: true });
             };
@@ -369,25 +428,130 @@ object WebScripts {
         try {
           if (location.hostname.includes('youtube.com') && !window.__bgYtSkip) {
             window.__bgYtSkip = true;
+            let wasAd = false;
             const skipYtAds = () => {
               const player = document.querySelector('.html5-video-player');
               const video = document.querySelector('video.html5-main-video, video');
-              if (player && player.classList.contains('ad-showing') && video) {
+              const adShowing = !!(player && (player.classList.contains('ad-showing') || player.classList.contains('ad-interrupting')));
+              if (adShowing && video) {
+                wasAd = true;
                 if (isFinite(video.duration) && video.duration > 0) {
                   video.currentTime = video.duration;
                 }
                 video.muted = true;
                 video.playbackRate = 16;
+              } else if (wasAd && video) {
+                wasAd = false;
+                if (video.playbackRate > 4) video.playbackRate = 1;
+                if (video.muted) video.muted = false;
               }
-              document.querySelectorAll('.ytp-ad-skip-button, .ytp-ad-skip-button-modern, .ytp-skip-ad-button, button[aria-label*="Skip"], .ytp-ad-overlay-close-button')
+              document.querySelectorAll('.ytp-ad-skip-button, .ytp-ad-skip-button-modern, .ytp-skip-ad-button, .ytp-ad-skip-button-slot button, button[aria-label*="Skip"], .ytp-ad-overlay-close-button')
                 .forEach(btn => btn.click());
-              document.querySelectorAll('ytm-promoted-sparkles-web-renderer, ytm-promoted-video-renderer, ytd-ad-slot-renderer, ad-slot-renderer, .ytp-ad-overlay-container')
+              // Dismiss YouTube anti-adblock enforcement dialogs if they appear
+              document.querySelectorAll('ytd-enforcement-message-view-model, tp-yt-paper-dialog').forEach(dlg => {
+                const txt = (dlg.innerText || '').toLowerCase();
+                if (txt.includes('ad blocker') || txt.includes('pemblokir iklan')) {
+                  dlg.remove();
+                  if (video && video.paused) video.play().catch(() => {});
+                }
+              });
+              document.querySelectorAll('ytm-promoted-sparkles-web-renderer, ytm-promoted-video-renderer, ytd-ad-slot-renderer, ad-slot-renderer, .ytp-ad-overlay-container, ytm-companion-slot, ytd-banner-promo-renderer, ytm-statement-banner-renderer, ytm-mealbar-promo-renderer')
                 .forEach(el => { el.style.display = 'none'; });
             };
             skipYtAds();
-            setInterval(skipYtAds, 350);
+            setInterval(skipYtAds, 280);
           }
         } catch (_) {}
+    """
+
+    /**
+     * Enables seamless YouTube & HTML5 media playback in the background (screen off or switched app):
+     * - Spoofs Page Visibility API so YouTube never auto-pauses on tab/app hide
+     * - Reports playing/paused media metadata to Kotlin MediaPlaybackService via RacikodeMediaBridge
+     */
+    const val BACKGROUND_MEDIA_SCRIPT = """
+        try {
+          if (!window.__bgMediaAlive) {
+            window.__bgMediaAlive = true;
+            const spoofProp = (obj, prop, val) => {
+              try {
+                Object.defineProperty(obj, prop, { get: () => val, configurable: true });
+              } catch (_) {}
+            };
+            spoofProp(document, 'hidden', false);
+            spoofProp(document, 'webkitHidden', false);
+            spoofProp(document, 'visibilityState', 'visible');
+            spoofProp(document, 'webkitVisibilityState', 'visible');
+
+            const blockedEvents = new Set(['visibilitychange', 'webkitvisibilitychange', 'pagehide', 'freeze']);
+            const origDocAdd = Document.prototype.addEventListener;
+            Document.prototype.addEventListener = function(type, listener, options) {
+              if (typeof type === 'string' && blockedEvents.has(type.toLowerCase())) return;
+              return origDocAdd.call(this, type, listener, options);
+            };
+            const origWinAdd = Window.prototype.addEventListener;
+            Window.prototype.addEventListener = function(type, listener, options) {
+              if (typeof type === 'string' && blockedEvents.has(type.toLowerCase())) return;
+              return origWinAdd.call(this, type, listener, options);
+            };
+
+            const notifyMediaState = (isPlaying) => {
+              try {
+                if (!window.RacikodeMediaBridge) return;
+                const title = (navigator.mediaSession && navigator.mediaSession.metadata && navigator.mediaSession.metadata.title)
+                  || document.title || location.hostname;
+                const artist = (navigator.mediaSession && navigator.mediaSession.metadata && navigator.mediaSession.metadata.artist)
+                  || location.hostname;
+                window.RacikodeMediaBridge.onMediaStateChanged(!!isPlaying, String(title), String(artist));
+              } catch (_) {}
+            };
+
+            const hookMediaEl = (el) => {
+              if (!el || el.__bgMediaHooked) return;
+              el.__bgMediaHooked = true;
+              el.addEventListener('play', () => notifyMediaState(true));
+              el.addEventListener('playing', () => notifyMediaState(true));
+              el.addEventListener('pause', () => notifyMediaState(false));
+              el.addEventListener('ended', () => notifyMediaState(false));
+              if (!el.paused && !el.ended) notifyMediaState(true);
+            };
+
+            const scanMedia = () => {
+              document.querySelectorAll('video, audio').forEach(hookMediaEl);
+            };
+            scanMedia();
+            const startObs = () => {
+              if (!document.body) return;
+              const obs = new MutationObserver(scanMedia);
+              obs.observe(document.body, { childList: true, subtree: true });
+            };
+            if (document.body) startObs();
+            else document.addEventListener('DOMContentLoaded', startObs, { once: true });
+          }
+        } catch (_) {}
+    """
+
+    const val MEDIA_PLAY_PAUSE_TOGGLE_JS = """
+        (function() {
+          const media = Array.from(document.querySelectorAll('video, audio'));
+          const playing = media.find(m => !m.paused && !m.ended);
+          if (playing) {
+            playing.pause();
+            return 'paused';
+          }
+          const first = media.find(m => m.readyState > 0) || media[0];
+          if (first) {
+            first.play().catch(() => {});
+            return 'playing';
+          }
+          return 'none';
+        })();
+    """
+
+    const val MEDIA_PAUSE_ALL_JS = """
+        (function() {
+          document.querySelectorAll('video, audio').forEach(m => { try { m.pause(); } catch(_){} });
+        })();
     """
 
     const val BLOB_INTERCEPT_SCRIPT = """

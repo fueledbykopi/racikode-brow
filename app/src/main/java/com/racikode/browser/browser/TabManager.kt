@@ -4,6 +4,8 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.net.Uri
+import android.os.Handler
+import android.os.Looper
 import android.view.View
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
@@ -31,6 +33,22 @@ class TabManager(
 ) {
     private val webViews = ConcurrentHashMap<String, WebView>()
     private val webClients = ConcurrentHashMap<String, RacikodeWebViewClient>()
+    private val mainHandler = Handler(Looper.getMainLooper())
+
+    @Volatile
+    private var lastNormalGroupId: String = TabGroup.DEFAULT_GROUP_ID
+
+    @Volatile
+    private var activeMediaTabId: String? = null
+
+    @Volatile
+    private var activeMediaPlaying: Boolean = false
+
+    @Volatile
+    private var activeMediaTitle: String = ""
+
+    @Volatile
+    private var activeMediaArtist: String = ""
 
     private val _tabs = MutableStateFlow<List<BrowserTab>>(emptyList())
     val tabs: StateFlow<List<BrowserTab>> = _tabs.asStateFlow()
@@ -104,6 +122,9 @@ class TabManager(
     fun switchToGroup(groupId: String) {
         val targetGroup = tabGroups.value.firstOrNull { it.id == groupId } ?: TabGroup.DefaultGroup
         captureThumbnailForActiveTab()
+        if (!targetGroup.isPrivate) {
+            lastNormalGroupId = targetGroup.id
+        }
         _activeGroupId.value = targetGroup.id
         val matching = tabsForGroup(targetGroup.id)
         if (matching.isEmpty()) {
@@ -115,6 +136,65 @@ class TabManager(
         }
         _isBarCollapsed.value = false
         closeFindInPage()
+    }
+
+    /**
+     * One-tap instant switch between Normal browsing (restoring last normal Tab Group) and Private browsing.
+     */
+    fun togglePrivateMode() {
+        val currentlyPrivate = _activeGroupId.value == TabGroup.PRIVATE_GROUP_ID
+        if (currentlyPrivate) {
+            val validNormal = tabGroups.value.firstOrNull { it.id == lastNormalGroupId && !it.isPrivate }?.id
+                ?: TabGroup.DEFAULT_GROUP_ID
+            switchToGroup(validNormal)
+        } else {
+            lastNormalGroupId = _activeGroupId.value
+            switchToGroup(TabGroup.PRIVATE_GROUP_ID)
+        }
+    }
+
+    /**
+     * Merges two tabs (via drag-and-drop in Tab Overview) into a newly created Tab Group,
+     * or adds the dragged tab into the target tab's existing custom Tab Group.
+     */
+    fun mergeTabsIntoGroup(sourceTabId: String, targetTabId: String): TabGroup? {
+        if (sourceTabId == targetTabId) return null
+        val source = _tabs.value.firstOrNull { it.id == sourceTabId } ?: return null
+        val target = _tabs.value.firstOrNull { it.id == targetTabId } ?: return null
+        if (source.isPrivate || target.isPrivate) return null
+
+        // If target already belongs to a custom group, move source into it
+        if (target.groupId != TabGroup.DEFAULT_GROUP_ID && target.groupId != TabGroup.PRIVATE_GROUP_ID) {
+            moveTabToGroup(sourceTabId, target.groupId)
+            return tabGroups.value.firstOrNull { it.id == target.groupId }
+        }
+
+        val customCount = tabGroups.value.count { !it.isPrivate && !it.isDefault }
+        val colorHex = TabGroup.PaletteColors[customCount % TabGroup.PaletteColors.size]
+        val defaultName = buildString {
+            val host = UrlUtils.extractDomain(target.url)
+                .substringBefore('.')
+                .replaceFirstChar { it.uppercaseChar() }
+            if (host.isNotBlank() && host.length <= 14) {
+                append(host)
+                append(" Group")
+            } else {
+                append("Group ${customCount + 1}")
+            }
+        }
+        val created = database.createTabGroup(defaultName, colorHex)
+        _tabs.update { list ->
+            list.map { tab ->
+                if (tab.id == sourceTabId || tab.id == targetTabId) {
+                    tab.copy(groupId = created.id, isPrivate = false, isPinned = false)
+                } else tab
+            }
+        }
+        lastNormalGroupId = created.id
+        _activeGroupId.value = created.id
+        _activeTabId.value = sourceTabId
+        persistTabs()
+        return created
     }
 
     fun cycleGroup(delta: Int) {
@@ -429,6 +509,94 @@ class TabManager(
         webViews[tab.id]?.settings?.textZoom = next
     }
 
+    fun onMediaStateReported(tabId: String, isPlaying: Boolean, title: String, artist: String) {
+        if (isPlaying) {
+            activeMediaTabId = tabId
+            activeMediaPlaying = true
+            val fallbackTitle = _tabs.value.firstOrNull { it.id == tabId }?.title.orEmpty()
+            activeMediaTitle = title.ifBlank { fallbackTitle.ifBlank { "BrowserGuweh Media" } }
+            activeMediaArtist = artist.ifBlank { "Playing in background" }
+            if (preferences.state.value.backgroundMediaPlayback) {
+                MediaPlaybackService.updatePlayback(
+                    context = context,
+                    title = activeMediaTitle,
+                    artist = activeMediaArtist,
+                    isPlaying = true
+                )
+            }
+        } else if (activeMediaTabId == tabId) {
+            activeMediaPlaying = false
+            if (preferences.state.value.backgroundMediaPlayback) {
+                MediaPlaybackService.updatePlayback(
+                    context = context,
+                    title = activeMediaTitle.ifBlank { "BrowserGuweh Media" },
+                    artist = "Paused",
+                    isPlaying = false
+                )
+            } else {
+                MediaPlaybackService.stop(context)
+            }
+        }
+    }
+
+    fun toggleBackgroundMediaPlayPause() {
+        val targetId = activeMediaTabId ?: _activeTabId.value ?: return
+        mainHandler.post {
+            webViews[targetId]?.evaluateJavascript(WebScripts.MEDIA_PLAY_PAUSE_TOGGLE_JS, null)
+        }
+    }
+
+    fun stopBackgroundMedia() {
+        val targetId = activeMediaTabId
+        activeMediaPlaying = false
+        activeMediaTabId = null
+        mainHandler.post {
+            if (targetId != null) {
+                webViews[targetId]?.evaluateJavascript(WebScripts.MEDIA_PAUSE_ALL_JS, null)
+            } else {
+                webViews.values.forEach { it.evaluateJavascript(WebScripts.MEDIA_PAUSE_ALL_JS, null) }
+            }
+        }
+        MediaPlaybackService.stop(context)
+    }
+
+    fun onAppBackgrounded() {
+        val prefs = preferences.state.value
+        if (!prefs.backgroundMediaPlayback) {
+            webViews.values.forEach { it.onPause() }
+            MediaPlaybackService.stop(context)
+            return
+        }
+        // Keep active YouTube / media playback alive with Foreground Service
+        val mediaTab = activeMediaTabId?.let { id -> _tabs.value.firstOrNull { it.id == id } }
+            ?: activeTab?.takeIf {
+                !it.isStartPage && (
+                    it.url.contains("youtube.com", ignoreCase = true) ||
+                        it.url.contains("youtu.be", ignoreCase = true) ||
+                        it.url.contains("spotify.com", ignoreCase = true) ||
+                        it.url.contains("soundcloud.com", ignoreCase = true)
+                    )
+            }
+        if (activeMediaPlaying || mediaTab != null) {
+            val tab = mediaTab ?: activeTab
+            val title = activeMediaTitle.ifBlank { tab?.title ?: "BrowserGuweh Media" }
+            val artist = activeMediaArtist.ifBlank { UrlUtils.formatDisplayHost(tab?.url) }
+            MediaPlaybackService.updatePlayback(
+                context = context,
+                title = title,
+                artist = artist,
+                isPlaying = true
+            )
+        }
+    }
+
+    fun onAppForegrounded() {
+        webViews.values.forEach { it.onResume() }
+        if (!activeMediaPlaying) {
+            MediaPlaybackService.stop(context)
+        }
+    }
+
     fun applyPreferencesToActiveWebViews() {
         val prefs = preferences.state.value
         WebViewFactory.syncYoutubeDarkCookie(prefs.forceDarkWeb)
@@ -438,8 +606,14 @@ class TabManager(
                 WebViewFactory.configureSettings(wv, tab.isDesktopMode, prefs, tab.isPrivate)
                 if (!tab.isStartPage) {
                     wv.evaluateJavascript(forceDarkJs, null)
+                    if (prefs.backgroundMediaPlayback) {
+                        wv.evaluateJavascript(WebScripts.BACKGROUND_MEDIA_SCRIPT, null)
+                    }
                 }
             }
+        }
+        if (!prefs.backgroundMediaPlayback) {
+            MediaPlaybackService.stop(context)
         }
     }
 
@@ -523,6 +697,9 @@ class TabManager(
             },
             onSslErrorDialog = { warning ->
                 _activeDialog.value = warning
+            },
+            onExternalAppDialog = { prompt ->
+                _activeDialog.value = prompt
             }
         )
         webClients[tabId] = client
@@ -530,6 +707,7 @@ class TabManager(
         val chrome = RacikodeWebChromeClient(
             tabId = tabId,
             adBlockEngine = adBlockEngine,
+            preferencesProvider = { preferences.state.value },
             currentUrlProvider = { client.currentPageUrl },
             onProgressChangedCallback = { progress ->
                 updateTab(tabId) {
@@ -548,6 +726,9 @@ class TabManager(
             onOpenNewTabUrl = { newUrl ->
                 createTab(groupId = tab.groupId, isPrivate = tab.isPrivate, initialUrl = newUrl, select = true)
             },
+            onExternalAppUrl = { extUrl ->
+                client.handleExternalAppUrl(webViews[tabId], extUrl)
+            },
             onShowCustomViewCallback = { view, callback ->
                 onShowFullscreenView?.invoke(view, callback)
             },
@@ -564,12 +745,17 @@ class TabManager(
 
         val wv = WebViewFactory.createWebView(
             context = context,
+            tabId = tabId,
             isPrivate = tab.isPrivate,
             desktopMode = tab.isDesktopMode,
             prefs = preferences.state.value,
+            preferencesProvider = { preferences.state.value },
             downloadEngine = downloadEngine,
             webViewClient = client,
             webChromeClient = chrome,
+            onMediaStateChanged = { id, playing, title, artist ->
+                onMediaStateReported(id, playing, title, artist)
+            },
             onPendingDownload = { req ->
                 if (preferences.state.value.askBeforeDownload) {
                     _pendingDownload.value = req
@@ -650,6 +836,11 @@ class TabManager(
     }
 
     private fun destroyWebView(tabId: String) {
+        if (activeMediaTabId == tabId) {
+            activeMediaTabId = null
+            activeMediaPlaying = false
+            MediaPlaybackService.stop(context)
+        }
         webClients.remove(tabId)
         webViews.remove(tabId)?.let { wv ->
             wv.stopLoading()

@@ -2,6 +2,8 @@ package com.racikode.browser.browser
 
 import android.graphics.Bitmap
 import android.net.Uri
+import android.os.Handler
+import android.os.Looper
 import android.os.Message
 import android.view.View
 import android.webkit.GeolocationPermissions
@@ -12,20 +14,25 @@ import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebView
 import com.racikode.browser.adblock.AdBlockEngine
+import com.racikode.browser.data.BrowserPreferences
 
 class RacikodeWebChromeClient(
     private val tabId: String,
     private val adBlockEngine: AdBlockEngine,
+    private val preferencesProvider: () -> BrowserPreferences,
     private val currentUrlProvider: () -> String,
     private val onProgressChangedCallback: (Int) -> Unit,
     private val onTitleChangedCallback: (String) -> Unit,
     private val onFaviconChangedCallback: (Bitmap?) -> Unit,
     private val onOpenNewTabUrl: (String) -> Unit,
+    private val onExternalAppUrl: (String) -> Unit,
     private val onShowCustomViewCallback: (View, CustomViewCallback) -> Unit,
     private val onHideCustomViewCallback: () -> Unit,
     private val onShowFileChooserCallback: (ValueCallback<Array<Uri>>, FileChooserParams) -> Boolean,
     private val onDialogRequest: (WebDialogRequest) -> Unit
 ) : WebChromeClient() {
+
+    private val mainHandler = Handler(Looper.getMainLooper())
 
     override fun onProgressChanged(view: WebView?, newProgress: Int) {
         onProgressChangedCallback(newProgress)
@@ -68,8 +75,11 @@ class RacikodeWebChromeClient(
         transportWebView.webViewClient = object : android.webkit.WebViewClient() {
             override fun shouldOverrideUrlLoading(v: WebView, req: android.webkit.WebResourceRequest): Boolean {
                 val url = req.url.toString()
+                val lower = url.lowercase()
                 if (adBlockEngine.isPopupOrAdRedirect(url, currentUrlProvider())) {
                     adBlockEngine.recordBlocked(tabId, url, currentUrlProvider(), "Ad Popup Blocked")
+                } else if (!lower.startsWith("http://") && !lower.startsWith("https://") && !lower.startsWith("about:")) {
+                    onExternalAppUrl(url)
                 } else {
                     onOpenNewTabUrl(url)
                 }
@@ -105,10 +115,38 @@ class RacikodeWebChromeClient(
     override fun onPermissionRequest(request: PermissionRequest?) {
         if (request == null) return
         val origin = request.origin?.toString().orEmpty()
+        val resources = request.resources.toList()
+        val prefs = preferencesProvider()
+
+        // Widevine DRM (Encrypted Media Extensions): grant RESOURCE_PROTECTED_MEDIA_ID seamlessly on HTTPS when enabled
+        val isPureProtectedMedia = resources.isNotEmpty() &&
+            resources.all { it == PermissionRequest.RESOURCE_PROTECTED_MEDIA_ID }
+        if (isPureProtectedMedia) {
+            mainHandler.post {
+                if (prefs.widevineDrmEnabled && origin.startsWith("https://", ignoreCase = true)) {
+                    runCatching { request.grant(request.resources) }
+                } else {
+                    runCatching { request.deny() }
+                }
+            }
+            return
+        }
+
+        // If Widevine DRM is disabled, filter out protected media from mixed requests
+        val filtered = if (!prefs.widevineDrmEnabled) {
+            resources.filterNot { it == PermissionRequest.RESOURCE_PROTECTED_MEDIA_ID }
+        } else {
+            resources
+        }
+        if (filtered.isEmpty()) {
+            mainHandler.post { runCatching { request.deny() } }
+            return
+        }
+
         onDialogRequest(
             WebDialogRequest.WebPermission(
                 origin = origin,
-                resources = request.resources.toList(),
+                resources = filtered,
                 request = request
             )
         )

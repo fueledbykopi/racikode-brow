@@ -116,6 +116,16 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onStart() {
+        super.onStart()
+        app.tabManager.onAppForegrounded()
+    }
+
+    override fun onStop() {
+        super.onStop()
+        app.tabManager.onAppBackgrounded()
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)

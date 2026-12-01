@@ -19,10 +19,13 @@ import androidx.compose.material.icons.rounded.DesktopWindows
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.FindInPage
 import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.NightlightRound
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.PhoneAndroid
+import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material.icons.rounded.ZoomIn
 import androidx.compose.material.icons.rounded.ZoomOut
@@ -50,8 +53,9 @@ import com.racikode.browser.ui.theme.LocalBrowserTheme
 fun PageMenuSheet(
     tab: BrowserTab,
     isBookmarked: Boolean,
+    eyeCareEnabled: Boolean,
     onNewTab: () -> Unit,
-    onNewPrivateTab: () -> Unit,
+    onTogglePrivateMode: () -> Unit,
     onStartPage: () -> Unit,
     onToggleReaderMode: () -> Unit,
     onToggleDesktopMode: () -> Unit,
@@ -59,6 +63,8 @@ fun PageMenuSheet(
     onAdjustZoom: (Int) -> Unit,
     onToggleBookmark: () -> Unit,
     onSharePage: () -> Unit,
+    onOpenEyeCare: () -> Unit,
+    onOpenToolbarCustomization: () -> Unit,
     onOpenThemes: () -> Unit,
     onOpenDownloads: () -> Unit,
     onOpenSettings: () -> Unit,
@@ -92,10 +98,11 @@ fun PageMenuSheet(
                     onClick = { onNewTab(); onDismiss() }
                 )
                 QuickTile(
-                    icon = Icons.Rounded.VisibilityOff,
-                    label = "Private",
+                    icon = if (tab.isPrivate) Icons.Rounded.Public else Icons.Rounded.VisibilityOff,
+                    label = if (tab.isPrivate) "Normal" else "Private",
+                    active = tab.isPrivate,
                     modifier = Modifier.weight(1f),
-                    onClick = { onNewPrivateTab(); onDismiss() }
+                    onClick = { onTogglePrivateMode(); onDismiss() }
                 )
                 QuickTile(
                     icon = if (isBookmarked) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder,
@@ -180,6 +187,17 @@ fun PageMenuSheet(
                             onClick = { onStartPage(); onDismiss() }
                         )
                     }
+                    MenuActionRow(
+                        icon = Icons.Rounded.NightlightRound,
+                        title = if (eyeCareEnabled) "Eye Care & Dimmer (Active)" else "Eye Care & Dimmer",
+                        accent = eyeCareEnabled,
+                        onClick = { onDismiss(); onOpenEyeCare() }
+                    )
+                    MenuActionRow(
+                        icon = Icons.Rounded.Tune,
+                        title = "Customize Toolbar Icons",
+                        onClick = { onDismiss(); onOpenToolbarCustomization() }
+                    )
                     MenuActionRow(
                         icon = Icons.Rounded.Palette,
                         title = "Themes (GTA 6, Cyberpunk, Retro, AMOLED...)",

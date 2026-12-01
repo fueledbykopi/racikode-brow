@@ -21,6 +21,7 @@ class AdBlockEngineTest {
                 "||google-analytics.com^",
                 "@@||fonts.googleapis.com^",
                 "/prebid.js\$third-party",
+                "/ads/*/banner.js\$script,third-party",
                 "0.0.0.0 taboola.com",
                 "##.adsbygoogle",
                 "youtube.com##ytd-ad-slot-renderer",
@@ -118,5 +119,39 @@ class AdBlockEngineTest {
             resourceType = ResourceType.SCRIPT
         )
         assertFalse(safeCdn.shouldBlock)
+    }
+
+    @Test
+    fun supportsWildcardRulesAndResourceTypeScoping() {
+        val blockedScript = engine.shouldBlock(
+            requestUrl = "https://cdn.thirdparty.net/ads/promo2026/banner.js",
+            pageUrl = "https://news.example.org",
+            resourceType = ResourceType.SCRIPT
+        )
+        assertTrue(blockedScript.shouldBlock)
+
+        val allowedImage = engine.shouldBlock(
+            requestUrl = "https://cdn.thirdparty.net/ads/promo2026/banner.js",
+            pageUrl = "https://news.example.org",
+            resourceType = ResourceType.IMAGE
+        )
+        assertFalse(allowedImage.shouldBlock)
+    }
+
+    @Test
+    fun protectsWidevineDrmAndStreamingHosts() {
+        val widevine = engine.shouldBlock(
+            requestUrl = "https://license.widevine.com/cenc/getlicense",
+            pageUrl = "https://www.netflix.com/watch/123",
+            resourceType = ResourceType.XHR
+        )
+        assertFalse(widevine.shouldBlock)
+
+        val netflixMedia = engine.shouldBlock(
+            requestUrl = "https://ipv4-c001.nflxvideo.net/range/0-100",
+            pageUrl = "https://www.netflix.com/watch/123",
+            resourceType = ResourceType.MEDIA
+        )
+        assertFalse(netflixMedia.shouldBlock)
     }
 }

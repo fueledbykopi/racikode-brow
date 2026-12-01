@@ -61,6 +61,7 @@ import com.racikode.browser.browser.SafariBarLayout
 import com.racikode.browser.browser.TabGroup
 import com.racikode.browser.browser.UrlUtils
 import com.racikode.browser.ui.components.AddBookmarkDialog
+import com.racikode.browser.ui.components.EyeCareOverlay
 import com.racikode.browser.ui.components.SafariAddressBar
 import com.racikode.browser.ui.components.SafariEllipsisMenu
 import com.racikode.browser.ui.components.SafariTopAddressPill
@@ -70,6 +71,7 @@ import com.racikode.browser.ui.components.UrlSearchOverlay
 import com.racikode.browser.ui.components.WebDialogHost
 import com.racikode.browser.ui.sheets.ConfirmDownloadSheet
 import com.racikode.browser.ui.sheets.DownloadManagerSheet
+import com.racikode.browser.ui.sheets.EyeCareSheet
 import com.racikode.browser.ui.sheets.LibrarySheet
 import com.racikode.browser.ui.sheets.MoveTabToGroupDialog
 import com.racikode.browser.ui.sheets.PageMenuSheet
@@ -77,6 +79,7 @@ import com.racikode.browser.ui.sheets.SettingsSheet
 import com.racikode.browser.ui.sheets.ShieldsSheet
 import com.racikode.browser.ui.sheets.TabGroupsSheet
 import com.racikode.browser.ui.sheets.ThemePickerSheet
+import com.racikode.browser.ui.sheets.ToolbarCustomizationSheet
 import com.racikode.browser.ui.theme.LocalBrowserTheme
 import kotlinx.coroutines.launch
 
@@ -133,6 +136,8 @@ fun BrowserScreen(
     var showDownloads by remember(openDownloadsTrigger) { mutableStateOf(openDownloadsTrigger > 0) }
     var showLibrary by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
+    var showEyeCareSheet by remember { mutableStateOf(false) }
+    var showToolbarCustomization by remember { mutableStateOf(false) }
     var showAddFavoriteDialog by remember { mutableStateOf(false) }
     var movingTab by remember { mutableStateOf<BrowserTab?>(null) }
 
@@ -311,14 +316,17 @@ fun BrowserScreen(
             }
         }
 
-        // 3. Authentic iOS 26 Safari Liquid Glass Floating Bottom Bar
+        // 3. Authentic iOS 26 Safari Liquid Glass Floating Bottom Bar (with customizable icons)
         SafariAddressBar(
             layout = prefs.safariBarLayout,
+            toolbarActions = prefs.toolbarActions,
             tab = activeTab,
             activeGroup = activeGroup,
             tabCount = tabsInCurrentGroup.size,
             tabBlockedCount = adBlockStats.tabBlockedCounts[activeTab.id] ?: 0,
             shieldsEnabled = prefs.shieldsEnabled,
+            eyeCareEnabled = prefs.eyeCareEnabled,
+            forceDarkWeb = prefs.forceDarkWeb,
             activeDownloadCount = activeDownloads.size,
             activeDownloadProgress = aggregateDownloadProgress,
             isCollapsed = isBarCollapsed,
@@ -330,6 +338,15 @@ fun BrowserScreen(
             onReloadOrStopTap = { app.tabManager.reloadOrStop() },
             onBackTap = { app.tabManager.goBack() },
             onForwardTap = { app.tabManager.goForward() },
+            onHomeTap = { app.tabManager.showStartPageForActive() },
+            onTogglePrivateTap = { app.tabManager.togglePrivateMode() },
+            onEyeCareTap = { showEyeCareSheet = true },
+            onToggleDarkWebTap = {
+                app.preferencesManager.setForceDarkWeb(!prefs.forceDarkWeb)
+                app.tabManager.applyPreferencesToActiveWebViews()
+            },
+            onToggleReaderTap = { app.tabManager.toggleReaderMode() },
+            onSettingsTap = { showSettings = true },
             onShareTap = { shareCurrentPage() },
             onDownloadsTap = { showDownloads = true },
             onLibraryTap = { showLibrary = true },
@@ -370,6 +387,7 @@ fun BrowserScreen(
                     tabBlockedCount = adBlockStats.tabBlockedCounts[activeTab.id] ?: 0,
                     activeDownloadCount = activeDownloads.size,
                     isBookmarked = activeTab.url.isNotBlank() && app.browserDatabase.isBookmarked(activeTab.url),
+                    eyeCareEnabled = prefs.eyeCareEnabled,
                     themeName = prefs.selectedTheme.displayName,
                     onForward = { app.tabManager.goForward() },
                     onShare = { shareCurrentPage() },
@@ -385,9 +403,9 @@ fun BrowserScreen(
                     onNewTab = {
                         app.tabManager.createTab(groupId = activeGroup.id, initialUrl = null, select = true)
                     },
-                    onNewPrivateTab = {
-                        app.tabManager.createTab(groupId = TabGroup.PRIVATE_GROUP_ID, isPrivate = true, initialUrl = null, select = true)
-                    },
+                    onTogglePrivateMode = { app.tabManager.togglePrivateMode() },
+                    onEyeCare = { showEyeCareSheet = true },
+                    onCustomizeToolbar = { showToolbarCustomization = true },
                     onLibrary = { showLibrary = true },
                     onDownloads = { showDownloads = true },
                     onToggleReader = { app.tabManager.toggleReaderMode() },
@@ -448,13 +466,26 @@ fun BrowserScreen(
             exit = fadeOut()
         ) {
             TabSwitcherOverlay(
+                allTabs = tabs,
                 tabsInGroup = tabsInCurrentGroup,
+                tabGroups = tabGroups,
                 activeTabId = activeTab.id,
                 activeGroup = activeGroup,
                 onSelectTab = { app.tabManager.selectTab(it) },
                 onCloseTab = { app.tabManager.closeTab(it) },
                 onCreateTab = {
                     app.tabManager.createTab(groupId = activeGroup.id, initialUrl = null, select = true)
+                },
+                onSwitchGroup = { gid -> app.tabManager.switchToGroup(gid) },
+                onTogglePrivateMode = { app.tabManager.togglePrivateMode() },
+                onMergeTabsIntoGroup = { srcId, dstId ->
+                    app.tabManager.mergeTabsIntoGroup(srcId, dstId)
+                },
+                onMoveTabToGroup = { tabId, grpId ->
+                    app.tabManager.moveTabToGroup(tabId, grpId)
+                },
+                onRenameTabGroup = { gid, newName ->
+                    app.tabManager.renameTabGroup(gid, newName)
                 },
                 onOpenTabGroupsSheet = { showTabGroupsSheet = true },
                 onCycleGroup = { delta -> app.tabManager.cycleGroup(delta) },
@@ -466,6 +497,13 @@ fun BrowserScreen(
                 onDone = { showTabSwitcher = false }
             )
         }
+
+        // 7. Non-intercepting Eye Care (Blue-Light Filter) & Screen Dimmer Overlay
+        EyeCareOverlay(
+            enabled = prefs.eyeCareEnabled,
+            warmth = prefs.eyeCareWarmth,
+            dimmerLevel = prefs.screenDimmerLevel
+        )
     }
 
     // 7. Safari Tab Groups Sheet
@@ -542,8 +580,9 @@ fun BrowserScreen(
         PageMenuSheet(
             tab = activeTab,
             isBookmarked = isSaved,
+            eyeCareEnabled = prefs.eyeCareEnabled,
             onNewTab = { app.tabManager.createTab(groupId = activeGroup.id) },
-            onNewPrivateTab = { app.tabManager.createTab(groupId = TabGroup.PRIVATE_GROUP_ID, isPrivate = true) },
+            onTogglePrivateMode = { app.tabManager.togglePrivateMode() },
             onStartPage = { app.tabManager.showStartPageForActive() },
             onToggleReaderMode = { app.tabManager.toggleReaderMode() },
             onToggleDesktopMode = { app.tabManager.toggleDesktopMode() },
@@ -553,10 +592,37 @@ fun BrowserScreen(
                 if (activeTab.url.isNotBlank()) showAddFavoriteDialog = true
             },
             onSharePage = { shareCurrentPage() },
+            onOpenEyeCare = { showEyeCareSheet = true },
+            onOpenToolbarCustomization = { showToolbarCustomization = true },
             onOpenThemes = { showThemePicker = true },
             onOpenDownloads = { showDownloads = true },
             onOpenSettings = { showSettings = true },
             onDismiss = { showPageMenu = false }
+        )
+    }
+
+    if (showEyeCareSheet) {
+        EyeCareSheet(
+            enabled = prefs.eyeCareEnabled,
+            warmth = prefs.eyeCareWarmth,
+            dimmerLevel = prefs.screenDimmerLevel,
+            onToggleEnabled = { app.preferencesManager.setEyeCareEnabled(it) },
+            onWarmthChange = { app.preferencesManager.setEyeCareWarmth(it) },
+            onDimmerChange = { app.preferencesManager.setScreenDimmerLevel(it) },
+            onApplyPreset = { preset ->
+                app.preferencesManager.setEyeCareEnabled(true)
+                app.preferencesManager.setEyeCareWarmth(preset.warmth)
+                app.preferencesManager.setScreenDimmerLevel(preset.dimmer)
+            },
+            onDismiss = { showEyeCareSheet = false }
+        )
+    }
+
+    if (showToolbarCustomization) {
+        ToolbarCustomizationSheet(
+            activeActions = prefs.toolbarActions,
+            onUpdateActions = { app.preferencesManager.setToolbarActions(it) },
+            onDismiss = { showToolbarCustomization = false }
         )
     }
 
@@ -613,6 +679,8 @@ fun BrowserScreen(
             prefs = prefs,
             preferencesManager = app.preferencesManager,
             onOpenThemePicker = { showThemePicker = true },
+            onOpenToolbarCustomization = { showToolbarCustomization = true },
+            onOpenEyeCare = { showEyeCareSheet = true },
             onOpenShields = { showShieldsSheet = true },
             onOpenUrl = { url -> app.tabManager.loadInTab(activeTab.id, url) },
             onClearBrowsingData = {
