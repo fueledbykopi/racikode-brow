@@ -1157,7 +1157,7 @@ private fun CleanTabCard(
                 }
 
                 // Drop-to-Group glowing overlay when another tab is dragged over this card!
-                AnimatedVisibility(
+                androidx.compose.animation.AnimatedVisibility(
                     visible = isDropTarget,
                     enter = fadeIn(),
                     exit = fadeOut(),
