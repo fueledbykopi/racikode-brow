@@ -37,15 +37,17 @@ class DnsOverHttpsResolver(
         .connectionPool(ConnectionPool(8, 5, TimeUnit.MINUTES))
         .connectTimeout(5, TimeUnit.SECONDS)
         .readTimeout(6, TimeUnit.SECONDS)
-        .dns { hostname ->
-            // Direct bootstrap IPs for major DoH servers so ISP DNS can't poison DoH itself
-            val pinned = BOOTSTRAP_IPS[hostname.lowercase()]
-            if (pinned != null) {
-                pinned.map { InetAddress.getByName(it) }
-            } else {
-                Dns.SYSTEM.lookup(hostname)
+        .dns(object : Dns {
+            override fun lookup(hostname: String): List<InetAddress> {
+                // Direct bootstrap IPs for major DoH servers so ISP DNS can't poison DoH itself
+                val pinned = BOOTSTRAP_IPS[hostname.lowercase()]
+                return if (pinned != null) {
+                    pinned.map { InetAddress.getByName(it) }
+                } else {
+                    Dns.SYSTEM.lookup(hostname)
+                }
             }
-        }
+        })
         .build()
 
     fun clearCache() {
