@@ -36,7 +36,7 @@ enum class BrowserThemeId(
 
     companion object {
         fun fromId(id: String?): BrowserThemeId {
-            return entries.firstOrNull { it.id == id } ?: IOS_LIGHT
+            return entries.firstOrNull { it.id == id } ?: DARK_AMOLED
         }
     }
 }
@@ -264,7 +264,7 @@ object BrowserThemes {
     }
 }
 
-val LocalBrowserTheme = staticCompositionLocalOf { BrowserThemes.IosLight }
+val LocalBrowserTheme = staticCompositionLocalOf { BrowserThemes.DarkAmoled }
 
 @Composable
 fun RacikodeTheme(

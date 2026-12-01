@@ -2,6 +2,7 @@ package com.racikode.browser.ui.theme
 
 import android.content.ComponentName
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 
 /**
@@ -23,7 +24,16 @@ object AppIconManager {
     )
 
     fun aliasNameFor(themeId: BrowserThemeId): String {
-        return aliasMap[themeId] ?: "$NAMESPACE.LauncherIosLight"
+        return aliasMap[themeId] ?: "$NAMESPACE.LauncherDarkAmoled"
+    }
+
+    fun restartApp(context: Context) {
+        runCatching {
+            val intent = Intent(context, com.racikode.browser.MainActivity::class.java).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+            }
+            context.startActivity(intent)
+        }
     }
 
     fun applyThemeIcon(context: Context, themeId: BrowserThemeId) {

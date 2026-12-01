@@ -16,6 +16,12 @@ class AppIconManagerTest {
     }
 
     @Test
+    fun defaultsToDarkAmoledTheme() {
+        assertEquals(BrowserThemeId.DARK_AMOLED, BrowserThemeId.fromId(null))
+        assertEquals("com.racikode.browser.LauncherDarkAmoled", AppIconManager.aliasNameFor(BrowserThemeId.DARK_AMOLED))
+    }
+
+    @Test
     fun everyThemeHasValidPaletteWithDistinctAccents() {
         BrowserThemeId.entries.forEach { themeId ->
             val palette = BrowserThemes.paletteFor(themeId)

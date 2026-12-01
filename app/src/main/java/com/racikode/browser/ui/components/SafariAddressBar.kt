@@ -508,12 +508,7 @@ private fun CompactToolbarOrb(
                             strokeWidth = 2.dp
                         )
                     }
-                    Icon(
-                        imageVector = toolbarActionIcon(action),
-                        contentDescription = action.label,
-                        tint = iconTint,
-                        modifier = Modifier.size(19.dp)
-                    )
+                    SafariActionGlyph(action = action, tab = tab, tint = iconTint, size = 20.dp)
                 }
             }
             ToolbarAction.SHIELDS -> {
@@ -537,13 +532,44 @@ private fun CompactToolbarOrb(
                 }
             }
             else -> {
-                Icon(
-                    imageVector = if (action == ToolbarAction.RELOAD && tab.isLoading) Icons.Rounded.Close else toolbarActionIcon(action),
-                    contentDescription = action.label,
-                    tint = iconTint,
-                    modifier = Modifier.size(if (action == ToolbarAction.BACK || action == ToolbarAction.FORWARD) 17.dp else 19.dp)
-                )
+                SafariActionGlyph(action = action, tab = tab, tint = iconTint, size = 20.dp)
             }
+        }
+    }
+}
+
+@Composable
+private fun SafariActionGlyph(
+    action: ToolbarAction,
+    tab: BrowserTab,
+    tint: Color,
+    size: androidx.compose.ui.unit.Dp = 22.dp
+) {
+    when (action) {
+        ToolbarAction.BACK -> SafariChevronBackIcon(tint = tint, size = size)
+        ToolbarAction.FORWARD -> SafariChevronForwardIcon(tint = tint, size = size)
+        ToolbarAction.SHARE -> SafariShareBoxIcon(tint = tint, size = size)
+        ToolbarAction.BOOKMARKS -> SafariOpenBookIcon(tint = tint, size = size)
+        ToolbarAction.MORE -> SafariEllipsisDotsIcon(tint = tint, size = size)
+        ToolbarAction.RELOAD -> {
+            if (tab.isLoading) {
+                Icon(
+                    imageVector = Icons.Rounded.Close,
+                    contentDescription = "Stop",
+                    tint = tint,
+                    modifier = Modifier.size(size - 2.dp)
+                )
+            } else {
+                SafariReloadArrowIcon(tint = tint, size = size - 2.dp)
+            }
+        }
+        else -> {
+            Icon(
+                imageVector = toolbarActionIcon(action),
+                contentDescription = action.label,
+                tint = tint,
+                modifier = Modifier.size(size - 1.dp)
+            )
         }
     }
 }
@@ -580,51 +606,63 @@ private fun BottomClassicSafariBar(
             .fillMaxWidth()
             .background(
                 if (isCollapsed) Color.Transparent
-                else if (tab.isPrivate) theme.privatePill.copy(alpha = 0.86f)
-                else theme.glassPill.copy(alpha = 0.88f)
+                else if (tab.isPrivate) theme.privatePill.copy(alpha = 0.94f)
+                else theme.glassPill.copy(alpha = 0.94f)
             )
-            .navigationBarsPadding()
-            .padding(
-                horizontal = if (isCollapsed) 68.dp else 14.dp,
-                vertical = if (isCollapsed) 6.dp else 8.dp
-            ),
+            .navigationBarsPadding(),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        InteractiveSafariAddressPill(
-            tab = tab,
-            activeGroup = activeGroup,
-            tabBlockedCount = tabBlockedCount,
-            shieldsEnabled = shieldsEnabled,
-            isCollapsed = isCollapsed,
-            swipeTabsEnabled = swipeTabsEnabled,
-            textColor = pillTextColor,
-            mutedColor = pillMutedColor,
-            onExpandBar = onExpandBar,
-            onAddressTap = onAddressTap,
-            onPageMenuTap = onPageMenuTap,
-            onReloadOrStopTap = onReloadOrStopTap,
-            onSwipeUpTabs = onTabsTap,
-            onSwipeTabDelta = onSwipeTabDelta,
-            modifier = Modifier.fillMaxWidth()
-        )
-
-        AnimatedVisibility(visible = !isCollapsed) {
-            SafariCustomizableIconRow(
-                actions = toolbarActions,
+        if (!isCollapsed) {
+            HorizontalDivider(
+                color = theme.glassBorder.copy(alpha = if (theme.isDark) 0.45f else 0.55f),
+                thickness = 0.5.dp
+            )
+        }
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(
+                    horizontal = if (isCollapsed) 68.dp else 14.dp,
+                    vertical = if (isCollapsed) 6.dp else 8.dp
+                ),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            InteractiveSafariAddressPill(
                 tab = tab,
                 activeGroup = activeGroup,
-                tabCount = tabCount,
                 tabBlockedCount = tabBlockedCount,
                 shieldsEnabled = shieldsEnabled,
-                eyeCareEnabled = eyeCareEnabled,
-                forceDarkWeb = forceDarkWeb,
-                activeDownloadCount = activeDownloadCount,
-                activeDownloadProgress = activeDownloadProgress,
+                isCollapsed = isCollapsed,
+                swipeTabsEnabled = swipeTabsEnabled,
+                textColor = pillTextColor,
                 mutedColor = pillMutedColor,
-                onActionTap = onActionTap,
-                onNewTabQuick = onNewTabQuick,
-                modifier = Modifier.padding(top = 4.dp)
+                onExpandBar = onExpandBar,
+                onAddressTap = onAddressTap,
+                onPageMenuTap = onPageMenuTap,
+                onReloadOrStopTap = onReloadOrStopTap,
+                onSwipeUpTabs = onTabsTap,
+                onSwipeTabDelta = onSwipeTabDelta,
+                modifier = Modifier.fillMaxWidth()
             )
+
+            AnimatedVisibility(visible = !isCollapsed) {
+                SafariCustomizableIconRow(
+                    actions = toolbarActions,
+                    tab = tab,
+                    activeGroup = activeGroup,
+                    tabCount = tabCount,
+                    tabBlockedCount = tabBlockedCount,
+                    shieldsEnabled = shieldsEnabled,
+                    eyeCareEnabled = eyeCareEnabled,
+                    forceDarkWeb = forceDarkWeb,
+                    activeDownloadCount = activeDownloadCount,
+                    activeDownloadProgress = activeDownloadProgress,
+                    mutedColor = pillMutedColor,
+                    onActionTap = onActionTap,
+                    onNewTabQuick = onNewTabQuick,
+                    modifier = Modifier.padding(top = 5.dp)
+                )
+            }
         }
     }
 }
@@ -655,9 +693,9 @@ private fun SafariCustomizableIconRow(
         modifier = modifier
             .fillMaxWidth()
             .height(44.dp)
-            .padding(horizontal = 6.dp),
+            .padding(horizontal = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceEvenly
+        horizontalArrangement = Arrangement.SpaceBetween
     ) {
         actions.forEach { action ->
             val enabled = isToolbarActionEnabled(action, tab)
@@ -674,8 +712,8 @@ private fun SafariCustomizableIconRow(
             if (action == ToolbarAction.TABS) {
                 Box(
                     modifier = Modifier
-                        .size(42.dp)
-                        .clip(RoundedCornerShape(10.dp))
+                        .size(44.dp)
+                        .clip(RoundedCornerShape(12.dp))
                         .combinedClickable(
                             onClick = { onActionTap(action) },
                             onLongClick = {
@@ -688,7 +726,7 @@ private fun SafariCustomizableIconRow(
                     if (activeDownloadCount > 0) {
                         CircularProgressIndicator(
                             progress = { activeDownloadProgress.coerceIn(0.08f, 1f) },
-                            modifier = Modifier.size(30.dp),
+                            modifier = Modifier.size(32.dp),
                             color = theme.primaryAccent,
                             trackColor = theme.glassBorder,
                             strokeWidth = 2.dp
@@ -704,7 +742,7 @@ private fun SafariCustomizableIconRow(
                 IconButton(
                     onClick = { onActionTap(action) },
                     enabled = enabled,
-                    modifier = Modifier.size(42.dp)
+                    modifier = Modifier.size(44.dp)
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         if (action == ToolbarAction.DOWNLOADS && activeDownloadCount > 0) {
@@ -716,12 +754,7 @@ private fun SafariCustomizableIconRow(
                                 strokeWidth = 2.dp
                             )
                         }
-                        Icon(
-                            imageVector = if (action == ToolbarAction.RELOAD && tab.isLoading) Icons.Rounded.Close else toolbarActionIcon(action),
-                            contentDescription = action.label,
-                            tint = tint,
-                            modifier = Modifier.size(if (action == ToolbarAction.BACK || action == ToolbarAction.FORWARD) 19.dp else 21.dp)
-                        )
+                        SafariActionGlyph(action = action, tab = tab, tint = tint, size = 22.dp)
                         if (action == ToolbarAction.SHIELDS && shieldsEnabled && tabBlockedCount > 0) {
                             Box(
                                 modifier = Modifier
@@ -869,19 +902,17 @@ private fun InteractiveSafariAddressPill(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 if (!isCollapsed) {
-                    // Left: Safari Page Menu / Shields Button
+                    // Left: Authentic iOS 18/26 Safari Page Menu glyph
                     Box(
                         modifier = Modifier
-                            .size(30.dp)
+                            .size(32.dp)
                             .clip(CircleShape)
                             .clickable { onPageMenuTap() },
                         contentAlignment = Alignment.Center
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Tune,
-                            contentDescription = "Page Settings",
+                        SafariPageSettingsIcon(
                             tint = mutedColor,
-                            modifier = Modifier.size(16.dp)
+                            size = 16.dp
                         )
                         if (shieldsEnabled && tabBlockedCount > 0) {
                             Box(
@@ -954,20 +985,27 @@ private fun InteractiveSafariAddressPill(
                     if (!tab.isStartPage) {
                         Box(
                             modifier = Modifier
-                                .size(30.dp)
+                                .size(32.dp)
                                 .clip(CircleShape)
                                 .clickable { onReloadOrStopTap() },
                             contentAlignment = Alignment.Center
                         ) {
-                            Icon(
-                                imageVector = if (tab.isLoading) Icons.Rounded.Close else Icons.Rounded.Refresh,
-                                contentDescription = if (tab.isLoading) "Stop" else "Reload",
-                                tint = mutedColor,
-                                modifier = Modifier.size(16.dp)
-                            )
+                            if (tab.isLoading) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Close,
+                                    contentDescription = "Stop",
+                                    tint = mutedColor,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            } else {
+                                SafariReloadArrowIcon(
+                                    tint = mutedColor,
+                                    size = 16.dp
+                                )
+                            }
                         }
                     } else {
-                        Spacer(modifier = Modifier.width(24.dp))
+                        Spacer(modifier = Modifier.width(26.dp))
                     }
                 }
             }

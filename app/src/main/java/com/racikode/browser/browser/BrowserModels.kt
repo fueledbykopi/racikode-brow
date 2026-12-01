@@ -31,12 +31,13 @@ enum class ToolbarAction(
     MORE("more", "Menu", "Buka menu cepat (•••)");
 
     companion object {
+        // Authentic Classic iOS Safari 5-icon toolbar as default: <  >  Share  Bookmarks  Tabs
         val DefaultActions = listOf(
             BACK,
-            PRIVATE_SWITCH,
+            FORWARD,
+            SHARE,
             BOOKMARKS,
-            TABS,
-            MORE
+            TABS
         )
 
         val CompactPreset = listOf(BACK, TABS, MORE)
@@ -80,13 +81,13 @@ enum class SafariBarLayout(
     val displayName: String,
     val description: String
 ) {
-    COMPACT("compact", "Compact", "iOS 26 floating Liquid Glass pill"),
-    BOTTOM("bottom", "Bottom", "Floating pill with bottom toolbar"),
-    TOP("top", "Top", "Address bar at top, controls at bottom");
+    BOTTOM("bottom", "Classic Safari", "Latest iOS Safari pill + 5-icon bottom bar"),
+    COMPACT("compact", "Compact", "iOS 26 single floating Liquid Glass row"),
+    TOP("top", "Top", "Address pill at top, Safari dock at bottom");
 
     companion object {
         fun fromId(id: String?): SafariBarLayout {
-            return entries.firstOrNull { it.id == id } ?: COMPACT
+            return entries.firstOrNull { it.id == id } ?: BOTTOM
         }
     }
 }

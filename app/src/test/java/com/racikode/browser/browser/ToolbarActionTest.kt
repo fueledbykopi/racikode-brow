@@ -28,6 +28,21 @@ class ToolbarActionTest {
     }
 
     @Test
+    fun defaultsToClassicFiveIconSafariToolbar() {
+        assertEquals(
+            listOf(
+                ToolbarAction.BACK,
+                ToolbarAction.FORWARD,
+                ToolbarAction.SHARE,
+                ToolbarAction.BOOKMARKS,
+                ToolbarAction.TABS
+            ),
+            ToolbarAction.DefaultActions
+        )
+        assertEquals(SafariBarLayout.BOTTOM, SafariBarLayout.fromId(null))
+    }
+
+    @Test
     fun deduplicatesRepeatedActions() {
         val parsed = ToolbarAction.parseList("back,tabs,back,more,tabs")
         assertEquals(

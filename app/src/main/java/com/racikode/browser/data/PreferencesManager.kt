@@ -11,9 +11,9 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 
 data class BrowserPreferences(
-    val selectedTheme: BrowserThemeId = BrowserThemeId.IOS_LIGHT,
+    val selectedTheme: BrowserThemeId = BrowserThemeId.DARK_AMOLED,
     val syncAppIconWithTheme: Boolean = true,
-    val safariBarLayout: SafariBarLayout = SafariBarLayout.COMPACT,
+    val safariBarLayout: SafariBarLayout = SafariBarLayout.BOTTOM,
     val searchEngine: SearchEngine = SearchEngine.GOOGLE,
     val shieldsEnabled: Boolean = true,
     val strictAdBlock: Boolean = true,
@@ -52,9 +52,9 @@ class PreferencesManager(context: Context) {
 
     private fun load(): BrowserPreferences {
         return BrowserPreferences(
-            selectedTheme = BrowserThemeId.fromId(prefs.getString("selected_theme", BrowserThemeId.IOS_LIGHT.id)),
+            selectedTheme = BrowserThemeId.fromId(prefs.getString("selected_theme", BrowserThemeId.DARK_AMOLED.id)),
             syncAppIconWithTheme = prefs.getBoolean("sync_app_icon_with_theme", true),
-            safariBarLayout = SafariBarLayout.fromId(prefs.getString("safari_bar_layout", SafariBarLayout.COMPACT.id)),
+            safariBarLayout = SafariBarLayout.fromId(prefs.getString("safari_bar_layout", SafariBarLayout.BOTTOM.id)),
             searchEngine = SearchEngine.fromId(prefs.getString("search_engine", SearchEngine.GOOGLE.id)),
             shieldsEnabled = prefs.getBoolean("shields_enabled", true),
             strictAdBlock = prefs.getBoolean("strict_ad_block", true),

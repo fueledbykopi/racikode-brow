@@ -59,42 +59,42 @@ fun LiquidGlassContainer(
     val darkGlass = theme.isDark || isPrivate
 
     val baseFill = tintOverride ?: when {
-        isPrivate -> Color(0xBD1B1A24)
-        theme.isDark -> theme.glassPill.copy(alpha = 0.72f)
-        else -> Color(0xC9F9FBFF)
+        isPrivate -> Color(0xCC181722)
+        theme.isDark -> theme.glassPill.copy(alpha = 0.80f)
+        else -> Color(0xD8FAFBFD)
     }
 
     val rimBrush = if (darkGlass) {
         Brush.verticalGradient(
-            0.0f to Color.White.copy(alpha = 0.44f),
-            0.22f to theme.secondaryAccent.copy(alpha = 0.22f),
-            0.55f to theme.glassBorder.copy(alpha = 0.20f),
-            0.85f to Color.White.copy(alpha = 0.14f),
-            1.0f to Color.White.copy(alpha = 0.28f)
+            0.0f to Color.White.copy(alpha = 0.36f),
+            0.22f to theme.primaryAccent.copy(alpha = 0.28f),
+            0.55f to theme.glassBorder.copy(alpha = 0.24f),
+            0.85f to theme.secondaryAccent.copy(alpha = 0.14f),
+            1.0f to Color.White.copy(alpha = 0.22f)
         )
     } else {
         Brush.verticalGradient(
             0.0f to Color.White.copy(alpha = 0.98f),
-            0.25f to Color(0x99E0ECFF),
-            0.55f to Color(0x3894A3B8),
-            0.85f to Color(0x55FFFFFF),
-            1.0f to Color(0x99FFFFFF)
+            0.25f to Color(0xA6DCEBFF),
+            0.55f to Color(0x4094A3B8),
+            0.85f to Color(0x66FFFFFF),
+            1.0f to Color(0xA6FFFFFF)
         )
     }
 
     val innerLensSheen = if (darkGlass) {
         Brush.verticalGradient(
-            0.0f to Color.White.copy(alpha = 0.17f),
-            0.42f to Color.White.copy(alpha = 0.04f),
-            0.60f to Color.Transparent,
-            1.0f to theme.primaryAccent.copy(alpha = 0.08f)
+            0.0f to Color.White.copy(alpha = 0.14f),
+            0.38f to Color.White.copy(alpha = 0.03f),
+            0.65f to Color.Transparent,
+            1.0f to theme.primaryAccent.copy(alpha = 0.10f)
         )
     } else {
         Brush.verticalGradient(
-            0.0f to Color.White.copy(alpha = 0.62f),
-            0.40f to Color.White.copy(alpha = 0.14f),
-            0.65f to Color(0x080A84FF),
-            1.0f to Color(0x140F172A)
+            0.0f to Color.White.copy(alpha = 0.68f),
+            0.40f to Color.White.copy(alpha = 0.16f),
+            0.68f to Color(0x0A0066FF),
+            1.0f to Color(0x100F172A)
         )
     }
 
@@ -249,9 +249,9 @@ fun SafariTabsGlyph(
     groupAccentColor: Color? = null,
     modifier: Modifier = Modifier
 ) {
-    ModernTabCounterGlyph(
+    SafariOverlappingTabsIcon(
         tabCount = tabCount,
-        color = color,
+        tint = color,
         groupAccentColor = groupAccentColor,
         size = 23.dp,
         modifier = modifier

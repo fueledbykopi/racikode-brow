@@ -119,8 +119,8 @@ fun SettingsSheet(
                                 )
                                 Text(
                                     text = when (layoutOption) {
+                                        SafariBarLayout.BOTTOM -> "Default 5-Icon"
                                         SafariBarLayout.COMPACT -> "iOS 26 Pill"
-                                        SafariBarLayout.BOTTOM -> "Bottom Bar"
                                         SafariBarLayout.TOP -> "Top Bar"
                                     },
                                     color = theme.onSurfaceMuted,

@@ -498,7 +498,7 @@ private fun SafariStartBackdrop(
             .background(
                 Brush.verticalGradient(
                     colors = if (isPrivate) {
-                        listOf(Color(0xFF1A1A20), Color(0xFF101015), Color(0xFF0A0A0D))
+                        listOf(Color(0xFF171522), Color(0xFF0E0D15), Color(0xFF08080D))
                     } else {
                         listOf(theme.gradientTop, theme.gradientMid, theme.gradientBottom)
                     }
@@ -507,25 +507,83 @@ private fun SafariStartBackdrop(
     ) {
         if (!isPrivate) {
             Canvas(modifier = Modifier.fillMaxSize()) {
-                if (theme.id != BrowserThemeId.DARK_AMOLED) {
-                    drawCircle(
-                        brush = Brush.radialGradient(
-                            colors = listOf(
-                                theme.primaryAccent.copy(alpha = if (theme.isDark) 0.18f else 0.11f),
-                                Color.Transparent
-                            ),
-                            center = Offset(size.width * 0.85f, size.height * 0.12f),
-                            radius = size.width * 0.65f
-                        ),
-                        center = Offset(size.width * 0.85f, size.height * 0.12f),
-                        radius = size.width * 0.65f
-                    )
-                }
-
                 when (theme.motif) {
+                    ThemeMotif.AMOLED -> {
+                        // Ultra-subtle deep OLED sapphire horizon glow at top edge, pure black below
+                        drawCircle(
+                            brush = Brush.radialGradient(
+                                colors = listOf(
+                                    theme.primaryAccent.copy(alpha = 0.13f),
+                                    Color.Transparent
+                                ),
+                                center = Offset(size.width * 0.5f, size.height * 0.02f),
+                                radius = size.width * 0.72f
+                            ),
+                            center = Offset(size.width * 0.5f, size.height * 0.02f),
+                            radius = size.width * 0.72f
+                        )
+                    }
+                    ThemeMotif.FROST -> {
+                        drawCircle(
+                            brush = Brush.radialGradient(
+                                colors = listOf(theme.primaryAccent.copy(alpha = 0.14f), Color.Transparent),
+                                center = Offset(size.width * 0.85f, size.height * 0.10f),
+                                radius = size.width * 0.72f
+                            ),
+                            center = Offset(size.width * 0.85f, size.height * 0.10f),
+                            radius = size.width * 0.72f
+                        )
+                        drawCircle(
+                            brush = Brush.radialGradient(
+                                colors = listOf(theme.secondaryAccent.copy(alpha = 0.12f), Color.Transparent),
+                                center = Offset(size.width * 0.15f, size.height * 0.65f),
+                                radius = size.width * 0.65f
+                            ),
+                            center = Offset(size.width * 0.15f, size.height * 0.65f),
+                            radius = size.width * 0.65f
+                        )
+                    }
+                    ThemeMotif.VICE_SUNSET -> {
+                        drawCircle(
+                            brush = Brush.radialGradient(
+                                colors = listOf(theme.primaryAccent.copy(alpha = 0.28f), Color.Transparent),
+                                center = Offset(size.width * 0.85f, size.height * 0.10f),
+                                radius = size.width * 0.78f
+                            ),
+                            center = Offset(size.width * 0.85f, size.height * 0.10f),
+                            radius = size.width * 0.78f
+                        )
+                        drawCircle(
+                            brush = Brush.radialGradient(
+                                colors = listOf(theme.tertiaryAccent.copy(alpha = 0.22f), Color.Transparent),
+                                center = Offset(size.width * 0.12f, size.height * 0.42f),
+                                radius = size.width * 0.65f
+                            ),
+                            center = Offset(size.width * 0.12f, size.height * 0.42f),
+                            radius = size.width * 0.65f
+                        )
+                        drawCircle(
+                            brush = Brush.radialGradient(
+                                colors = listOf(theme.secondaryAccent.copy(alpha = 0.16f), Color.Transparent),
+                                center = Offset(size.width * 0.80f, size.height * 0.78f),
+                                radius = size.width * 0.62f
+                            ),
+                            center = Offset(size.width * 0.80f, size.height * 0.78f),
+                            radius = size.width * 0.62f
+                        )
+                    }
                     ThemeMotif.BLUEPRINT_GRID -> {
-                        val step = 64f
-                        val gridColor = theme.primaryAccent.copy(alpha = 0.05f)
+                        drawCircle(
+                            brush = Brush.radialGradient(
+                                colors = listOf(theme.primaryAccent.copy(alpha = 0.20f), Color.Transparent),
+                                center = Offset(size.width * 0.82f, size.height * 0.12f),
+                                radius = size.width * 0.70f
+                            ),
+                            center = Offset(size.width * 0.82f, size.height * 0.12f),
+                            radius = size.width * 0.70f
+                        )
+                        val step = 56f
+                        val gridColor = theme.primaryAccent.copy(alpha = 0.06f)
                         var x = 0f
                         while (x < size.width) {
                             drawLine(gridColor, Offset(x, 0f), Offset(x, size.height), strokeWidth = 1f)
@@ -537,15 +595,72 @@ private fun SafariStartBackdrop(
                             y += step
                         }
                     }
+                    ThemeMotif.CYBER_HUD -> {
+                        drawCircle(
+                            brush = Brush.radialGradient(
+                                colors = listOf(theme.primaryAccent.copy(alpha = 0.16f), Color.Transparent),
+                                center = Offset(size.width * 0.88f, size.height * 0.08f),
+                                radius = size.width * 0.68f
+                            ),
+                            center = Offset(size.width * 0.88f, size.height * 0.08f),
+                            radius = size.width * 0.68f
+                        )
+                        drawCircle(
+                            brush = Brush.radialGradient(
+                                colors = listOf(theme.tertiaryAccent.copy(alpha = 0.22f), Color.Transparent),
+                                center = Offset(size.width * 0.14f, size.height * 0.76f),
+                                radius = size.width * 0.72f
+                            ),
+                            center = Offset(size.width * 0.14f, size.height * 0.76f),
+                            radius = size.width * 0.72f
+                        )
+                    }
                     ThemeMotif.RETRO_SCANLINES -> {
-                        val scanColor = theme.primaryAccent.copy(alpha = 0.04f)
+                        drawCircle(
+                            brush = Brush.radialGradient(
+                                colors = listOf(theme.primaryAccent.copy(alpha = 0.24f), Color.Transparent),
+                                center = Offset(size.width * 0.50f, size.height * 0.15f),
+                                radius = size.width * 0.75f
+                            ),
+                            center = Offset(size.width * 0.50f, size.height * 0.15f),
+                            radius = size.width * 0.75f
+                        )
+                        drawCircle(
+                            brush = Brush.radialGradient(
+                                colors = listOf(theme.secondaryAccent.copy(alpha = 0.20f), Color.Transparent),
+                                center = Offset(size.width * 0.82f, size.height * 0.68f),
+                                radius = size.width * 0.62f
+                            ),
+                            center = Offset(size.width * 0.82f, size.height * 0.68f),
+                            radius = size.width * 0.62f
+                        )
+                        val scanColor = theme.primaryAccent.copy(alpha = 0.045f)
                         var y = 0f
                         while (y < size.height) {
-                            drawLine(scanColor, Offset(0f, y), Offset(size.width, y), strokeWidth = 1.5f)
-                            y += 14f
+                            drawLine(scanColor, Offset(0f, y), Offset(size.width, y), strokeWidth = 1.4f)
+                            y += 12f
                         }
                     }
-                    else -> Unit
+                    ThemeMotif.GOLD_LUXURY -> {
+                        drawCircle(
+                            brush = Brush.radialGradient(
+                                colors = listOf(theme.primaryAccent.copy(alpha = 0.20f), Color.Transparent),
+                                center = Offset(size.width * 0.50f, size.height * 0.08f),
+                                radius = size.width * 0.78f
+                            ),
+                            center = Offset(size.width * 0.50f, size.height * 0.08f),
+                            radius = size.width * 0.78f
+                        )
+                        drawCircle(
+                            brush = Brush.radialGradient(
+                                colors = listOf(theme.tertiaryAccent.copy(alpha = 0.12f), Color.Transparent),
+                                center = Offset(size.width * 0.85f, size.height * 0.75f),
+                                radius = size.width * 0.60f
+                            ),
+                            center = Offset(size.width * 0.85f, size.height * 0.75f),
+                            radius = size.width * 0.60f
+                        )
+                    }
                 }
             }
         }

@@ -23,29 +23,27 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
+import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -91,6 +89,7 @@ import com.racikode.browser.ui.sheets.TabGroupsSheet
 import com.racikode.browser.ui.sheets.ThemePickerSheet
 import com.racikode.browser.ui.sheets.ToolbarCustomizationSheet
 import com.racikode.browser.ui.theme.AppIconManager
+import com.racikode.browser.ui.theme.BrowserThemeId
 import com.racikode.browser.ui.theme.LocalBrowserTheme
 import kotlinx.coroutines.launch
 
@@ -151,14 +150,14 @@ fun BrowserScreen(
     var showToolbarCustomization by remember { mutableStateOf(false) }
     var showAddFavoriteDialog by remember { mutableStateOf(false) }
     var movingTab by remember { mutableStateOf<BrowserTab?>(null) }
+    var pendingRestartTheme by remember { mutableStateOf<BrowserThemeId?>(null) }
 
-    val hasActiveGroupStrip = !activeGroup.isDefault && !activeGroup.isPrivate && !isBarCollapsed && tabsInCurrentGroup.isNotEmpty()
     val webViewBottomClearance by animateDpAsState(
         targetValue = when (prefs.safariBarLayout) {
             SafariBarLayout.COMPACT -> if (isBarCollapsed) 44.dp else 68.dp
             SafariBarLayout.BOTTOM -> if (isBarCollapsed) 44.dp else 108.dp
             SafariBarLayout.TOP -> if (isBarCollapsed) 0.dp else 64.dp
-        } + if (hasActiveGroupStrip) 42.dp else 0.dp,
+        },
         animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
         label = "webview_bottom_clearance"
     )
@@ -365,157 +364,51 @@ fun BrowserScreen(
             }
         }
 
-        // 3. Chrome-style Tab Group Strip (when inside a custom Tab Group) + Floating Bottom Bar
-        Column(
-            modifier = Modifier.align(Alignment.BottomCenter),
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            val showGroupStrip = !activeGroup.isDefault && !activeGroup.isPrivate && !isBarCollapsed && tabsInCurrentGroup.isNotEmpty()
-            AnimatedVisibility(
-                visible = showGroupStrip,
-                enter = fadeIn() + slideInVertically { it / 2 },
-                exit = fadeOut() + slideOutVertically { it / 2 }
-            ) {
-                val grpColor = Color(activeGroup.colorHex)
-                Surface(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 14.dp)
-                        .padding(bottom = 2.dp),
-                    shape = RoundedCornerShape(16.dp),
-                    color = theme.glassPill.copy(alpha = 0.92f),
-                    border = BorderStroke(1.dp, grpColor.copy(alpha = 0.55f)),
-                    shadowElevation = 6.dp
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 8.dp, vertical = 5.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(grpColor.copy(alpha = 0.2f))
-                                .clickable { showTabSwitcher = true }
-                                .padding(horizontal = 8.dp, vertical = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp)
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(8.dp)
-                                    .clip(CircleShape)
-                                    .background(grpColor)
-                            )
-                            Text(
-                                text = activeGroup.name,
-                                color = theme.onSurface,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 1
-                            )
-                        }
-
-                        LazyRow(
-                            modifier = Modifier.weight(1f),
-                            horizontalArrangement = Arrangement.spacedBy(5.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            items(tabsInCurrentGroup, key = { "strip_${it.id}" }) { gTab ->
-                                val isCur = gTab.id == activeTab.id
-                                Surface(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .clickable { app.tabManager.selectTab(gTab.id) },
-                                    shape = RoundedCornerShape(10.dp),
-                                    color = if (isCur) grpColor else theme.surfaceElevated,
-                                    border = BorderStroke(
-                                        0.6.dp,
-                                        if (isCur) grpColor else theme.glassBorder
-                                    )
-                                ) {
-                                    Text(
-                                        text = UrlUtils.formatDisplayHost(gTab.url)
-                                            .ifBlank { gTab.title }
-                                            .take(14),
-                                        color = if (isCur) Color.White else theme.onSurface,
-                                        fontSize = 11.sp,
-                                        fontWeight = if (isCur) FontWeight.Bold else FontWeight.Medium,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                                    )
-                                }
-                            }
-                        }
-
-                        Box(
-                            modifier = Modifier
-                                .size(26.dp)
-                                .clip(CircleShape)
-                                .background(grpColor.copy(alpha = 0.18f))
-                                .clickable {
-                                    app.tabManager.createTab(groupId = activeGroup.id, initialUrl = null, select = true)
-                                },
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Add,
-                                contentDescription = "Add tab to group",
-                                tint = grpColor,
-                                modifier = Modifier.size(16.dp)
-                            )
-                        }
-                    }
-                }
-            }
-
-            SafariAddressBar(
-                layout = prefs.safariBarLayout,
-                toolbarActions = prefs.toolbarActions,
-                tab = activeTab,
-                activeGroup = activeGroup,
-                tabCount = if (activeTab.isPrivate) tabs.count { it.isPrivate } else tabs.count { !it.isPrivate },
-                tabBlockedCount = adBlockStats.tabBlockedCounts[activeTab.id] ?: 0,
-                shieldsEnabled = prefs.shieldsEnabled,
-                eyeCareEnabled = prefs.eyeCareEnabled,
-                forceDarkWeb = prefs.forceDarkWeb,
-                activeDownloadCount = activeDownloads.size,
-                activeDownloadProgress = aggregateDownloadProgress,
-                isCollapsed = isBarCollapsed,
-                swipeTabsEnabled = prefs.swipeTabsEnabled,
-                onExpandBar = { app.tabManager.setBarCollapsed(false) },
-                onAddressTap = { showUrlSearch = true },
-                onPageMenuTap = { showPageMenu = true },
-                onShieldsTap = { showShieldsSheet = true },
-                onReloadOrStopTap = { app.tabManager.reloadOrStop() },
-                onBackTap = { app.tabManager.goBack() },
-                onForwardTap = { app.tabManager.goForward() },
-                onHomeTap = { app.tabManager.showStartPageForActive() },
-                onTogglePrivateTap = { app.tabManager.togglePrivateMode() },
-                onEyeCareTap = { showEyeCareSheet = true },
-                onToggleDarkWebTap = {
-                    app.preferencesManager.setForceDarkWeb(!prefs.forceDarkWeb)
-                    app.tabManager.applyPreferencesToActiveWebViews()
-                },
-                onToggleReaderTap = { app.tabManager.toggleReaderMode() },
-                onSettingsTap = { showSettings = true },
-                onShareTap = { shareCurrentPage() },
-                onDownloadsTap = { showDownloads = true },
-                onLibraryTap = { showLibrary = true },
-                onTabsTap = {
-                    app.tabManager.captureThumbnailForActiveTab()
-                    showTabSwitcher = true
-                },
-                onMoreMenuTap = { showEllipsisPopover = !showEllipsisPopover },
-                onNewTabQuick = {
-                    app.tabManager.createTab(groupId = activeGroup.id, initialUrl = null, select = true)
-                },
-                onSwipeTabDelta = { delta -> app.tabManager.switchAdjacentTab(delta) }
-            )
-        }
+        // 3. Authentic Latest iOS Safari Floating Bottom Bar (no stacked bar above URL bar)
+        SafariAddressBar(
+            layout = prefs.safariBarLayout,
+            toolbarActions = prefs.toolbarActions,
+            tab = activeTab,
+            activeGroup = activeGroup,
+            tabCount = if (activeTab.isPrivate) tabs.count { it.isPrivate } else tabs.count { !it.isPrivate },
+            tabBlockedCount = adBlockStats.tabBlockedCounts[activeTab.id] ?: 0,
+            shieldsEnabled = prefs.shieldsEnabled,
+            eyeCareEnabled = prefs.eyeCareEnabled,
+            forceDarkWeb = prefs.forceDarkWeb,
+            activeDownloadCount = activeDownloads.size,
+            activeDownloadProgress = aggregateDownloadProgress,
+            isCollapsed = isBarCollapsed,
+            swipeTabsEnabled = prefs.swipeTabsEnabled,
+            onExpandBar = { app.tabManager.setBarCollapsed(false) },
+            onAddressTap = { showUrlSearch = true },
+            onPageMenuTap = { showPageMenu = true },
+            onShieldsTap = { showShieldsSheet = true },
+            onReloadOrStopTap = { app.tabManager.reloadOrStop() },
+            onBackTap = { app.tabManager.goBack() },
+            onForwardTap = { app.tabManager.goForward() },
+            onHomeTap = { app.tabManager.showStartPageForActive() },
+            onTogglePrivateTap = { app.tabManager.togglePrivateMode() },
+            onEyeCareTap = { showEyeCareSheet = true },
+            onToggleDarkWebTap = {
+                app.preferencesManager.setForceDarkWeb(!prefs.forceDarkWeb)
+                app.tabManager.applyPreferencesToActiveWebViews()
+            },
+            onToggleReaderTap = { app.tabManager.toggleReaderMode() },
+            onSettingsTap = { showSettings = true },
+            onShareTap = { shareCurrentPage() },
+            onDownloadsTap = { showDownloads = true },
+            onLibraryTap = { showLibrary = true },
+            onTabsTap = {
+                app.tabManager.captureThumbnailForActiveTab()
+                showTabSwitcher = true
+            },
+            onMoreMenuTap = { showEllipsisPopover = !showEllipsisPopover },
+            onNewTabQuick = {
+                app.tabManager.createTab(groupId = activeGroup.id, initialUrl = null, select = true)
+            },
+            onSwipeTabDelta = { delta -> app.tabManager.switchAdjacentTab(delta) },
+            modifier = Modifier.align(Alignment.BottomCenter)
+        )
 
         // 4. iOS 26 Floating Liquid Glass Ellipsis Popover Menu (`•••`)
         AnimatedVisibility(
@@ -796,9 +689,10 @@ fun BrowserScreen(
             forceDarkWeb = prefs.forceDarkWeb,
             syncAppIconWithTheme = prefs.syncAppIconWithTheme,
             onSelectTheme = { chosen ->
-                app.preferencesManager.setTheme(chosen)
-                if (prefs.syncAppIconWithTheme) {
-                    AppIconManager.applyThemeIcon(context, chosen)
+                if (chosen != prefs.selectedTheme) {
+                    app.preferencesManager.setTheme(chosen)
+                    showThemePicker = false
+                    pendingRestartTheme = chosen
                 }
             },
             onToggleForceDarkWeb = {
@@ -808,10 +702,78 @@ fun BrowserScreen(
             onToggleSyncAppIcon = { enabled ->
                 app.preferencesManager.setSyncAppIconWithTheme(enabled)
                 if (enabled) {
-                    AppIconManager.applyThemeIcon(context, prefs.selectedTheme)
+                    showThemePicker = false
+                    pendingRestartTheme = prefs.selectedTheme
                 }
             },
             onDismiss = { showThemePicker = false }
+        )
+    }
+
+    pendingRestartTheme?.let { chosenTheme ->
+        AlertDialog(
+            onDismissRequest = {
+                if (prefs.syncAppIconWithTheme) {
+                    AppIconManager.applyThemeIcon(context, chosenTheme)
+                }
+                pendingRestartTheme = null
+            },
+            containerColor = theme.surface,
+            titleContentColor = theme.onSurface,
+            textContentColor = theme.onSurface,
+            shape = RoundedCornerShape(24.dp),
+            icon = {
+                Icon(
+                    imageVector = Icons.Rounded.Palette,
+                    contentDescription = null,
+                    tint = theme.primaryAccent
+                )
+            },
+            title = {
+                Text(
+                    text = "Tema Diubah ke ${chosenTheme.displayName}",
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 18.sp
+                )
+            },
+            text = {
+                Text(
+                    text = if (prefs.syncAppIconWithTheme) {
+                        "Ikon aplikasi & tampilan baru siap diterapkan. Ingin mulai ulang browser sekarang atau tetap di browser?"
+                    } else {
+                        "Tema baru telah diterapkan. Ingin mulai ulang browser sekarang atau tetap di browser?"
+                    },
+                    color = theme.onSurfaceMuted,
+                    fontSize = 13.5.sp
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        pendingRestartTheme = null
+                        if (prefs.syncAppIconWithTheme) {
+                            AppIconManager.applyThemeIcon(context, chosenTheme)
+                        }
+                        AppIconManager.restartApp(context)
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = theme.primaryAccent),
+                    shape = RoundedCornerShape(14.dp)
+                ) {
+                    Text("Mulai Ulang Browser")
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        pendingRestartTheme = null
+                        if (prefs.syncAppIconWithTheme) {
+                            AppIconManager.applyThemeIcon(context, chosenTheme)
+                        }
+                    }
+                ) {
+                    Text("Tetap di Browser", color = theme.onSurface)
+                }
+            }
         )
     }
 
