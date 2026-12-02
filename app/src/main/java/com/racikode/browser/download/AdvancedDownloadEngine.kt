@@ -494,20 +494,50 @@ class AdvancedDownloadEngine(
         val detectedHlsPlaylist: Boolean = false
     )
 
+    private fun isVideoDownload(item: DownloadItem): Boolean {
+        val mime = item.mimeType.lowercase()
+        val name = item.fileName.lowercase()
+        return mime.startsWith("video/") ||
+            mime.contains("mpegurl") ||
+            name.endsWith(".mp4") || name.endsWith(".webm") ||
+            name.endsWith(".mkv") || name.endsWith(".mov") ||
+            name.endsWith(".ts") || name.endsWith(".m4v")
+    }
+
+    private fun executeCallWithOriginFallback(
+        url: String,
+        item: DownloadItem,
+        rangeHeader: String? = null
+    ): okhttp3.Response {
+        val req1 = Request.Builder().url(url).apply {
+            attachHeaders(this, item, includeOrigin = true)
+            if (!rangeHeader.isNullOrBlank()) header("Range", rangeHeader)
+        }.build()
+        val resp1 = httpClient.newCall(req1).execute()
+        if (resp1.code != 403) return resp1
+        resp1.close()
+
+        val req2 = Request.Builder().url(url).apply {
+            attachHeaders(this, item, includeOrigin = false)
+            if (!rangeHeader.isNullOrBlank()) header("Range", rangeHeader)
+        }.build()
+        return httpClient.newCall(req2).execute()
+    }
+
     private suspend fun executeSingleStreamDownload(
         initialItem: DownloadItem,
         partFile: File
     ): SingleStreamResult = coroutineScope {
-        val builder = Request.Builder().url(initialItem.url)
-        attachHeaders(builder, initialItem)
-
-        httpClient.newCall(builder.build()).execute().use { response ->
+        executeCallWithOriginFallback(initialItem.url, initialItem).use { response ->
             if (!response.isSuccessful) {
-                error("Server returned HTTP ${response.code}")
+                error("Server menolak unduhan (HTTP ${response.code})")
             }
             val contentType = response.header("Content-Type")?.substringBefore(';')?.trim()
             if (VideoUrlAnalyzer.inferFormat(initialItem.url, contentType) == VideoFormat.HLS) {
                 return@coroutineScope SingleStreamResult(0L, -1L, contentType, detectedHlsPlaylist = true)
+            }
+            if (isVideoDownload(initialItem) && VideoUrlAnalyzer.isRejectedContentType(contentType)) {
+                error("Server mengirim ${contentType ?: "halaman web"}, bukan file video")
             }
             val body = response.body ?: error("Empty response stream")
             val totalLen = body.contentLength()
@@ -523,10 +553,17 @@ class AdvancedDownloadEngine(
             if (headerProbe.trimStart().startsWith("#EXTM3U", ignoreCase = true)) {
                 return@coroutineScope SingleStreamResult(0L, -1L, VideoFormat.HLS.defaultMimeType, detectedHlsPlaylist = true)
             }
+            if (isVideoDownload(initialItem) && VideoUrlAnalyzer.looksLikeHtmlOrErrorText(buffer, firstRead)) {
+                error("File dari server bukan video yang dapat diputar (HTML/Error)")
+            }
+
+            val resolvedMime = contentType
+                ?.takeIf { !VideoUrlAnalyzer.isRejectedContentType(it) && it.isNotBlank() }
+                ?: initialItem.mimeType
 
             var workingItem = initialItem.copy(
                 totalBytes = if (totalLen > 0L) totalLen else initialItem.totalBytes,
-                mimeType = contentType?.takeIf { !it.startsWith("text/html", ignoreCase = true) } ?: initialItem.mimeType
+                mimeType = resolvedMime
             )
             replaceItem(workingItem)
 
@@ -570,13 +607,13 @@ class AdvancedDownloadEngine(
             SingleStreamResult(
                 downloadedBytes = downloaded,
                 totalBytes = if (totalLen > 0L) totalLen else downloaded,
-                mimeType = contentType?.takeIf { !it.startsWith("text/html", ignoreCase = true) }
+                mimeType = resolvedMime
             )
         }
     }
 
     /**
-     * Downloads an HLS (.m3u8) stream by fetching all media segments (with optional AES-128 decryption)
+     * Downloads an HLS (.m3u8) stream by fetching all media segments (with BYTERANGE & AES-128 support)
      * and stitching them cleanly into a single playable .ts or .mp4 video file.
      */
     private suspend fun executeHlsDownload(initialItem: DownloadItem) = coroutineScope {
@@ -592,10 +629,13 @@ class AdvancedDownloadEngine(
 
         val mediaPlaylist = VideoUrlAnalyzer.parseHlsMediaPlaylist(playlistUrl, playlistText)
         if (mediaPlaylist.keyInfo?.isUnsupportedDrm == true) {
-            error("DRM-protected stream (${mediaPlaylist.keyInfo.method}) cannot be downloaded")
+            error("Stream dilindungi DRM (${mediaPlaylist.keyInfo.method}) sehingga tidak dapat diunduh")
         }
-        if (mediaPlaylist.segments.isEmpty()) {
-            error("No downloadable video segments found in HLS playlist")
+        if (mediaPlaylist.isNonVideoTrack) {
+            error("Playlist ini bukan track video (subtitle/audio)")
+        }
+        if (mediaPlaylist.segmentEntries.isEmpty()) {
+            error("Tidak ada segmen video di playlist HLS ini")
         }
 
         val aesKeyBytes: ByteArray? = mediaPlaylist.keyInfo
@@ -630,24 +670,32 @@ class AdvancedDownloadEngine(
         replaceItem(workingItem)
         db.upsertDownload(workingItem)
 
-        val totalSegments = mediaPlaylist.segments.size
+        val totalSegments = mediaPlaylist.segmentEntries.size
         var downloadedBytes = 0L
         var lastBytes = 0L
         var lastTickMs = System.currentTimeMillis()
         var smoothedSpeed = 0L
 
         FileOutputStream(partFile).use { out ->
-            // Write fMP4 init segment if present
+            // Write fMP4 init segment if present (with optional BYTERANGE)
             if (!mediaPlaylist.initMapUrl.isNullOrBlank()) {
                 ensureActive()
-                val initData = fetchBytes(mediaPlaylist.initMapUrl, workingItem)
+                val initRange = if (mediaPlaylist.initMapByteRangeLength > 0L && mediaPlaylist.initMapByteRangeOffset >= 0L) {
+                    val end = mediaPlaylist.initMapByteRangeOffset + mediaPlaylist.initMapByteRangeLength - 1L
+                    "bytes=${mediaPlaylist.initMapByteRangeOffset}-$end"
+                } else null
+                val initData = fetchBytesWithRetry(mediaPlaylist.initMapUrl, workingItem, rangeHeader = initRange)
                 out.write(initData)
                 downloadedBytes += initData.size
             }
 
-            mediaPlaylist.segments.forEachIndexed { index, segmentUrl ->
+            mediaPlaylist.segmentEntries.forEachIndexed { index, segment ->
                 ensureActive()
-                val rawSegment = fetchBytesWithRetry(segmentUrl, workingItem)
+                val segRange = if (segment.hasByteRange) {
+                    val end = segment.byteRangeOffset + segment.byteRangeLength - 1L
+                    "bytes=${segment.byteRangeOffset}-$end"
+                } else null
+                val rawSegment = fetchBytesWithRetry(segment.url, workingItem, rangeHeader = segRange)
                 val finalSegment = if (aesKeyBytes != null && aesKeyBytes.size == 16) {
                     decryptAes128Segment(
                         encrypted = rawSegment,
@@ -657,6 +705,9 @@ class AdvancedDownloadEngine(
                     )
                 } else {
                     rawSegment
+                }
+                if (index == 0 && VideoUrlAnalyzer.looksLikeHtmlOrErrorText(finalSegment, finalSegment.size)) {
+                    error("Segmen HLS ditolak server (HTML/Error)")
                 }
                 out.write(finalSegment)
                 downloadedBytes += finalSegment.size
@@ -689,8 +740,9 @@ class AdvancedDownloadEngine(
             out.flush()
         }
 
-        if (downloadedBytes <= 0L) {
-            error("HLS stream produced 0 bytes")
+        if (downloadedBytes < 16_384L) {
+            partFile.delete()
+            error("Stream HLS terlalu kecil/kosong (${DownloadChunkPlanner.formatBytes(downloadedBytes)})")
         }
 
         val (publishedPath, publishedUri) = publishCompletedFile(
@@ -714,19 +766,22 @@ class AdvancedDownloadEngine(
     }
 
     private fun fetchText(url: String, item: DownloadItem): String {
-        val builder = Request.Builder().url(url)
-        attachHeaders(builder, item)
-        httpClient.newCall(builder.build()).execute().use { resp ->
-            if (!resp.isSuccessful) error("HTTP ${resp.code} while loading HLS playlist")
-            return resp.body?.string() ?: error("Empty HLS playlist")
+        executeCallWithOriginFallback(url, item).use { resp ->
+            if (!resp.isSuccessful) error("HTTP ${resp.code} saat memuat playlist HLS")
+            return resp.body?.string() ?: error("Playlist HLS kosong")
         }
     }
 
-    private suspend fun fetchBytesWithRetry(url: String, item: DownloadItem, maxAttempts: Int = 3): ByteArray {
+    private suspend fun fetchBytesWithRetry(
+        url: String,
+        item: DownloadItem,
+        rangeHeader: String? = null,
+        maxAttempts: Int = 3
+    ): ByteArray {
         var lastError: Throwable? = null
         for (attempt in 1..maxAttempts) {
             try {
-                return fetchBytes(url, item)
+                return fetchBytes(url, item, rangeHeader)
             } catch (ce: CancellationException) {
                 throw ce
             } catch (t: Throwable) {
@@ -734,15 +789,13 @@ class AdvancedDownloadEngine(
                 if (attempt < maxAttempts) delay(350L * attempt)
             }
         }
-        throw (lastError ?: IllegalStateException("Failed to fetch HLS segment"))
+        throw (lastError ?: IllegalStateException("Gagal mengunduh segmen HLS"))
     }
 
-    private fun fetchBytes(url: String, item: DownloadItem): ByteArray {
-        val builder = Request.Builder().url(url)
-        attachHeaders(builder, item)
-        httpClient.newCall(builder.build()).execute().use { resp ->
-            if (!resp.isSuccessful) error("HTTP ${resp.code} while loading HLS segment")
-            return resp.body?.bytes() ?: error("Empty HLS segment")
+    private fun fetchBytes(url: String, item: DownloadItem, rangeHeader: String? = null): ByteArray {
+        executeCallWithOriginFallback(url, item, rangeHeader).use { resp ->
+            if (!resp.isSuccessful && resp.code != 206) error("HTTP ${resp.code} saat mengunduh segmen HLS")
+            return resp.body?.bytes() ?: error("Segmen HLS kosong")
         }
     }
 
@@ -771,20 +824,19 @@ class AdvancedDownloadEngine(
         partFile: File,
         onAdvance: (newCurrentByte: Long, deltaBytes: Long) -> Unit
     ) {
-        val builder = Request.Builder().url(item.url)
-        attachHeaders(builder, item)
-
         val useRange = item.supportsRanges && chunk.endByte >= chunk.startByte
-        if (useRange) {
-            builder.header("Range", "bytes=${chunk.currentByte}-${chunk.endByte}")
-        }
+        val rangeHeader = if (useRange) "bytes=${chunk.currentByte}-${chunk.endByte}" else null
 
-        httpClient.newCall(builder.build()).execute().use { response ->
+        executeCallWithOriginFallback(item.url, item, rangeHeader).use { response ->
             if (!response.isSuccessful && response.code != 206) {
                 error("Server returned HTTP ${response.code}")
             }
             if (useRange && chunk.chunkIndex > 0 && response.code != 206) {
                 error("Server ignored Range header (HTTP ${response.code})")
+            }
+            val ct = response.header("Content-Type")?.substringBefore(';')?.trim()
+            if (isVideoDownload(item) && VideoUrlAnalyzer.isRejectedContentType(ct)) {
+                error("Server mengirim ${ct ?: "HTML"}, bukan file video")
             }
             val body = response.body ?: error("Empty response stream")
             val stream = body.byteStream()
@@ -792,10 +844,17 @@ class AdvancedDownloadEngine(
 
             RandomAccessFile(partFile, "rw").use { raf ->
                 var cursor = chunk.currentByte
+                var checkedMagic = chunk.chunkIndex > 0 || !isVideoDownload(item)
                 raf.seek(cursor)
                 while (true) {
                     val read = stream.read(buffer)
                     if (read == -1) break
+                    if (!checkedMagic) {
+                        checkedMagic = true
+                        if (VideoUrlAnalyzer.looksLikeHtmlOrErrorText(buffer, read)) {
+                            error("File dari server bukan video yang dapat diputar")
+                        }
+                    }
                     raf.write(buffer, 0, read)
                     cursor += read
                     onAdvance(cursor, read.toLong())
@@ -853,15 +912,21 @@ class AdvancedDownloadEngine(
         }
     }
 
-    private fun attachHeaders(builder: Request.Builder, item: DownloadItem) {
+    private fun attachHeaders(
+        builder: Request.Builder,
+        item: DownloadItem,
+        includeOrigin: Boolean = true
+    ) {
         builder.header("Accept", "*/*")
         val ua = item.userAgent.ifBlank { WebViewFactory.MOBILE_USER_AGENT }
         builder.header("User-Agent", ua)
         if (item.referer.isNotBlank()) {
             builder.header("Referer", item.referer)
-            val origin = VideoUrlAnalyzer.extractOrigin(item.referer)
-            if (origin.isNotBlank()) {
-                builder.header("Origin", origin)
+            if (includeOrigin) {
+                val origin = VideoUrlAnalyzer.extractOrigin(item.referer)
+                if (origin.isNotBlank()) {
+                    builder.header("Origin", origin)
+                }
             }
         }
         val cookies = runCatching {

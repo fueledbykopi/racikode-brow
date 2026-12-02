@@ -16,6 +16,7 @@ import okhttp3.Dns
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
 import okhttp3.Request
+import okhttp3.Response
 import org.json.JSONArray
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
@@ -24,11 +25,17 @@ import java.util.concurrent.TimeUnit
 /**
  * Multi-layer Webpage Video Grabber & Sniffer Engine.
  * Combines WebView network request sniffing, DOM/JS runtime scanning,
- * remote HEAD/Range metadata probing, and HLS (.m3u8) master-playlist variant expansion.
+ * strict binary/content-type validation, exact & estimated video size probing,
+ * and HLS (.m3u8) master-playlist variant expansion.
  */
 class VideoSnifferEngine(
     private val dns: Dns = Dns.SYSTEM
 ) {
+    companion object {
+        // Direct video files smaller than 120 KB are almost always error pages, init stubs, or hover previews
+        private const val MIN_DIRECT_VIDEO_BYTES = 120L * 1024L
+    }
+
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val probeSemaphore = Semaphore(4)
 
@@ -87,10 +94,6 @@ class VideoSnifferEngine(
         }
     }
 
-    /**
-     * Called from WebViewClient.shouldInterceptRequest on any non-blocked network request.
-     * Fast & non-blocking: immediately filters, records candidate, and probes asynchronously.
-     */
     fun onNetworkRequest(
         tabId: String,
         pageUrl: String,
@@ -105,10 +108,7 @@ class VideoSnifferEngine(
         val cleanedUrl = VideoUrlAnalyzer.cleanDownloadUrl(requestUrl)
         val format = VideoUrlAnalyzer.inferFormat(cleanedUrl)
         val dedupeKey = VideoUrlAnalyzer.normalizeDedupeKey(cleanedUrl)
-        val expandedSet = expandedMasterPlaylists[tabId]
-        if (expandedSet != null && expandedSet.contains(dedupeKey)) {
-            return
-        }
+        if (expandedMasterPlaylists[tabId]?.contains(dedupeKey) == true) return
 
         val quality = VideoUrlAnalyzer.inferQualityLabel(cleanedUrl)
         val cleanTitle = pageTitle.trim().ifBlank { "Web Video" }
@@ -136,16 +136,12 @@ class VideoSnifferEngine(
             source = VideoSourceType.NETWORK_SNIFF
         )
 
-        val addedOrUpdated = upsertCandidate(tabId, candidate)
-        if (addedOrUpdated) {
+        val shouldProbe = upsertCandidate(tabId, candidate)
+        if (shouldProbe) {
             scheduleProbe(tabId, candidate)
         }
     }
 
-    /**
-     * Called from JavaScript VideoSnifferBridge with JSON array of videos discovered
-     * from <video>, <source>, og:video, JSON-LD, fetch/XHR hooks, and direct links.
-     */
     fun onDomVideosDiscovered(
         tabId: String,
         pageUrl: String,
@@ -153,7 +149,10 @@ class VideoSnifferEngine(
         jsonPayload: String,
         userAgent: String
     ) {
-        if (jsonPayload.isBlank()) return
+        if (jsonPayload.isBlank()) {
+            markTabScanning(tabId, false)
+            return
+        }
         scope.launch {
             runCatching {
                 val arr = JSONArray(jsonPayload)
@@ -165,18 +164,21 @@ class VideoSnifferEngine(
                     val resolvedUrl = VideoUrlAnalyzer.cleanDownloadUrl(
                         VideoUrlAnalyzer.resolveRelativeUrl(pageUrl, rawUrl)
                     )
-                    val mimeHint = obj.optString("mimeType").trim().takeIf { it.isNotBlank() }
-                    val sourceStr = obj.optString("source").trim().lowercase()
-                    val isDomTag = sourceStr == "dom" || sourceStr == "meta"
-
-                    if (!isDomTag && !VideoUrlAnalyzer.isCandidateVideoRequest(resolvedUrl, mimeHint = mimeHint)) {
-                        continue
-                    }
                     if (!resolvedUrl.startsWith("http://", ignoreCase = true) &&
                         !resolvedUrl.startsWith("https://", ignoreCase = true)
                     ) {
                         continue
                     }
+
+                    val mimeHint = obj.optString("mimeType").trim().takeIf { it.isNotBlank() }
+                    val sourceStr = obj.optString("source").trim().lowercase()
+
+                    // Strict validation: even DOM/meta URLs must pass candidate filter (blocks HTML embed players!)
+                    val isDirectVideoTag = sourceStr == "dom"
+                    val passesFilter = VideoUrlAnalyzer.isCandidateVideoRequest(resolvedUrl, mimeHint = mimeHint)
+                    if (!passesFilter && !isDirectVideoTag) continue
+                    // Even for <video src=...>, reject known non-video embed/HTML URLs
+                    if (isDirectVideoTag && VideoUrlAnalyzer.isRejectedContentType(mimeHint)) continue
 
                     val format = VideoUrlAnalyzer.inferFormat(resolvedUrl, mimeHint)
                     val dedupeKey = VideoUrlAnalyzer.normalizeDedupeKey(resolvedUrl)
@@ -245,13 +247,15 @@ class VideoSnifferEngine(
 
     fun probeTabVideos(tabId: String) {
         val current = tabVideos[tabId]?.values?.toList().orEmpty()
-        current.filter { !it.isProbed }.forEach { scheduleProbe(tabId, it) }
+        current.filter { !it.isProbed || it.sizeBytes <= 0L }.forEach { video ->
+            probedKeys[tabId]?.remove(video.dedupeKey)
+            scheduleProbe(tabId, video)
+        }
     }
 
     private fun upsertCandidate(tabId: String, incoming: DetectedVideo): Boolean {
         val map = tabVideos.computeIfAbsent(tabId) { ConcurrentHashMap() }
-        // Cap per-tab candidates to avoid runaway memory on infinite-scroll video feeds
-        if (map.size >= 40 && !map.containsKey(incoming.dedupeKey)) {
+        if (map.size >= 36 && !map.containsKey(incoming.dedupeKey)) {
             val oldestKey = map.values.minByOrNull { it.detectedAt }?.dedupeKey
             if (oldestKey != null) map.remove(oldestKey)
         }
@@ -263,7 +267,6 @@ class VideoSnifferEngine(
             return true
         }
 
-        // Merge richer metadata (e.g., DOM poster/duration/resolution combined with network probe size)
         val mergedWidth = maxOf(existing.width, incoming.width)
         val mergedHeight = maxOf(existing.height, incoming.height)
         val mergedDuration = if (existing.durationSec > 0L) existing.durationSec else incoming.durationSec
@@ -326,33 +329,35 @@ class VideoSnifferEngine(
     }
 
     private fun probeHlsPlaylist(tabId: String, candidate: DetectedVideo) {
-        val req = buildRequest(candidate.url, candidate.referer, candidate.userAgent).build()
-        httpClient.newCall(req).execute().use { resp ->
-            if (!resp.isSuccessful) return
+        executeWithFallback(candidate.url, candidate.referer, candidate.userAgent).use { resp ->
+            if (resp == null || !resp.isSuccessful) {
+                if (resp != null && (resp.code == 403 || resp.code == 404 || resp.code == 410)) {
+                    removeCandidate(tabId, candidate.dedupeKey)
+                } else {
+                    updateCandidate(tabId, candidate.dedupeKey) { it.copy(isProbed = true) }
+                }
+                return
+            }
             val body = resp.body ?: return
-            // Read up to 512 KB of playlist text safely
             val text = body.source().use { src ->
                 src.request(512 * 1024L)
                 src.buffer.clone().readUtf8()
             }
             if (!text.contains("#EXTM3U", ignoreCase = true)) {
-                // Not actually an M3U8 playlist — remove if it's HTML
-                val ct = resp.header("Content-Type")?.lowercase().orEmpty()
-                if (ct.contains("text/html") || ct.contains("application/json")) {
-                    removeCandidate(tabId, candidate.dedupeKey)
-                }
+                removeCandidate(tabId, candidate.dedupeKey)
                 return
             }
 
             val variants = VideoUrlAnalyzer.parseHlsMasterPlaylist(candidate.url, text)
             if (variants.isNotEmpty()) {
-                // Master playlist -> expand into individual selectable quality streams!
                 val expandedSet = expandedMasterPlaylists.computeIfAbsent(tabId) { ConcurrentHashMap.newKeySet() }
                 expandedSet.add(candidate.dedupeKey)
 
                 val map = tabVideos[tabId] ?: return
                 map.remove(candidate.dedupeKey)
-                variants.take(8).forEach { variant ->
+                val topVariants = variants.take(6)
+                val createdVariants = mutableListOf<DetectedVideo>()
+                topVariants.forEach { variant ->
                     val vKey = VideoUrlAnalyzer.normalizeDedupeKey(variant.url)
                     val vFileName = VideoUrlAnalyzer.buildSuggestedFileName(
                         pageTitle = candidate.title,
@@ -361,6 +366,9 @@ class VideoSnifferEngine(
                         format = VideoFormat.HLS,
                         url = variant.url
                     )
+                    val estFromDuration = if (variant.bandwidth > 0L && candidate.durationSec > 0L) {
+                        (variant.bandwidth * candidate.durationSec) / 8L
+                    } else -1L
                     val existing = map[vKey]
                     val variantVideo = (existing ?: candidate).copy(
                         id = existing?.id ?: UUID.randomUUID().toString(),
@@ -373,22 +381,62 @@ class VideoSnifferEngine(
                         width = if (variant.width > 0) variant.width else existing?.width ?: 0,
                         height = if (variant.height > 0) variant.height else existing?.height ?: 0,
                         bitrateBps = variant.bandwidth,
+                        sizeBytes = if (estFromDuration > 0L) estFromDuration else existing?.sizeBytes ?: -1L,
+                        isEstimatedSize = estFromDuration > 0L,
                         source = VideoSourceType.HLS_VARIANT,
-                        isProbed = true
+                        isProbed = false
                     )
                     map[vKey] = variantVideo
+                    createdVariants.add(variantVideo)
                 }
                 publishTab(tabId)
+
+                // Probe top variants in background so every HLS quality shows exact/estimated file size & duration
+                createdVariants.forEach { v ->
+                    scheduleProbe(tabId, v)
+                }
                 return
             }
 
-            // Media playlist -> inspect duration and DRM/encryption status
+            // Media playlist -> validate video track, duration, DRM, and estimate total size!
             val media = VideoUrlAnalyzer.parseHlsMediaPlaylist(candidate.url, text)
+            if (media.segments.isEmpty() || media.isNonVideoTrack) {
+                removeCandidate(tabId, candidate.dedupeKey)
+                return
+            }
+
             val isDrm = media.keyInfo?.isUnsupportedDrm == true
             val durationSec = media.totalDurationSec.toLong().coerceAtLeast(candidate.durationSec)
+
+            // Calculate size: 1) exact BYTERANGE sum, 2) bandwidth * duration, 3) first-segment HEAD * count
+            val exactByteRangeSum = if (media.segmentEntries.all { it.hasByteRange }) {
+                media.segmentEntries.sumOf { it.byteRangeLength } + media.initMapByteRangeLength.coerceAtLeast(0L)
+            } else -1L
+
+            val estimatedBytes: Long
+            val isEstimated: Boolean
+            if (exactByteRangeSum > 0L) {
+                estimatedBytes = exactByteRangeSum
+                isEstimated = false
+            } else {
+                val segProbeSize = probeSingleSegmentSize(media.segments.first(), candidate.referer, candidate.userAgent)
+                if (segProbeSize > 0L) {
+                    estimatedBytes = segProbeSize * media.segments.size
+                    isEstimated = true
+                } else if (candidate.bitrateBps > 0L && durationSec > 0L) {
+                    estimatedBytes = (candidate.bitrateBps * durationSec) / 8L
+                    isEstimated = true
+                } else {
+                    estimatedBytes = candidate.sizeBytes
+                    isEstimated = candidate.isEstimatedSize
+                }
+            }
+
             updateCandidate(tabId, candidate.dedupeKey) { cur ->
                 cur.copy(
                     durationSec = durationSec,
+                    sizeBytes = estimatedBytes,
+                    isEstimatedSize = isEstimated,
                     isDrmProtected = isDrm,
                     isProbed = true
                 )
@@ -396,60 +444,89 @@ class VideoSnifferEngine(
         }
     }
 
-    private fun probeDirectVideo(tabId: String, candidate: DetectedVideo) {
-        val headReq = buildRequest(candidate.url, candidate.referer, candidate.userAgent)
-            .head()
-            .build()
-
-        var contentLength = -1L
-        var contentType = ""
-        var probedOk = false
-
-        runCatching {
-            httpClient.newCall(headReq).execute().use { resp ->
+    private fun probeSingleSegmentSize(segmentUrl: String, referer: String, userAgent: String): Long {
+        return runCatching {
+            val req = buildRequest(segmentUrl, referer, userAgent, includeOrigin = true).head().build()
+            httpClient.newCall(req).execute().use { resp ->
                 if (resp.isSuccessful) {
-                    contentLength = resp.header("Content-Length")?.toLongOrNull() ?: -1L
-                    contentType = resp.header("Content-Type")?.substringBefore(';')?.trim().orEmpty()
-                    probedOk = true
-                }
+                    resp.header("Content-Length")?.toLongOrNull() ?: -1L
+                } else -1L
+            }
+        }.getOrDefault(-1L)
+    }
+
+    private fun probeDirectVideo(tabId: String, candidate: DetectedVideo) {
+        // Fetch first 512 bytes via Range GET: gives us BOTH exact total file size AND magic bytes!
+        var totalSize = -1L
+        var contentType = ""
+        var sampleBytes = ByteArray(0)
+        var httpCode = -1
+
+        executeWithFallback(
+            url = candidate.url,
+            referer = candidate.referer,
+            userAgent = candidate.userAgent,
+            rangeHeader = "bytes=0-511"
+        )?.use { resp ->
+            httpCode = resp.code
+            if (resp.isSuccessful || resp.code == 206) {
+                val contentRange = resp.header("Content-Range") // bytes 0-511/45000000
+                totalSize = contentRange?.substringAfterLast('/')?.toLongOrNull()
+                    ?: resp.header("Content-Length")?.toLongOrNull()
+                    ?: -1L
+                contentType = resp.header("Content-Type")?.substringBefore(';')?.trim().orEmpty()
+                sampleBytes = runCatching {
+                    val src = resp.body?.source()
+                    if (src != null) {
+                        src.request(512L)
+                        val count = minOf(src.buffer.size, 512L).toInt()
+                        if (count > 0) src.buffer.clone().readByteArray(count.toLong()) else ByteArray(0)
+                    } else ByteArray(0)
+                }.getOrDefault(ByteArray(0))
             }
         }
 
-        if (!probedOk || contentLength <= 0L) {
-            val rangeReq = buildRequest(candidate.url, candidate.referer, candidate.userAgent)
-                .header("Range", "bytes=0-0")
-                .build()
+        // Fallback to HEAD if Range 0-511 was rejected
+        if (httpCode !in 200..299 && httpCode != 206) {
             runCatching {
-                httpClient.newCall(rangeReq).execute().use { resp ->
-                    if (resp.isSuccessful || resp.code == 206) {
-                        val contentRange = resp.header("Content-Range")
-                        contentLength = contentRange?.substringAfterLast('/')?.toLongOrNull()
-                            ?: resp.header("Content-Length")?.toLongOrNull()
-                            ?: contentLength
-                        val ct = resp.header("Content-Type")?.substringBefore(';')?.trim().orEmpty()
-                        if (ct.isNotBlank()) contentType = ct
-                        probedOk = true
+                val headReq = buildRequest(candidate.url, candidate.referer, candidate.userAgent, includeOrigin = false)
+                    .head()
+                    .build()
+                httpClient.newCall(headReq).execute().use { resp ->
+                    httpCode = resp.code
+                    if (resp.isSuccessful) {
+                        totalSize = resp.header("Content-Length")?.toLongOrNull() ?: totalSize
+                        contentType = resp.header("Content-Type")?.substringBefore(';')?.trim().orEmpty()
                     }
                 }
             }
         }
 
-        if (!probedOk) {
-            updateCandidate(tabId, candidate.dedupeKey) { it.copy(isProbed = true) }
+        // Remove dead/forbidden/not-found URLs so user never clicks unplayable entries
+        if (httpCode == 401 || httpCode == 403 || httpCode == 404 || httpCode == 410 || httpCode >= 500) {
+            removeCandidate(tabId, candidate.dedupeKey)
             return
         }
 
-        val lowerCt = contentType.lowercase()
-        // Drop false positives like HTML pages, JS, JSON, images, or tiny tracking beacons
-        if (lowerCt.startsWith("text/html") ||
-            lowerCt.startsWith("image/") ||
-            lowerCt.contains("javascript") ||
-            lowerCt.contains("text/css") ||
-            lowerCt.startsWith("audio/") ||
-            (contentLength in 1L..16_384L && !lowerCt.contains("mpegurl"))
-        ) {
+        // Reject HTML, JSON, XML, images, audio-only, JS, CSS, VTT
+        if (VideoUrlAnalyzer.isRejectedContentType(contentType)) {
             removeCandidate(tabId, candidate.dedupeKey)
             return
+        }
+
+        // Inspect actual bytes: if it's an HLS playlist (#EXTM3U), switch to HLS probe!
+        if (sampleBytes.isNotEmpty()) {
+            val headText = String(sampleBytes, Charsets.UTF_8).trimStart()
+            if (headText.startsWith("#EXTM3U", ignoreCase = true)) {
+                val asHls = candidate.copy(format = VideoFormat.HLS, mimeType = VideoFormat.HLS.defaultMimeType)
+                updateCandidate(tabId, candidate.dedupeKey) { asHls }
+                probeHlsPlaylist(tabId, asHls)
+                return
+            }
+            if (VideoUrlAnalyzer.looksLikeHtmlOrErrorText(sampleBytes, sampleBytes.size)) {
+                removeCandidate(tabId, candidate.dedupeKey)
+                return
+            }
         }
 
         val inferredFormat = if (contentType.isNotBlank()) {
@@ -458,11 +535,16 @@ class VideoSnifferEngine(
             candidate.format
         }
 
-        // If server actually returned an M3U8 playlist despite non-.m3u8 URL, switch to HLS probe!
         if (inferredFormat == VideoFormat.HLS && candidate.format != VideoFormat.HLS) {
             val asHls = candidate.copy(format = VideoFormat.HLS, mimeType = VideoFormat.HLS.defaultMimeType)
             updateCandidate(tabId, candidate.dedupeKey) { asHls }
             probeHlsPlaylist(tabId, asHls)
+            return
+        }
+
+        // Drop tiny non-video stubs/previews/error files (< 120 KB)
+        if (totalSize in 1L until MIN_DIRECT_VIDEO_BYTES) {
+            removeCandidate(tabId, candidate.dedupeKey)
             return
         }
 
@@ -478,13 +560,41 @@ class VideoSnifferEngine(
                 format = inferredFormat,
                 mimeType = contentType.ifBlank { inferredFormat.defaultMimeType },
                 fileName = updatedFileName,
-                sizeBytes = if (contentLength > 0L) contentLength else cur.sizeBytes,
+                sizeBytes = if (totalSize > 0L) totalSize else cur.sizeBytes,
+                isEstimatedSize = false,
                 isProbed = true
             )
         }
     }
 
-    private fun buildRequest(url: String, referer: String, userAgent: String): Request.Builder {
+    private fun executeWithFallback(
+        url: String,
+        referer: String,
+        userAgent: String,
+        rangeHeader: String? = null
+    ): Response? {
+        val firstReq = buildRequest(url, referer, userAgent, includeOrigin = true).apply {
+            if (!rangeHeader.isNullOrBlank()) header("Range", rangeHeader)
+        }.build()
+        val firstResp = runCatching { httpClient.newCall(firstReq).execute() }.getOrNull()
+        if (firstResp != null && firstResp.code != 403) {
+            return firstResp
+        }
+        firstResp?.close()
+
+        // Retry without Origin header (some video CDNs reject unexpected Origin on GET)
+        val retryReq = buildRequest(url, referer, userAgent, includeOrigin = false).apply {
+            if (!rangeHeader.isNullOrBlank()) header("Range", rangeHeader)
+        }.build()
+        return runCatching { httpClient.newCall(retryReq).execute() }.getOrNull()
+    }
+
+    private fun buildRequest(
+        url: String,
+        referer: String,
+        userAgent: String,
+        includeOrigin: Boolean
+    ): Request.Builder {
         val builder = Request.Builder()
             .url(url)
             .header("Accept", "*/*")
@@ -493,9 +603,11 @@ class VideoSnifferEngine(
         }
         if (referer.isNotBlank()) {
             builder.header("Referer", referer)
-            val origin = VideoUrlAnalyzer.extractOrigin(referer)
-            if (origin.isNotBlank()) {
-                builder.header("Origin", origin)
+            if (includeOrigin) {
+                val origin = VideoUrlAnalyzer.extractOrigin(referer)
+                if (origin.isNotBlank()) {
+                    builder.header("Origin", origin)
+                }
             }
         }
         val cookie = runCatching {

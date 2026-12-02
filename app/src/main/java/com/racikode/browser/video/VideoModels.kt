@@ -6,13 +6,13 @@ enum class VideoFormat(
     val defaultMimeType: String,
     val downloadHint: String
 ) {
-    MP4("MP4", "mp4", "video/mp4", "Direct MP4 • Multi-thread download"),
-    WEBM("WEBM", "webm", "video/webm", "Direct WebM • Multi-thread download"),
-    MKV("MKV", "mkv", "video/x-matroska", "Direct MKV • Multi-thread download"),
-    MOV("MOV", "mov", "video/quicktime", "Direct MOV • Multi-thread download"),
-    HLS("HLS", "ts", "application/vnd.apple.mpegurl", "HLS Stream • Auto-merged to playable video"),
-    DASH("DASH", "mpd", "application/dash+xml", "MPEG-DASH Manifest"),
-    TS("TS", "ts", "video/mp2t", "MPEG-TS Video Stream"),
+    MP4("MP4", "mp4", "video/mp4", "Video MP4 langsung • Siap putar"),
+    WEBM("WEBM", "webm", "video/webm", "Video WebM langsung • Siap putar"),
+    MKV("MKV", "mkv", "video/x-matroska", "Video MKV langsung • Siap putar"),
+    MOV("MOV", "mov", "video/quicktime", "Video MOV langsung • Siap putar"),
+    HLS("HLS", "ts", "application/vnd.apple.mpegurl", "Stream HLS • Otomatis digabung jadi video"),
+    DASH("DASH", "mpd", "application/dash+xml", "Manifest MPEG-DASH"),
+    TS("TS", "ts", "video/mp2t", "Video MPEG-TS"),
     OTHER("VIDEO", "mp4", "video/mp4", "Video Stream");
 
     val isDirectlyDownloadable: Boolean
@@ -22,7 +22,7 @@ enum class VideoFormat(
 enum class VideoSourceType(val label: String) {
     NETWORK_SNIFF("Stream"),
     DOM_VIDEO("Player"),
-    HLS_VARIANT("HLS Quality"),
+    HLS_VARIANT("Kualitas HLS"),
     META_TAG("Meta"),
     DIRECT_LINK("Link")
 }
@@ -50,13 +50,26 @@ data class HlsKeyInfo(
             !method.equals("AES-128", ignoreCase = true)
 }
 
+data class HlsSegment(
+    val url: String,
+    val byteRangeLength: Long = -1L,
+    val byteRangeOffset: Long = -1L
+) {
+    val hasByteRange: Boolean
+        get() = byteRangeLength > 0L && byteRangeOffset >= 0L
+}
+
 data class HlsMediaPlaylist(
     val playlistUrl: String,
     val segments: List<String>,
+    val segmentEntries: List<HlsSegment> = segments.map { HlsSegment(it) },
     val initMapUrl: String? = null,
+    val initMapByteRangeLength: Long = -1L,
+    val initMapByteRangeOffset: Long = -1L,
     val keyInfo: HlsKeyInfo? = null,
     val totalDurationSec: Double = 0.0,
-    val mediaSequence: Long = 0L
+    val mediaSequence: Long = 0L,
+    val isNonVideoTrack: Boolean = false
 )
 
 data class DetectedVideo(
@@ -74,6 +87,7 @@ data class DetectedVideo(
     val height: Int = 0,
     val durationSec: Long = 0L,
     val sizeBytes: Long = -1L,
+    val isEstimatedSize: Boolean = false,
     val bitrateBps: Long = 0L,
     val posterUrl: String = "",
     val referer: String = "",

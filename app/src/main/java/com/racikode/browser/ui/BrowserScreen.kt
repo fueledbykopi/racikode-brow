@@ -651,7 +651,8 @@ fun BrowserScreen(
         AnimatedVisibility(
             visible = !prefs.hasSeenOnboarding || showOnboardingReplay,
             enter = fadeIn(),
-            exit = fadeOut()
+            exit = fadeOut(),
+            modifier = Modifier.fillMaxSize()
         ) {
             WelcomeOnboardingOverlay(
                 onFinish = {

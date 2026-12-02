@@ -179,4 +179,45 @@ class VideoUrlAnalyzerTest {
         assertEquals("https://www.example.com", VideoUrlAnalyzer.extractOrigin("https://www.example.com/watch?v=123"))
         assertEquals(VideoFormat.HLS, VideoUrlAnalyzer.inferFormat("https://cdn.example.com/stream/123", VideoFormat.HLS.defaultMimeType))
     }
+
+    @Test
+    fun rejectsEmbedPagesHtmlErrorBodiesAndSubtitlePlaylists() {
+        assertFalse(VideoUrlAnalyzer.isCandidateVideoRequest("https://www.youtube.com/embed/dQw4w9WgXcQ"))
+        assertFalse(VideoUrlAnalyzer.isCandidateVideoRequest("https://player.vimeo.com/video/123456"))
+        assertFalse(VideoUrlAnalyzer.isCandidateVideoRequest("https://example.com/api/track?type=video&event=start"))
+        assertTrue(VideoUrlAnalyzer.looksLikeHtmlOrErrorText("<!DOCTYPE html><html><body>403</body></html>".toByteArray()))
+        assertTrue(VideoUrlAnalyzer.looksLikeHtmlOrErrorText("""{"error":"forbidden"}""".toByteArray()))
+
+        // Valid MP4 ftyp header
+        val mp4Header = byteArrayOf(0x00, 0x00, 0x00, 0x18, 'f'.code.toByte(), 't'.code.toByte(), 'y'.code.toByte(), 'p'.code.toByte(), 'm'.code.toByte(), 'p'.code.toByte(), '4'.code.toByte(), '2'.code.toByte())
+        assertTrue(VideoUrlAnalyzer.isKnownVideoMagicBytes(mp4Header))
+        assertFalse(VideoUrlAnalyzer.looksLikeHtmlOrErrorText(mp4Header))
+
+        // Subtitle playlist detected as non-video track
+        val vttPlaylist = """
+            #EXTM3U
+            #EXTINF:5.0,
+            sub_01.vtt
+        """.trimIndent()
+        assertTrue(VideoUrlAnalyzer.parseHlsMediaPlaylist("https://cdn.example.com/subs.m3u8", vttPlaylist).isNonVideoTrack)
+
+        // Byte-range HLS parsing
+        val byteRangePlaylist = """
+            #EXTM3U
+            #EXT-X-MAP:URI="video.mp4",BYTERANGE="720@0"
+            #EXTINF:6.0,
+            #EXT-X-BYTERANGE:120000@720
+            video.mp4
+            #EXTINF:6.0,
+            #EXT-X-BYTERANGE:130000
+            video.mp4
+        """.trimIndent()
+        val br = VideoUrlAnalyzer.parseHlsMediaPlaylist("https://cdn.example.com/hls/v.m3u8", byteRangePlaylist)
+        assertEquals(720L, br.initMapByteRangeLength)
+        assertEquals(2, br.segmentEntries.size)
+        assertEquals(120000L, br.segmentEntries[0].byteRangeLength)
+        assertEquals(720L, br.segmentEntries[0].byteRangeOffset)
+        assertEquals(130000L, br.segmentEntries[1].byteRangeLength)
+        assertEquals(120720L, br.segmentEntries[1].byteRangeOffset)
+    }
 }

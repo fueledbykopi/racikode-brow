@@ -10,11 +10,10 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -36,11 +35,13 @@ import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.OndemandVideo
 import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.SdStorage
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -74,9 +75,17 @@ import com.racikode.browser.video.DetectedVideo
 import com.racikode.browser.video.VideoFormat
 import com.racikode.browser.video.VideoUrlAnalyzer
 
+private fun formatVideoSizeDisplay(video: DetectedVideo): String {
+    if (video.sizeBytes > 0L) {
+        val formatted = DownloadChunkPlanner.formatBytes(video.sizeBytes)
+        return if (video.isEstimatedSize) "~$formatted" else formatted
+    }
+    return if (!video.isProbed) "Mengukur..." else "Ukuran dinamis"
+}
+
 /**
  * Proactive Liquid Glass floating banner telling the user that downloadable video(s)
- * were detected on the current webpage, with a clear summary of the best pick.
+ * were detected on the current webpage, with clear quality and file size preview.
  */
 @Composable
 fun VideoFoundFloatingPrompt(
@@ -91,15 +100,16 @@ fun VideoFoundFloatingPrompt(
     if (downloadable.isEmpty()) return
 
     val topPick = downloadable.firstOrNull { it.isRecommended } ?: downloadable.first()
+    val sizeText = if (topPick.sizeBytes > 0L) formatVideoSizeDisplay(topPick) else ""
     val pickSummary = buildString {
         if (topPick.qualityLabel.isNotBlank()) {
             append(topPick.qualityLabel)
             append(" ")
         }
         append(topPick.format.badge)
-        if (topPick.sizeBytes > 0L) {
+        if (sizeText.isNotEmpty()) {
             append(" • ")
-            append(DownloadChunkPlanner.formatBytes(topPick.sizeBytes))
+            append(sizeText)
         } else if (topPick.durationSec > 0L) {
             append(" • ")
             append(VideoUrlAnalyzer.formatDuration(topPick.durationSec))
@@ -124,16 +134,16 @@ fun VideoFoundFloatingPrompt(
         ) {
             Box(
                 modifier = Modifier
-                    .size(36.dp)
+                    .size(38.dp)
                     .clip(CircleShape)
-                    .background(theme.primaryAccent.copy(alpha = 0.18f)),
+                    .background(theme.primaryAccent.copy(alpha = 0.2f)),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
                     imageVector = Icons.Rounded.OndemandVideo,
                     contentDescription = null,
                     tint = theme.primaryAccent,
-                    modifier = Modifier.size(20.dp)
+                    modifier = Modifier.size(21.dp)
                 )
             }
 
@@ -151,9 +161,9 @@ fun VideoFoundFloatingPrompt(
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
-                    text = "Saran: $pickSummary",
+                    text = "Terbaik: $pickSummary",
                     color = theme.onSurfaceMuted,
-                    fontSize = 11.5.sp,
+                    fontSize = 12.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -167,7 +177,7 @@ fun VideoFoundFloatingPrompt(
                     .clickable { onOpenGrabber() }
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
@@ -178,10 +188,10 @@ fun VideoFoundFloatingPrompt(
                         modifier = Modifier.size(14.dp)
                     )
                     Text(
-                        text = "Unduh",
+                        text = "Pilih",
                         color = Color.White,
                         fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold
+                        fontWeight = FontWeight.Bold
                     )
                 }
             }
@@ -192,7 +202,7 @@ fun VideoFoundFloatingPrompt(
             ) {
                 Icon(
                     imageVector = Icons.Rounded.Close,
-                    contentDescription = "Dismiss",
+                    contentDescription = "Tutup",
                     tint = theme.onSurfaceMuted,
                     modifier = Modifier.size(16.dp)
                 )
@@ -237,12 +247,12 @@ fun VideoGrabberSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(min = 340.dp, max = 660.dp)
+                .heightIn(min = 360.dp, max = 690.dp)
                 .padding(horizontal = 16.dp)
                 .padding(bottom = 22.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            // Header
+            // 1. Clean Header
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -252,17 +262,18 @@ fun VideoGrabberSheet(
                     Text(
                         text = "Video Grabber",
                         color = theme.onSurface,
-                        fontSize = 20.sp,
-                        fontWeight = FontWeight.Bold
+                        fontSize = 21.sp,
+                        fontWeight = FontWeight.ExtraBold
                     )
+                    Spacer(modifier = Modifier.height(2.dp))
                     Text(
                         text = when {
-                            isScanning -> "Memindai video di $domain..."
-                            videos.isEmpty() -> "Tidak ada video terdeteksi di $domain"
-                            else -> "${videos.size} sumber video ditemukan di $domain"
+                            isScanning -> "Memindai video & mengukur ukuran di $domain..."
+                            videos.isEmpty() -> "Belum ada video terdeteksi di $domain"
+                            else -> "${downloadableVideos.size} video siap unduh • $domain"
                         },
                         color = theme.onSurfaceMuted,
-                        fontSize = 12.sp,
+                        fontSize = 12.5.sp,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -272,19 +283,26 @@ fun VideoGrabberSheet(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    IconButton(onClick = onScanAgain) {
-                        if (isScanning) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(18.dp),
-                                color = theme.primaryAccent,
-                                strokeWidth = 2.dp
-                            )
-                        } else {
-                            Icon(
-                                imageVector = Icons.Rounded.Refresh,
-                                contentDescription = "Scan Ulang",
-                                tint = theme.primaryAccent
-                            )
+                    Surface(
+                        shape = CircleShape,
+                        color = theme.surfaceElevated,
+                        border = BorderStroke(0.75.dp, theme.glassBorder)
+                    ) {
+                        IconButton(onClick = onScanAgain, modifier = Modifier.size(38.dp)) {
+                            if (isScanning) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(18.dp),
+                                    color = theme.primaryAccent,
+                                    strokeWidth = 2.dp
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Rounded.Refresh,
+                                    contentDescription = "Scan Ulang",
+                                    tint = theme.primaryAccent,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
                         }
                     }
 
@@ -299,23 +317,26 @@ fun VideoGrabberSheet(
                                     Toast.LENGTH_SHORT
                                 ).show()
                             },
-                            colors = ButtonDefaults.buttonColors(containerColor = theme.primaryAccent),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = theme.primaryAccent,
+                                contentColor = Color.White
+                            ),
                             shape = RoundedCornerShape(14.dp)
                         ) {
                             Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(modifier = Modifier.width(4.dp))
-                            Text("Semua (${downloadableVideos.size})", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                            Text("Semua (${downloadableVideos.size})", fontSize = 12.sp, fontWeight = FontWeight.Bold)
                         }
                     }
                 }
             }
 
-            // Smart "What to Download" Recommendation Card
+            // 2. Concise Recommendation Strip
             if (recommendedVideo != null) {
                 Surface(
                     shape = RoundedCornerShape(16.dp),
-                    color = theme.primaryAccent.copy(alpha = 0.12f),
-                    border = BorderStroke(1.dp, theme.primaryAccent.copy(alpha = 0.35f))
+                    color = theme.primaryAccent.copy(alpha = 0.13f),
+                    border = BorderStroke(1.dp, theme.primaryAccent.copy(alpha = 0.38f))
                 ) {
                     Row(
                         modifier = Modifier
@@ -332,29 +353,23 @@ fun VideoGrabberSheet(
                         )
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "Rekomendasi Unduhan Terbaik",
+                                text = "Pilihan Terbaik untuk Diunduh",
                                 color = theme.primaryAccent,
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.Bold
                             )
-                            val detail = buildString {
-                                if (recommendedVideo.qualityLabel.isNotBlank()) {
-                                    append(recommendedVideo.qualityLabel)
-                                    append(" ")
-                                }
-                                append(recommendedVideo.format.badge)
-                                if (recommendedVideo.sizeBytes > 0L) {
-                                    append(" (")
-                                    append(DownloadChunkPlanner.formatBytes(recommendedVideo.sizeBytes))
-                                    append(")")
-                                }
-                            }
-                            val advice = when (recommendedVideo.format) {
-                                VideoFormat.HLS -> "Pilih $detail — browser akan otomatis menggabungkan stream HLS menjadi file video utuh."
-                                else -> "Pilih $detail — unduhan langsung multi-thread tercepat dengan kualitas terbaik di halaman ini."
-                            }
+                            val sizeLabel = if (recommendedVideo.sizeBytes > 0L) {
+                                " • ${formatVideoSizeDisplay(recommendedVideo)}"
+                            } else ""
+                            val qualLabel = recommendedVideo.qualityLabel.ifBlank { recommendedVideo.format.badge }
                             Text(
-                                text = advice,
+                                text = "$qualLabel (${recommendedVideo.format.badge}$sizeLabel) — ${
+                                    if (recommendedVideo.format == VideoFormat.HLS) {
+                                        "stream digabung otomatis menjadi video siap putar."
+                                    } else {
+                                        "unduhan langsung kualitas terbaik di halaman ini."
+                                    }
+                                }",
                                 color = theme.onSurface,
                                 fontSize = 12.sp,
                                 lineHeight = 16.sp
@@ -364,12 +379,12 @@ fun VideoGrabberSheet(
                 }
             }
 
-            // Detected Videos List or Helpful Empty State
+            // 3. Videos List or Helpful Empty State
             if (videos.isEmpty()) {
                 Surface(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(vertical = 12.dp),
+                        .padding(vertical = 8.dp),
                     shape = RoundedCornerShape(20.dp),
                     color = theme.surfaceElevated,
                     border = BorderStroke(0.75.dp, theme.glassBorder)
@@ -383,9 +398,9 @@ fun VideoGrabberSheet(
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(52.dp)
+                                .size(54.dp)
                                 .clip(CircleShape)
-                                .background(theme.primaryAccent.copy(alpha = 0.14f)),
+                                .background(theme.primaryAccent.copy(alpha = 0.16f)),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
@@ -398,23 +413,26 @@ fun VideoGrabberSheet(
                         Text(
                             text = "Belum Ada Video Terdeteksi",
                             color = theme.onSurface,
-                            fontSize = 15.sp,
+                            fontSize = 15.5.sp,
                             fontWeight = FontWeight.Bold
                         )
                         Text(
-                            text = "Putar video di halaman ini selama 1–2 detik agar browser menangkap aliran videonya, lalu ketuk Scan Halaman.",
+                            text = "Putar video di halaman ini selama 1–2 detik agar browser menangkap aliran video aslinya, lalu ketuk Scan Halaman.",
                             color = theme.onSurfaceMuted,
                             fontSize = 12.5.sp,
                             lineHeight = 18.sp
                         )
                         Button(
                             onClick = onScanAgain,
-                            colors = ButtonDefaults.buttonColors(containerColor = theme.primaryAccent),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = theme.primaryAccent,
+                                contentColor = Color.White
+                            ),
                             shape = RoundedCornerShape(14.dp)
                         ) {
                             Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text("Scan Halaman Sekarang", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                            Text("Scan Halaman Sekarang", fontSize = 13.sp, fontWeight = FontWeight.Bold)
                         }
                     }
                 }
@@ -447,9 +465,7 @@ fun VideoGrabberSheet(
                                 }
                             },
                             onRetry = { dlId -> onRetryDownload(dlId) },
-                            onCustomize = {
-                                onCustomizeDownload(video)
-                            },
+                            onCustomize = { onCustomizeDownload(video) },
                             onCopyUrl = {
                                 val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                                 cm.setPrimaryClip(ClipData.newPlainText("Video URL", video.url))
@@ -460,41 +476,35 @@ fun VideoGrabberSheet(
                 }
             }
 
-            // Quick Footer to Open Download Manager
-            if (queuedIds.isNotEmpty() || videos.isNotEmpty()) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = if (queuedIds.isNotEmpty()) {
-                            "${queuedIds.size} unduhan dimulai"
-                        } else {
-                            "File disimpan di Downloads/BrowserGuweh"
-                        },
-                        color = theme.onSurfaceMuted,
-                        fontSize = 11.5.sp
+            // 4. Footer Bar
+            HorizontalDivider(color = theme.glassBorder.copy(alpha = 0.5f), thickness = 0.5.dp)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Disimpan di Downloads/BrowserGuweh",
+                    color = theme.onSurfaceMuted,
+                    fontSize = 11.5.sp
+                )
+                TextButton(onClick = {
+                    onDismiss()
+                    onOpenDownloads()
+                }) {
+                    Icon(
+                        imageVector = Icons.Rounded.FolderOpen,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
                     )
-                    TextButton(onClick = {
-                        onDismiss()
-                        onOpenDownloads()
-                    }) {
-                        Icon(
-                            imageVector = Icons.Rounded.FolderOpen,
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text("Download Manager", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
-                    }
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("Download Manager", fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
                 }
             }
         }
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun DetectedVideoCard(
     video: DetectedVideo,
@@ -507,121 +517,141 @@ private fun DetectedVideoCard(
     onCopyUrl: () -> Unit
 ) {
     val theme = LocalBrowserTheme.current
+    val sizeDisplay = formatVideoSizeDisplay(video)
     val borderColor = when {
-        video.isRecommended -> theme.primaryAccent.copy(alpha = 0.7f)
-        video.isDrmProtected -> theme.dangerRed.copy(alpha = 0.5f)
+        video.isRecommended -> theme.primaryAccent.copy(alpha = 0.8f)
+        video.isDrmProtected -> theme.dangerRed.copy(alpha = 0.55f)
         else -> theme.glassBorder
     }
 
     Surface(
         shape = RoundedCornerShape(18.dp),
         color = theme.surfaceElevated,
-        border = BorderStroke(if (video.isRecommended) 1.25.dp else 0.75.dp, borderColor)
+        border = BorderStroke(if (video.isRecommended) 1.4.dp else 0.85.dp, borderColor)
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            // Top badges & title
+            // Row 1: Quality + Format + Recommended Tag on left | BOLD VIDEO SIZE on right
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.Top,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(40.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(
-                            if (video.isRecommended) theme.primaryAccent.copy(alpha = 0.2f)
-                            else theme.background.copy(alpha = 0.65f)
-                        ),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = if (video.isDrmProtected) Icons.Rounded.Lock else Icons.Rounded.OndemandVideo,
-                        contentDescription = null,
-                        tint = when {
-                            video.isDrmProtected -> theme.dangerRed
-                            video.isRecommended -> theme.primaryAccent
-                            else -> theme.onSurface
-                        },
-                        modifier = Modifier.size(21.dp)
-                    )
-                }
-
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(3.dp)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     if (video.isRecommended) {
                         Surface(
                             shape = RoundedCornerShape(8.dp),
-                            color = theme.primaryAccent.copy(alpha = 0.18f)
+                            color = theme.primaryAccent
                         ) {
                             Text(
-                                text = "REKOMENDASI",
-                                color = theme.primaryAccent,
-                                fontSize = 9.5.sp,
+                                text = "TERBAIK",
+                                color = Color.White,
+                                fontSize = 10.sp,
                                 fontWeight = FontWeight.ExtraBold,
-                                letterSpacing = 0.5.sp,
-                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                letterSpacing = 0.4.sp,
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
                             )
                         }
                     }
 
-                    Text(
-                        text = video.fileName,
-                        color = theme.onSurface,
-                        fontSize = 13.5.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = theme.primaryAccent.copy(alpha = 0.16f),
+                        border = BorderStroke(0.5.dp, theme.primaryAccent.copy(alpha = 0.4f))
+                    ) {
+                        Text(
+                            text = if (video.qualityLabel.isNotBlank()) {
+                                "${video.qualityLabel} • ${video.format.badge}"
+                            } else {
+                                video.format.badge
+                            },
+                            color = theme.primaryAccent,
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                        )
+                    }
+                }
 
-                    Text(
-                        text = if (video.isDrmProtected) {
-                            "Dilindungi DRM — tidak dapat diunduh langsung"
+                // Prominent Size Badge
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = if (video.sizeBytes > 0L) {
+                        theme.shieldGreen.copy(alpha = 0.16f)
+                    } else {
+                        theme.background.copy(alpha = 0.7f)
+                    },
+                    border = BorderStroke(
+                        0.75.dp,
+                        if (video.sizeBytes > 0L) theme.shieldGreen.copy(alpha = 0.45f) else theme.glassBorder
+                    )
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        if (!video.isProbed && video.sizeBytes <= 0L) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(11.dp),
+                                color = theme.primaryAccent,
+                                strokeWidth = 1.6.dp
+                            )
                         } else {
-                            video.format.downloadHint
-                        },
-                        color = if (video.isDrmProtected) theme.dangerRed else theme.onSurfaceMuted,
-                        fontSize = 11.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                            Icon(
+                                imageVector = Icons.Rounded.SdStorage,
+                                contentDescription = null,
+                                tint = if (video.sizeBytes > 0L) theme.shieldGreen else theme.onSurfaceMuted,
+                                modifier = Modifier.size(13.dp)
+                            )
+                        }
+                        Text(
+                            text = sizeDisplay,
+                            color = if (video.sizeBytes > 0L) theme.shieldGreen else theme.onSurfaceMuted,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.ExtraBold
+                        )
+                    }
                 }
             }
 
-            // Metadata Chips Row
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                VideoMetaChip(
-                    label = video.format.badge,
-                    accent = true
+            // Row 2: Video Title + Secondary Details (Duration, Bitrate, Hint)
+            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Text(
+                    text = video.fileName,
+                    color = theme.onSurface,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
                 )
-                if (video.qualityLabel.isNotBlank()) {
-                    VideoMetaChip(
-                        label = video.qualityLabel,
-                        accent = video.resolutionRank >= 720
+
+                val details = buildList {
+                    if (video.durationSec > 0L) add("Durasi ${VideoUrlAnalyzer.formatDuration(video.durationSec)}")
+                    if (video.bitrateBps > 0L) add(VideoUrlAnalyzer.formatBitrate(video.bitrateBps))
+                    add(
+                        if (video.isDrmProtected) "Dilindungi DRM (tidak bisa diunduh)"
+                        else video.format.downloadHint
                     )
-                }
-                if (video.sizeBytes > 0L) {
-                    VideoMetaChip(label = DownloadChunkPlanner.formatBytes(video.sizeBytes))
-                } else if (video.bitrateBps > 0L) {
-                    VideoMetaChip(label = VideoUrlAnalyzer.formatBitrate(video.bitrateBps))
-                }
-                if (video.durationSec > 0L) {
-                    VideoMetaChip(label = VideoUrlAnalyzer.formatDuration(video.durationSec))
-                }
-                VideoMetaChip(label = video.source.label)
+                }.joinToString("  •  ")
+
+                Text(
+                    text = details,
+                    color = if (video.isDrmProtected) theme.dangerRed else theme.onSurfaceMuted,
+                    fontSize = 11.5.sp,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
 
-            // Live Download Status Bar (when active, completed, or failed)
+            // Row 3: Live Download Progress / Error Status
             if (downloadItem != null) {
                 when (downloadItem.status) {
                     DownloadStatus.QUEUED, DownloadStatus.RUNNING -> {
@@ -629,55 +659,65 @@ private fun DetectedVideoCard(
                             if (downloadItem.totalBytes > 0L) {
                                 LinearProgressIndicator(
                                     progress = { downloadItem.progressFraction },
-                                    modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(4.dp)),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(6.dp)
+                                        .clip(RoundedCornerShape(4.dp)),
                                     color = theme.primaryAccent,
                                     trackColor = theme.glassBorder
                                 )
                             } else {
                                 LinearProgressIndicator(
-                                    modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(4.dp)),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(6.dp)
+                                        .clip(RoundedCornerShape(4.dp)),
                                     color = theme.primaryAccent,
                                     trackColor = theme.glassBorder
                                 )
                             }
                             val statusInfo = buildString {
                                 if (downloadItem.totalBytes > 0L) {
-                                    append("${downloadItem.progressPercent}% • ")
+                                    append("${downloadItem.progressPercent}%  •  ")
                                     append(DownloadChunkPlanner.formatBytes(downloadItem.downloadedBytes))
                                     append(" / ")
                                     append(DownloadChunkPlanner.formatBytes(downloadItem.totalBytes))
                                 } else {
-                                    append("Mengunduh • ")
+                                    append("Mengunduh  •  ")
                                     append(DownloadChunkPlanner.formatBytes(downloadItem.downloadedBytes))
                                 }
                                 if (downloadItem.speedBytesPerSec > 0L) {
-                                    append(" • ")
+                                    append("  •  ")
                                     append(DownloadChunkPlanner.formatSpeed(downloadItem.speedBytesPerSec))
                                 }
                             }
                             Text(
                                 text = statusInfo,
                                 color = theme.primaryAccent,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Medium
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.SemiBold
                             )
                         }
                     }
                     DownloadStatus.FAILED -> {
-                        Text(
-                            text = "Gagal: ${downloadItem.errorMessage ?: "Koneksi terputus"}",
-                            color = theme.dangerRed,
-                            fontSize = 11.5.sp,
-                            fontWeight = FontWeight.Medium,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = theme.dangerRed.copy(alpha = 0.14f)
+                        ) {
+                            Text(
+                                text = "Gagal: ${downloadItem.errorMessage ?: "Server menolak unduhan"}",
+                                color = theme.dangerRed,
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Medium,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                            )
+                        }
                     }
                     else -> {}
                 }
             }
 
-            // Action Buttons Row
+            // Row 4: Clear Action Buttons
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -689,32 +729,44 @@ private fun DetectedVideoCard(
                         dlStatus == DownloadStatus.COMPLETED && downloadItem != null -> {
                             Button(
                                 onClick = { onOpenDownloaded(downloadItem) },
-                                modifier = Modifier.weight(1f),
-                                colors = ButtonDefaults.buttonColors(containerColor = theme.shieldGreen),
+                                modifier = Modifier.weight(1f).height(42.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = theme.shieldGreen,
+                                    contentColor = Color.White
+                                ),
                                 shape = RoundedCornerShape(12.dp)
                             ) {
                                 Icon(Icons.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(modifier = Modifier.width(6.dp))
-                                Text("Selesai • Putar Video", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+                                Text(
+                                    text = "Putar Video (${DownloadChunkPlanner.formatBytes(downloadItem.downloadedBytes)})",
+                                    fontSize = 12.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
                             }
                         }
                         dlStatus == DownloadStatus.FAILED && downloadItem != null -> {
                             Button(
                                 onClick = { onRetry(downloadItem.id) },
-                                modifier = Modifier.weight(1f),
-                                colors = ButtonDefaults.buttonColors(containerColor = theme.dangerRed),
+                                modifier = Modifier.weight(1f).height(42.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = theme.dangerRed,
+                                    contentColor = Color.White
+                                ),
                                 shape = RoundedCornerShape(12.dp)
                             ) {
                                 Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(modifier = Modifier.width(6.dp))
-                                Text("Coba Lagi", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+                                Text("Coba Unduh Lagi", fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
                             }
                         }
                         dlStatus == DownloadStatus.RUNNING || dlStatus == DownloadStatus.QUEUED || isQueued -> {
                             Button(
                                 onClick = {},
                                 enabled = false,
-                                modifier = Modifier.weight(1f),
+                                modifier = Modifier.weight(1f).height(42.dp),
                                 colors = ButtonDefaults.buttonColors(
                                     disabledContainerColor = theme.primaryAccent.copy(alpha = 0.72f),
                                     disabledContentColor = Color.White
@@ -730,26 +782,41 @@ private fun DetectedVideoCard(
                                         "Mengunduh..."
                                     },
                                     fontSize = 12.5.sp,
-                                    fontWeight = FontWeight.SemiBold
+                                    fontWeight = FontWeight.Bold
                                 )
                             }
                         }
                         else -> {
+                            val btnLabel = if (video.sizeBytes > 0L) {
+                                "Unduh ${video.format.badge} • $sizeDisplay"
+                            } else {
+                                "Unduh ${video.format.badge}"
+                            }
                             Button(
                                 onClick = onDownload,
-                                modifier = Modifier.weight(1f),
-                                colors = ButtonDefaults.buttonColors(containerColor = theme.primaryAccent),
+                                modifier = Modifier.weight(1f).height(42.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = theme.primaryAccent,
+                                    contentColor = Color.White
+                                ),
                                 shape = RoundedCornerShape(12.dp)
                             ) {
                                 Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(modifier = Modifier.width(6.dp))
-                                Text("Download Video", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+                                Text(
+                                    text = btnLabel,
+                                    fontSize = 12.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
                             }
                         }
                     }
 
                     OutlinedButton(
                         onClick = onCustomize,
+                        modifier = Modifier.height(42.dp),
                         shape = RoundedCornerShape(12.dp),
                         border = BorderStroke(0.75.dp, theme.glassBorder)
                     ) {
@@ -762,12 +829,12 @@ private fun DetectedVideoCard(
                     }
                 } else {
                     Surface(
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier.weight(1f).height(42.dp),
                         shape = RoundedCornerShape(12.dp),
-                        color = theme.background.copy(alpha = 0.55f)
+                        color = theme.background.copy(alpha = 0.6f)
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                            modifier = Modifier.padding(horizontal = 12.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
@@ -778,7 +845,7 @@ private fun DetectedVideoCard(
                                 modifier = Modifier.size(15.dp)
                             )
                             Text(
-                                text = if (video.isDrmProtected) "Stream DRM" else "Salin Link Manifest",
+                                text = if (video.isDrmProtected) "Dilindungi DRM" else "Salin Link Manifest",
                                 color = theme.onSurfaceMuted,
                                 fontSize = 12.sp
                             )
@@ -788,6 +855,7 @@ private fun DetectedVideoCard(
 
                 OutlinedButton(
                     onClick = onCopyUrl,
+                    modifier = Modifier.height(42.dp),
                     shape = RoundedCornerShape(12.dp),
                     border = BorderStroke(0.75.dp, theme.glassBorder)
                 ) {
@@ -800,29 +868,5 @@ private fun DetectedVideoCard(
                 }
             }
         }
-    }
-}
-
-@Composable
-private fun VideoMetaChip(
-    label: String,
-    accent: Boolean = false
-) {
-    val theme = LocalBrowserTheme.current
-    Surface(
-        shape = RoundedCornerShape(8.dp),
-        color = if (accent) theme.primaryAccent.copy(alpha = 0.16f) else theme.background.copy(alpha = 0.6f),
-        border = BorderStroke(
-            0.5.dp,
-            if (accent) theme.primaryAccent.copy(alpha = 0.4f) else theme.glassBorder
-        )
-    ) {
-        Text(
-            text = label,
-            color = if (accent) theme.primaryAccent else theme.onSurfaceMuted,
-            fontSize = 11.sp,
-            fontWeight = if (accent) FontWeight.SemiBold else FontWeight.Medium,
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-        )
     }
 }

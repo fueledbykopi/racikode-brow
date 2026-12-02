@@ -26,7 +26,7 @@ data class BrowserPreferences(
     val stripTrackingParams: Boolean = true,
     val blockThirdPartyCookies: Boolean = true,
     val preferNativeWebsiteDarkMode: Boolean = true,
-    val forceDarkWeb: Boolean = false,
+    val forceDarkWeb: Boolean = true,
     val hasSeenOnboarding: Boolean = false,
     val desktopModeDefault: Boolean = false,
     val backgroundMediaPlayback: Boolean = true,
@@ -75,8 +75,8 @@ class PreferencesManager(context: Context) {
             stripTrackingParams = prefs.getBoolean("strip_tracking_params", true),
             blockThirdPartyCookies = prefs.getBoolean("block_3p_cookies", true),
             preferNativeWebsiteDarkMode = prefs.getBoolean("prefer_native_website_dark_mode", true),
-            forceDarkWeb = prefs.getBoolean("force_dark_web", false),
-            hasSeenOnboarding = prefs.getBoolean("has_seen_onboarding_v1", false),
+            forceDarkWeb = prefs.getBoolean("force_dark_web_v2", true),
+            hasSeenOnboarding = prefs.getBoolean("has_seen_onboarding_v2", false),
             desktopModeDefault = prefs.getBoolean("desktop_mode_default", false),
             backgroundMediaPlayback = prefs.getBoolean("background_media_playback", true),
             widevineDrmEnabled = prefs.getBoolean("widevine_drm_enabled", true),
@@ -167,7 +167,7 @@ class PreferencesManager(context: Context) {
     }
 
     fun setForceDarkWeb(enabled: Boolean) {
-        prefs.edit().putBoolean("force_dark_web", enabled).apply()
+        prefs.edit().putBoolean("force_dark_web_v2", enabled).apply()
         _state.update { it.copy(forceDarkWeb = enabled) }
     }
 
@@ -267,7 +267,7 @@ class PreferencesManager(context: Context) {
     }
 
     fun setHasSeenOnboarding(seen: Boolean) {
-        prefs.edit().putBoolean("has_seen_onboarding_v1", seen).apply()
+        prefs.edit().putBoolean("has_seen_onboarding_v2", seen).apply()
         _state.update { it.copy(hasSeenOnboarding = seen) }
     }
 

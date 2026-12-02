@@ -83,7 +83,7 @@ class MainActivity : ComponentActivity() {
             exitFullscreenVideo()
         }
 
-        requestNotificationPermissionIfNeeded()
+        requestInitialPermissionsIfNeeded()
         handleIncomingIntent(intent)
 
         setContent {
@@ -175,23 +175,23 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun requestNotificationPermissionIfNeeded() {
+    private fun requestInitialPermissionsIfNeeded() {
+        val needed = mutableListOf<String>()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            val granted = ContextCompat.checkSelfPermission(
-                this,
-                Manifest.permission.POST_NOTIFICATIONS
-            ) == PackageManager.PERMISSION_GRANTED
-            if (!granted) {
-                permissionLauncher.launch(arrayOf(Manifest.permission.POST_NOTIFICATIONS))
+            needed += Manifest.permission.POST_NOTIFICATIONS
+            needed += Manifest.permission.READ_MEDIA_VIDEO
+            needed += Manifest.permission.READ_MEDIA_IMAGES
+        } else {
+            needed += Manifest.permission.READ_EXTERNAL_STORAGE
+            if (Build.VERSION.SDK_INT <= Build.VERSION_CODES.Q) {
+                needed += Manifest.permission.WRITE_EXTERNAL_STORAGE
             }
-        } else if (Build.VERSION.SDK_INT == Build.VERSION_CODES.P) {
-            val granted = ContextCompat.checkSelfPermission(
-                this,
-                Manifest.permission.WRITE_EXTERNAL_STORAGE
-            ) == PackageManager.PERMISSION_GRANTED
-            if (!granted) {
-                permissionLauncher.launch(arrayOf(Manifest.permission.WRITE_EXTERNAL_STORAGE))
-            }
+        }
+        val missing = needed.filter {
+            ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED
+        }
+        if (missing.isNotEmpty()) {
+            permissionLauncher.launch(missing.toTypedArray())
         }
     }
 
