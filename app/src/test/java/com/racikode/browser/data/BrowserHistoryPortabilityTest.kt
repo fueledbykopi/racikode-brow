@@ -66,11 +66,11 @@ class BrowserHistoryPortabilityTest {
 
     @Test
     fun parsesQuotedCsvAndHtmlExports() {
-        val csv = """
-            url,title,visit_time,visit_count
-            "https://example.com/a","Hello, ""World""",2025-05-01T12:00:00Z,3
-            https://example.com/b,Simple Page,1700000000,1
-        """.trimIndent()
+        val csv = listOf(
+            "url,title,visit_time,visit_count",
+            "\"https://example.com/a\",\"Hello, \"\"World\"\"\",2025-05-01T12:00:00Z,3",
+            "https://example.com/b,Simple Page,1700000000,1"
+        ).joinToString("\n")
 
         val csvRes = BrowserHistoryPortability.parseHistoryText(csv)
         assertEquals(2, csvRes.entries.size)
