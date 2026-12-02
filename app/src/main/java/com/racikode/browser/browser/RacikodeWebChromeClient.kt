@@ -69,9 +69,20 @@ class RacikodeWebChromeClient(
             return true
         }
 
-        // Resolve window.open URL via lightweight transport WebView
+        // Resolve window.open URL via lightweight transport WebView (auto-destroyed after timeout to prevent leaks)
         val ctx = view?.context ?: return false
         val transportWebView = WebView(ctx)
+        var destroyed = false
+        val safeDestroy = {
+            if (!destroyed) {
+                destroyed = true
+                runCatching {
+                    transportWebView.stopLoading()
+                    transportWebView.destroy()
+                }
+            }
+        }
+        mainHandler.postDelayed({ safeDestroy() }, 10_000L)
         transportWebView.webViewClient = object : android.webkit.WebViewClient() {
             override fun shouldOverrideUrlLoading(v: WebView, req: android.webkit.WebResourceRequest): Boolean {
                 val url = req.url.toString()
@@ -83,7 +94,7 @@ class RacikodeWebChromeClient(
                 } else {
                     onOpenNewTabUrl(url)
                 }
-                transportWebView.destroy()
+                safeDestroy()
                 return true
             }
         }

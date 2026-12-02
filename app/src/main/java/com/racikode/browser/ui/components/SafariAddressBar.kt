@@ -160,7 +160,6 @@ fun SafariAddressBar(
             ToolbarAction.PRIVATE_SWITCH -> onTogglePrivateTap()
             ToolbarAction.BOOKMARKS -> onLibraryTap()
             ToolbarAction.DOWNLOADS -> onDownloadsTap()
-            ToolbarAction.VIDEO_GRABBER -> onVideoGrabberTap()
             ToolbarAction.SHIELDS -> onShieldsTap()
             ToolbarAction.EYE_CARE -> onEyeCareTap()
             ToolbarAction.DARK_MODE -> onToggleDarkWebTap()
@@ -533,21 +532,6 @@ private fun CompactToolbarOrb(
                     SafariActionGlyph(action = action, tab = tab, tint = iconTint, size = 20.dp)
                 }
             }
-            ToolbarAction.VIDEO_GRABBER -> {
-                Box(contentAlignment = Alignment.Center) {
-                    SafariActionGlyph(action = action, tab = tab, tint = iconTint, size = 20.dp)
-                    if (detectedVideoCount > 0) {
-                        Box(
-                            modifier = Modifier
-                                .align(Alignment.TopEnd)
-                                .padding(top = 6.dp, end = 6.dp)
-                                .size(6.dp)
-                                .clip(CircleShape)
-                                .background(theme.primaryAccent)
-                        )
-                    }
-                }
-            }
             ToolbarAction.SHIELDS -> {
                 Box(contentAlignment = Alignment.Center) {
                     Icon(
@@ -807,15 +791,6 @@ private fun SafariCustomizableIconRow(
                                     .background(theme.shieldGreen)
                             )
                         }
-                        if (action == ToolbarAction.VIDEO_GRABBER && detectedVideoCount > 0) {
-                            Box(
-                                modifier = Modifier
-                                    .align(Alignment.TopEnd)
-                                    .size(6.dp)
-                                    .clip(CircleShape)
-                                    .background(theme.primaryAccent)
-                            )
-                        }
                     }
                 }
             }
@@ -828,7 +803,6 @@ private fun isToolbarActionEnabled(action: ToolbarAction, tab: BrowserTab): Bool
     ToolbarAction.FORWARD -> tab.canGoForward
     ToolbarAction.READER -> !tab.isStartPage
     ToolbarAction.RELOAD -> !tab.isStartPage
-    ToolbarAction.VIDEO_GRABBER -> !tab.isStartPage
     else -> true
 }
 
@@ -1038,35 +1012,6 @@ private fun InteractiveSafariAddressPill(
 
                 if (!isCollapsed) {
                     if (!tab.isStartPage) {
-                        if (detectedVideoCount > 0) {
-                            Surface(
-                                shape = RoundedCornerShape(50),
-                                color = theme.primaryAccent.copy(alpha = 0.18f),
-                                modifier = Modifier
-                                    .padding(end = 4.dp)
-                                    .clip(RoundedCornerShape(50))
-                                    .clickable { onVideoGrabberTap() }
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(3.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.OndemandVideo,
-                                        contentDescription = "Videos detected",
-                                        tint = theme.primaryAccent,
-                                        modifier = Modifier.size(13.dp)
-                                    )
-                                    Text(
-                                        text = "$detectedVideoCount",
-                                        color = theme.primaryAccent,
-                                        fontSize = 11.sp,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                }
-                            }
-                        }
                         Box(
                             modifier = Modifier
                                 .size(32.dp)
@@ -1130,15 +1075,13 @@ fun SafariEllipsisMenu(
     onTabGroups: () -> Unit,
     onNewTab: () -> Unit,
     onTogglePrivateMode: () -> Unit,
-    onEyeCare: () -> Unit,
-    onCustomizeToolbar: () -> Unit,
+    onAppearance: () -> Unit,
     onLibrary: () -> Unit,
     onDownloads: () -> Unit,
     onVideoGrabber: () -> Unit = {},
     onToggleReader: () -> Unit,
     onToggleDesktop: () -> Unit,
     onFindInPage: () -> Unit,
-    onThemes: () -> Unit,
     onSettings: () -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -1231,16 +1174,11 @@ fun SafariEllipsisMenu(
                 HorizontalDivider(color = theme.glassBorder.copy(alpha = 0.55f), thickness = 0.5.dp)
 
                 PopoverMenuRow(
-                    icon = Icons.Rounded.Bedtime,
-                    title = "Eye Care & Dimmer",
-                    trailing = if (eyeCareEnabled) "ON" else null,
+                    icon = Icons.Rounded.Palette,
+                    title = "Appearance",
+                    trailing = themeName,
                     accentTrailing = eyeCareEnabled,
-                    onClick = { onDismiss(); onEyeCare() }
-                )
-                PopoverMenuRow(
-                    icon = Icons.Rounded.Tune,
-                    title = "Customize Toolbar",
-                    onClick = { onDismiss(); onCustomizeToolbar() }
+                    onClick = { onDismiss(); onAppearance() }
                 )
                 PopoverMenuRow(
                     icon = Icons.Rounded.Bookmarks,
@@ -1283,12 +1221,6 @@ fun SafariEllipsisMenu(
 
                 HorizontalDivider(color = theme.glassBorder.copy(alpha = 0.55f), thickness = 0.5.dp)
 
-                PopoverMenuRow(
-                    icon = Icons.Rounded.Palette,
-                    title = "Themes",
-                    trailing = themeName,
-                    onClick = { onDismiss(); onThemes() }
-                )
                 PopoverMenuRow(
                     icon = Icons.Rounded.Settings,
                     title = "Settings",

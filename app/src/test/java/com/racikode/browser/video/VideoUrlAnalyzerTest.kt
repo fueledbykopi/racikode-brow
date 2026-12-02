@@ -220,4 +220,13 @@ class VideoUrlAnalyzerTest {
         assertEquals(130000L, br.segmentEntries[1].byteRangeLength)
         assertEquals(120720L, br.segmentEntries[1].byteRangeOffset)
     }
+
+    @Test
+    fun extractsYouTubeVideoIdFromAllUrlFormats() {
+        assertEquals("dQw4w9WgXcQ", YouTubeVideoExtractor.extractVideoId("https://www.youtube.com/watch?v=dQw4w9WgXcQ"))
+        assertEquals("dQw4w9WgXcQ", YouTubeVideoExtractor.extractVideoId("https://m.youtube.com/watch?v=dQw4w9WgXcQ&t=42s"))
+        assertEquals("jNQXAC9IVRw", YouTubeVideoExtractor.extractVideoId("https://youtube.com/shorts/jNQXAC9IVRw?feature=share"))
+        assertEquals("aqz-KE-bpKQ", YouTubeVideoExtractor.extractVideoId("https://youtu.be/aqz-KE-bpKQ"))
+        assertEquals(null, YouTubeVideoExtractor.extractVideoId("https://example.com/watch?v=dQw4w9WgXcQ"))
+    }
 }

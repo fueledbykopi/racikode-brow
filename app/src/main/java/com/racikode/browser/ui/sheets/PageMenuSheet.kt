@@ -66,9 +66,7 @@ fun PageMenuSheet(
     onToggleBookmark: () -> Unit,
     onSharePage: () -> Unit,
     onOpenVideoGrabber: () -> Unit,
-    onOpenEyeCare: () -> Unit,
-    onOpenToolbarCustomization: () -> Unit,
-    onOpenThemes: () -> Unit,
+    onOpenAppearance: () -> Unit,
     onOpenDownloads: () -> Unit,
     onOpenSettings: () -> Unit,
     onDismiss: () -> Unit
@@ -201,20 +199,10 @@ fun PageMenuSheet(
                         )
                     }
                     MenuActionRow(
-                        icon = Icons.Rounded.Bedtime,
-                        title = if (eyeCareEnabled) "Eye Care & Dimmer (Active)" else "Eye Care & Dimmer",
-                        accent = eyeCareEnabled,
-                        onClick = { onDismiss(); onOpenEyeCare() }
-                    )
-                    MenuActionRow(
-                        icon = Icons.Rounded.Tune,
-                        title = "Customize Toolbar Icons",
-                        onClick = { onDismiss(); onOpenToolbarCustomization() }
-                    )
-                    MenuActionRow(
                         icon = Icons.Rounded.Palette,
-                        title = "Themes & Dynamic App Icon",
-                        onClick = { onDismiss(); onOpenThemes() }
+                        title = if (eyeCareEnabled) "Appearance & Eye Care (ON)" else "Appearance (Themes, Layout, Toolbar)",
+                        accent = eyeCareEnabled,
+                        onClick = { onDismiss(); onOpenAppearance() }
                     )
                     MenuActionRow(
                         icon = Icons.Rounded.DownloadForOffline,

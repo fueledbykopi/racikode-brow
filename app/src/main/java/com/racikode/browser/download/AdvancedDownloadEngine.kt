@@ -64,6 +64,7 @@ class AdvancedDownloadEngine(
     private val db = DownloadDatabase(context)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val activeJobs = ConcurrentHashMap<String, Job>()
+    private val pairedAudioUrls = ConcurrentHashMap<String, String>()
     private val stagingDir = File(context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), "staging").apply { mkdirs() }
     private val privateFallbackDir = File(context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), "BrowserGuweh").apply { mkdirs() }
 
@@ -88,9 +89,13 @@ class AdvancedDownloadEngine(
         mimeType: String = "application/octet-stream",
         userAgent: String = "",
         referer: String = "",
-        threadCount: Int = preferences.state.value.downloadThreads
+        threadCount: Int = preferences.state.value.downloadThreads,
+        audioUrl: String = ""
     ): DownloadItem {
         val id = UUID.randomUUID().toString()
+        if (audioUrl.isNotBlank()) {
+            pairedAudioUrls[id] = audioUrl.trim()
+        }
         val sanitizedSuggestion = suggestedFileName
             ?.replace(';', '_')
             ?.replace('"', '_')
@@ -192,6 +197,7 @@ class AdvancedDownloadEngine(
 
     fun cancelDownload(id: String) {
         activeJobs.remove(id)?.cancel()
+        pairedAudioUrls.remove(id)
         val item = _downloads.value.firstOrNull { it.id == id }
         if (item != null && item.partFilePath.isNotEmpty()) {
             File(item.partFilePath).takeIf { it.exists() }?.delete()
@@ -203,6 +209,7 @@ class AdvancedDownloadEngine(
 
     fun deleteDownload(id: String, deleteDiskFile: Boolean = true) {
         activeJobs.remove(id)?.cancel()
+        pairedAudioUrls.remove(id)
         val item = _downloads.value.firstOrNull { it.id == id }
         if (item != null) {
             File(item.partFilePath).takeIf { it.exists() }?.delete()
@@ -467,14 +474,52 @@ class AdvancedDownloadEngine(
             error("Server returned empty video stream (0 bytes)")
         }
 
+        // If this is an adaptive HD video paired with an AAC audio track (e.g. YouTube 1080p/720p),
+        // download the audio track and losslessly mux them into one playable MP4 with audio!
+        val pairedAudio = pairedAudioUrls[workingItem.id]
+        var fileToPublish = partFile
+        var publishedBytes = finalDownloaded
+        var audioPartFile: File? = null
+        var muxedFile: File? = null
+
+        if (!pairedAudio.isNullOrBlank()) {
+            audioPartFile = File(stagingDir, "${workingItem.id}.audio.part")
+            muxedFile = File(stagingDir, "${workingItem.id}.muxed.mp4")
+            try {
+                val audioItem = workingItem.copy(
+                    url = pairedAudio,
+                    mimeType = "audio/mp4",
+                    fileName = "${workingItem.id}.m4a"
+                )
+                executeCallWithOriginFallback(pairedAudio, audioItem).use { audioResp ->
+                    if (!audioResp.isSuccessful) error("Gagal mengunduh audio video (HTTP ${audioResp.code})")
+                    val audioBody = audioResp.body ?: error("Stream audio kosong")
+                    FileOutputStream(audioPartFile).use { out ->
+                        audioBody.byteStream().copyTo(out, 64 * 1024)
+                    }
+                }
+                Mp4AudioVideoMuxer.mux(partFile, audioPartFile, muxedFile)
+                if (muxedFile.exists() && muxedFile.length() > 0L) {
+                    fileToPublish = muxedFile
+                    publishedBytes = muxedFile.length()
+                    partFile.delete()
+                }
+            } finally {
+                audioPartFile.delete()
+            }
+        }
+
         val (publishedPath, publishedUri) = publishCompletedFile(
-            sourcePartFile = partFile,
+            sourcePartFile = fileToPublish,
             fileName = workingItem.fileName,
             mimeType = workingItem.mimeType
         )
+        muxedFile?.takeIf { it.exists() }?.delete()
+        pairedAudioUrls.remove(workingItem.id)
+
         val completed = workingItem.copy(
-            totalBytes = if (workingItem.totalBytes > 0) workingItem.totalBytes else finalDownloaded,
-            downloadedBytes = finalDownloaded,
+            totalBytes = publishedBytes,
+            downloadedBytes = publishedBytes,
             speedBytesPerSec = 0L,
             etaSeconds = 0L,
             status = DownloadStatus.COMPLETED,
@@ -928,14 +973,14 @@ class AdvancedDownloadEngine(
                     builder.header("Origin", origin)
                 }
             }
-        }
-        val cookies = runCatching {
-            val cm = CookieManager.getInstance()
-            cm.getCookie(item.url)?.takeIf { it.isNotBlank() }
-                ?: item.referer.takeIf { it.isNotBlank() }?.let { cm.getCookie(it) }
-        }.getOrNull()
-        if (!cookies.isNullOrBlank()) {
-            builder.header("Cookie", cookies)
+            val cookies = runCatching {
+                val cm = CookieManager.getInstance()
+                cm.getCookie(item.url)?.takeIf { it.isNotBlank() }
+                    ?: cm.getCookie(item.referer)?.takeIf { it.isNotBlank() }
+            }.getOrNull()
+            if (!cookies.isNullOrBlank()) {
+                builder.header("Cookie", cookies)
+            }
         }
     }
 

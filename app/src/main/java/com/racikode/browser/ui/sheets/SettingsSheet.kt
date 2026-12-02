@@ -53,9 +53,7 @@ import kotlin.math.roundToInt
 fun SettingsSheet(
     prefs: BrowserPreferences,
     preferencesManager: PreferencesManager,
-    onOpenThemePicker: () -> Unit,
-    onOpenToolbarCustomization: () -> Unit,
-    onOpenEyeCare: () -> Unit,
+    onOpenAppearance: () -> Unit,
     onOpenDnsSettings: () -> Unit,
     onOpenShields: () -> Unit,
     onOpenOnboarding: () -> Unit = {},
@@ -89,61 +87,14 @@ fun SettingsSheet(
                 fontWeight = FontWeight.Bold
             )
 
-            // Safari Tab Bar Layout Picker (Compact / Bottom / Top)
-            SettingsSectionCard(title = "Safari Tabs Layout") {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    SafariBarLayout.entries.forEach { layoutOption ->
-                        val selected = prefs.safariBarLayout == layoutOption
-                        Surface(
-                            modifier = Modifier
-                                .weight(1f)
-                                .clickable { preferencesManager.setSafariBarLayout(layoutOption) },
-                            shape = RoundedCornerShape(14.dp),
-                            color = if (selected) theme.primaryAccent.copy(alpha = 0.18f) else theme.surface,
-                            border = BorderStroke(
-                                width = if (selected) 1.5.dp else 0.75.dp,
-                                color = if (selected) theme.primaryAccent else theme.glassBorder
-                            )
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(vertical = 10.dp, horizontal = 6.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(3.dp)
-                            ) {
-                                Text(
-                                    text = layoutOption.displayName,
-                                    color = if (selected) theme.primaryAccent else theme.onSurface,
-                                    fontSize = 13.sp,
-                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
-                                )
-                                Text(
-                                    text = when (layoutOption) {
-                                        SafariBarLayout.BOTTOM -> "Default 5-Icon"
-                                        SafariBarLayout.COMPACT -> "iOS 26 Pill"
-                                        SafariBarLayout.TOP -> "Top Bar"
-                                    },
-                                    color = theme.onSurfaceMuted,
-                                    fontSize = 10.sp
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-
-            // Appearance & Theme Card
-            SettingsSectionCard(title = "Appearance & Safari Controls") {
+            // Unified Appearance Card (Themes, Tabs Layout, Custom Toolbar, Dark Mode, Eye Care)
+            SettingsSectionCard(title = "Appearance & Layout") {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clickable {
                             onDismiss()
-                            onOpenThemePicker()
+                            onOpenAppearance()
                         }
                         .padding(vertical = 10.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -151,103 +102,29 @@ fun SettingsSheet(
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.weight(1f)
                     ) {
                         Icon(Icons.Rounded.Palette, contentDescription = null, tint = theme.primaryAccent)
                         Column {
-                            Text("Theme", color = theme.onSurface, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-                            Text(prefs.selectedTheme.displayName, color = theme.onSurfaceMuted, fontSize = 12.sp)
-                        }
-                    }
-                    Text("Change", color = theme.primaryAccent, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                }
-
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable {
-                            onDismiss()
-                            onOpenToolbarCustomization()
-                        }
-                        .padding(vertical = 10.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Icon(Icons.Rounded.Tune, contentDescription = null, tint = theme.primaryAccent)
-                        Column {
-                            Text("Customize Toolbar Icons", color = theme.onSurface, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-                            Text("${prefs.toolbarActions.size} active icons", color = theme.onSurfaceMuted, fontSize = 12.sp)
-                        }
-                    }
-                    Text("Edit", color = theme.primaryAccent, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                }
-
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable {
-                            onDismiss()
-                            onOpenEyeCare()
-                        }
-                        .padding(vertical = 10.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Icon(Icons.Rounded.NightlightRound, contentDescription = null, tint = theme.primaryAccent)
-                        Column {
-                            Text("Eye Care & Screen Dimmer", color = theme.onSurface, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                            Text("Appearance", color = theme.onSurface, fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold)
                             Text(
-                                text = if (prefs.eyeCareEnabled) {
-                                    "ON • Warm ${(prefs.eyeCareWarmth * 100).roundToInt()}% • Dim ${(prefs.screenDimmerLevel * 100).roundToInt()}%"
-                                } else {
-                                    "Off • Blue-light filter & night dimmer"
-                                },
+                                text = "${prefs.selectedTheme.displayName} • ${prefs.safariBarLayout.displayName} • ${prefs.toolbarActions.size} ikon",
                                 color = theme.onSurfaceMuted,
                                 fontSize = 12.sp
                             )
                         }
                     }
-                    Text("Adjust", color = theme.primaryAccent, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                    Text("Buka", color = theme.primaryAccent, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                 }
 
                 SettingsSwitchRow(
-                    title = "Auto-Hide Floating Bar on Scroll",
-                    subtitle = "Compact Safari capsule pill while reading",
-                    checked = prefs.autoHideBottomBar,
-                    onCheckedChange = { preferencesManager.setAutoHideBottomBar(it) }
+                    title = "Default to Desktop Mode",
+                    subtitle = "Load desktop web layout on new tabs",
+                    checked = prefs.desktopModeDefault,
+                    onCheckedChange = { preferencesManager.setDesktopModeDefault(it) }
                 )
-                SettingsSwitchRow(
-                    title = "Swipe Pill to Switch Tabs",
-                    subtitle = "Drag horizontally across the address bar",
-                    checked = prefs.swipeTabsEnabled,
-                    onCheckedChange = { preferencesManager.setSwipeTabsEnabled(it) }
-                )
-                SettingsSwitchRow(
-                    title = "Dark Mode Bawaan Website",
-                    subtitle = "Gunakan tema gelap asli situs jika tersedia (tanpa invert)",
-                    checked = prefs.preferNativeWebsiteDarkMode,
-                    onCheckedChange = {
-                        preferencesManager.setPreferNativeWebsiteDarkMode(it)
-                        onApplyWebPreferences()
-                    }
-                )
-                SettingsSwitchRow(
-                    title = "Force Dark Mode (Fallback)",
-                    subtitle = "Gelapkan situs terang yang tidak punya dark mode bawaan",
-                    checked = prefs.forceDarkWeb,
-                    onCheckedChange = {
-                        preferencesManager.setForceDarkWeb(it)
-                        onApplyWebPreferences()
-                    }
-                )
+
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -271,12 +148,6 @@ fun SettingsSheet(
                     }
                     Text("Lihat", color = theme.primaryAccent, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                 }
-                SettingsSwitchRow(
-                    title = "Default to Desktop Mode",
-                    subtitle = "Load desktop web layout on new tabs",
-                    checked = prefs.desktopModeDefault,
-                    onCheckedChange = { preferencesManager.setDesktopModeDefault(it) }
-                )
             }
 
             // Search Engine Section

@@ -36,8 +36,13 @@ class TabManager(
     private val dnsResolver: DnsOverHttpsResolver,
     private val videoSnifferEngine: VideoSnifferEngine
 ) {
+    companion object {
+        private const val MAX_LIVE_WEBVIEWS = 5
+    }
+
     private val webViews = ConcurrentHashMap<String, WebView>()
     private val webClients = ConcurrentHashMap<String, RacikodeWebViewClient>()
+    private val webViewLastUsedMs = ConcurrentHashMap<String, Long>()
     private val mainHandler = Handler(Looper.getMainLooper())
 
     @Volatile
@@ -248,6 +253,34 @@ class TabManager(
         return created
     }
 
+    /**
+     * Opens a link inside a brand-new Tab Group (either switching to it immediately
+     * or loading silently in the background without leaving the current tab).
+     */
+    fun openUrlInNewTabGroup(url: String, inBackground: Boolean): TabGroup {
+        val customCount = tabGroups.value.count { !it.isPrivate && !it.isDefault }
+        val colorHex = TabGroup.PaletteColors[customCount % TabGroup.PaletteColors.size]
+        val hostStem = UrlUtils.extractDomain(url)
+            .substringBefore('.')
+            .replaceFirstChar { it.uppercaseChar() }
+        val groupName = if (hostStem.isNotBlank() && hostStem.length <= 16) {
+            hostStem
+        } else {
+            "Group ${customCount + 1}"
+        }
+        val created = database.createTabGroup(groupName, colorHex)
+        createTab(
+            isPrivate = false,
+            initialUrl = url,
+            select = !inBackground,
+            groupId = created.id
+        )
+        if (!inBackground) {
+            lastNormalGroupId = created.id
+        }
+        return created
+    }
+
     fun renameTabGroup(groupId: String, newName: String) {
         database.renameTabGroup(groupId, newName)
     }
@@ -279,6 +312,22 @@ class TabManager(
 
     fun isMediaPlayingTab(tabId: String): Boolean {
         return activeMediaPlaying && activeMediaTabId == tabId
+    }
+
+    fun isActiveTabWatchingVideo(): Boolean {
+        val tab = activeTab ?: return false
+        if (tab.isStartPage || tab.url.isBlank()) return false
+        return isMediaPlayingTab(tab.id) ||
+            com.racikode.browser.video.YouTubeVideoExtractor.isYouTubeWatchUrl(tab.url)
+    }
+
+    fun setActiveVideoFullscreen(enter: Boolean) {
+        val tab = activeTab ?: return
+        if (tab.isStartPage) return
+        val js = if (enter) WebScripts.VIDEO_ENTER_FULLSCREEN_JS else WebScripts.VIDEO_EXIT_FULLSCREEN_JS
+        mainHandler.post {
+            webViews[tab.id]?.evaluateJavascript(js, null)
+        }
     }
 
     fun isWebViewProtectedFromDetach(view: View): Boolean {
@@ -549,6 +598,7 @@ class TabManager(
         if (tab.isStartPage || tab.url.isBlank()) return
         val wv = webViews[tab.id] ?: return
         videoSnifferEngine.markTabScanning(tab.id, true)
+        videoSnifferEngine.triggerYouTubeExtractionIfApplicable(tab.id, tab.url)
         videoSnifferEngine.probeTabVideos(tab.id)
         mainHandler.post {
             wv.evaluateJavascript(WebScripts.VIDEO_DEEP_SCAN_JS, null)
@@ -559,7 +609,9 @@ class TabManager(
         val ua = video.userAgent.ifBlank {
             webClients[video.tabId]?.currentUserAgent ?: WebViewFactory.MOBILE_USER_AGENT
         }
-        val referer = video.referer.ifBlank { video.pageUrl }
+        // Preserve empty referer for InnerTube YouTube streams (non-empty referer triggers HTTP 403!)
+        val isInnerTube = video.userAgent.startsWith("com.google.", ignoreCase = true)
+        val referer = if (isInnerTube) "" else video.referer.ifBlank { video.pageUrl }
         if (confirmFirst) {
             _pendingDownload.value = PendingDownloadRequest(
                 url = video.url,
@@ -567,7 +619,8 @@ class TabManager(
                 mimeType = video.mimeType,
                 contentLength = video.sizeBytes,
                 userAgent = ua,
-                referer = referer
+                referer = referer,
+                audioUrl = video.audioUrl
             )
         } else {
             downloadEngine.enqueueDownload(
@@ -575,7 +628,8 @@ class TabManager(
                 suggestedFileName = video.fileName,
                 mimeType = video.mimeType,
                 userAgent = ua,
-                referer = referer
+                referer = referer,
+                audioUrl = video.audioUrl
             )
         }
     }
@@ -792,7 +846,9 @@ class TabManager(
     }
 
     fun getOrCreateWebView(tabId: String): WebView {
+        webViewLastUsedMs[tabId] = System.currentTimeMillis()
         webViews[tabId]?.let { return it }
+        evictOldestIdleWebViewsIfNeeded(keepTabId = tabId)
         val tab = _tabs.value.firstOrNull { it.id == tabId }
             ?: BrowserTab(id = tabId, isStartPage = true)
 
@@ -963,14 +1019,24 @@ class TabManager(
         val wv = webViews[tab.id] ?: return
         if (wv.width <= 0 || wv.height <= 0) return
         runCatching {
-            val scale = 0.28f
-            val bmpWidth = (wv.width * scale).toInt().coerceAtLeast(120)
-            val bmpHeight = (wv.height * scale).toInt().coerceAtLeast(160)
+            val scale = 0.22f
+            val bmpWidth = (wv.width * scale).toInt().coerceAtLeast(100)
+            val bmpHeight = (wv.height * scale).toInt().coerceAtLeast(140)
             val bitmap = Bitmap.createBitmap(bmpWidth, bmpHeight, Bitmap.Config.RGB_565)
             val canvas = Canvas(bitmap)
             canvas.scale(scale, scale)
             wv.draw(canvas)
             updateTab(tab.id) { it.copy(thumbnail = bitmap) }
+        }
+    }
+
+    private fun evictOldestIdleWebViewsIfNeeded(keepTabId: String) {
+        while (webViews.size >= MAX_LIVE_WEBVIEWS) {
+            val victimId = webViews.keys
+                .filter { it != keepTabId && it != _activeTabId.value && !isMediaPlayingTab(it) }
+                .minByOrNull { webViewLastUsedMs[it] ?: 0L }
+                ?: break
+            destroyWebView(victimId, clearVideos = false)
         }
     }
 
@@ -993,19 +1059,34 @@ class TabManager(
         database.saveOpenTabsSnapshot(_tabs.value)
     }
 
-    private fun destroyWebView(tabId: String) {
-        videoSnifferEngine.clearTab(tabId)
+    private fun destroyWebView(tabId: String, clearVideos: Boolean = true) {
+        if (clearVideos) {
+            videoSnifferEngine.clearTab(tabId)
+        }
         if (activeMediaTabId == tabId) {
             activeMediaTabId = null
             activeMediaPlaying = false
             MediaPlaybackService.stop(context)
         }
+        webViewLastUsedMs.remove(tabId)
         webClients.remove(tabId)
         webViews.remove(tabId)?.let { wv ->
-            (wv.parent as? android.view.ViewGroup)?.removeView(wv)
-            wv.stopLoading()
-            wv.removeAllViews()
-            wv.destroy()
+            runCatching {
+                (wv.parent as? android.view.ViewGroup)?.removeView(wv)
+                wv.stopLoading()
+                wv.removeJavascriptInterface("RacikodeBlobBridge")
+                wv.removeJavascriptInterface("RacikodeMediaBridge")
+                wv.removeJavascriptInterface("RacikodeVideoBridge")
+                wv.setDownloadListener(null)
+                wv.setFindListener(null)
+                wv.setOnScrollChangeListener(null)
+                wv.setOnLongClickListener(null)
+                wv.webChromeClient = null
+                wv.loadUrl("about:blank")
+                wv.clearHistory()
+                wv.removeAllViews()
+                wv.destroy()
+            }
         }
     }
 

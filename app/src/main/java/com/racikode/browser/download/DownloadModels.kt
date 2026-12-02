@@ -73,5 +73,6 @@ data class PendingDownloadRequest(
     val mimeType: String,
     val contentLength: Long,
     val userAgent: String,
-    val referer: String
+    val referer: String,
+    val audioUrl: String = ""
 )

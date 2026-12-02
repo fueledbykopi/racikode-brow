@@ -39,7 +39,7 @@ class ToolbarActionTest {
             ),
             ToolbarAction.DefaultActions
         )
-        assertEquals(SafariBarLayout.BOTTOM, SafariBarLayout.fromId(null))
+        assertEquals(SafariBarLayout.TOP, SafariBarLayout.fromId(null))
         // Legacy saved "share" action is stripped cleanly
         assertEquals(
             listOf(ToolbarAction.BACK, ToolbarAction.TABS),

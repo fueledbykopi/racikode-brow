@@ -10,6 +10,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.GridView
+import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.VisibilityOff
@@ -43,6 +45,7 @@ import com.racikode.browser.ui.theme.LocalBrowserTheme
 fun WebDialogHost(
     request: WebDialogRequest,
     onOpenNewTab: (String, Boolean) -> Unit,
+    onOpenInNewTabGroup: (url: String, inBackground: Boolean) -> Unit = { _, _ -> },
     onDownloadUrl: (String) -> Unit,
     onShareUrl: (String) -> Unit,
     onRequestAndroidPermissions: (List<String>, () -> Unit) -> Unit,
@@ -252,6 +255,14 @@ fun WebDialogHost(
                         if (request.url != null) {
                             ContextMenuItem(Icons.Rounded.OpenInNew, "Open in New Tab") {
                                 onOpenNewTab(request.url, false)
+                                onDismiss()
+                            }
+                            ContextMenuItem(Icons.Rounded.GridView, "Open in New Tab Group") {
+                                onOpenInNewTabGroup(request.url, false)
+                                onDismiss()
+                            }
+                            ContextMenuItem(Icons.Rounded.Layers, "Open Group in Background") {
+                                onOpenInNewTabGroup(request.url, true)
                                 onDismiss()
                             }
                             ContextMenuItem(Icons.Rounded.VisibilityOff, "Open in Private Tab") {

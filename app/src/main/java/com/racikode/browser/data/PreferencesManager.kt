@@ -15,7 +15,7 @@ data class BrowserPreferences(
     val selectedTheme: BrowserThemeId = BrowserThemeId.DARK_AMOLED,
     val syncAppIconWithTheme: Boolean = true,
     val pendingIconThemeId: String? = null,
-    val safariBarLayout: SafariBarLayout = SafariBarLayout.BOTTOM,
+    val safariBarLayout: SafariBarLayout = SafariBarLayout.TOP,
     val searchEngine: SearchEngine = SearchEngine.GOOGLE,
     val shieldsEnabled: Boolean = true,
     val strictAdBlock: Boolean = true,
@@ -64,7 +64,7 @@ class PreferencesManager(context: Context) {
             selectedTheme = BrowserThemeId.fromId(prefs.getString("selected_theme", BrowserThemeId.DARK_AMOLED.id)),
             syncAppIconWithTheme = prefs.getBoolean("sync_app_icon_with_theme", true),
             pendingIconThemeId = prefs.getString("pending_icon_theme_id", null),
-            safariBarLayout = SafariBarLayout.fromId(prefs.getString("safari_bar_layout", SafariBarLayout.BOTTOM.id)),
+            safariBarLayout = SafariBarLayout.fromId(prefs.getString("safari_bar_layout_v2", SafariBarLayout.TOP.id)),
             searchEngine = SearchEngine.fromId(prefs.getString("search_engine", SearchEngine.GOOGLE.id)),
             shieldsEnabled = prefs.getBoolean("shields_enabled", true),
             strictAdBlock = prefs.getBoolean("strict_ad_block", true),
@@ -122,7 +122,7 @@ class PreferencesManager(context: Context) {
     }
 
     fun setSafariBarLayout(layout: SafariBarLayout) {
-        prefs.edit().putString("safari_bar_layout", layout.id).apply()
+        prefs.edit().putString("safari_bar_layout_v2", layout.id).apply()
         _state.update { it.copy(safariBarLayout = layout) }
     }
 

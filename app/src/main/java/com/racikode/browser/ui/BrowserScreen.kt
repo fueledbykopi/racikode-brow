@@ -4,6 +4,7 @@ import android.content.Intent
 import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Spring
@@ -50,6 +51,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -84,6 +86,7 @@ import com.racikode.browser.ui.components.TabSwitcherOverlay
 import com.racikode.browser.ui.components.UrlSearchOverlay
 import com.racikode.browser.ui.components.WebDialogHost
 import com.racikode.browser.ui.components.WelcomeOnboardingOverlay
+import com.racikode.browser.ui.sheets.AppearanceSheet
 import com.racikode.browser.ui.sheets.ConfirmDownloadSheet
 import com.racikode.browser.ui.sheets.DnsSettingsSheet
 import com.racikode.browser.ui.sheets.DownloadManagerSheet
@@ -101,6 +104,7 @@ import com.racikode.browser.ui.sheets.VideoGrabberSheet
 import com.racikode.browser.ui.theme.AppIconManager
 import com.racikode.browser.ui.theme.BrowserThemeId
 import com.racikode.browser.ui.theme.LocalBrowserTheme
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 @Composable
@@ -161,11 +165,13 @@ fun BrowserScreen(
     var showEllipsisPopover by remember { mutableStateOf(false) }
     var showShieldsSheet by remember { mutableStateOf(false) }
     var showPageMenu by remember { mutableStateOf(false) }
+    var showAppearanceSheet by remember { mutableStateOf(false) }
     var showThemePicker by remember { mutableStateOf(false) }
     var showDownloads by remember(openDownloadsTrigger) { mutableStateOf(openDownloadsTrigger > 0) }
     var showVideoGrabber by remember { mutableStateOf(false) }
     var showOnboardingReplay by remember { mutableStateOf(false) }
-    var dismissedVideoPromptKey by remember { mutableStateOf<String?>(null) }
+    var lastShownVideoToastKey by remember { mutableStateOf<String?>(null) }
+    var videoToastVisible by remember { mutableStateOf(false) }
     var showLibrary by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
     var showDnsSettings by remember { mutableStateOf(false) }
@@ -332,16 +338,13 @@ fun BrowserScreen(
                     StartPage(
                         isPrivate = activeTab.isPrivate,
                         activeGroup = activeGroup,
-                        tabGroups = tabGroups,
                         favorites = bookmarks.filter { it.isFavorite },
-                        history = history,
                         adBlockStats = adBlockStats,
                         activeDownloads = activeDownloads,
+                        hasTopAddressBar = prefs.safariBarLayout == SafariBarLayout.TOP,
                         onOpenUrl = { url -> app.tabManager.loadInTab(activeTab.id, url) },
                         onAddFavoriteTap = { showAddFavoriteDialog = true },
-                        onSelectGroup = { gid -> app.tabManager.switchToGroup(gid) },
                         onOpenTabGroups = { showTabGroupsSheet = true },
-                        onOpenThemePicker = { showThemePicker = true },
                         onOpenShields = { showShieldsSheet = true },
                         onOpenDownloads = { showDownloads = true }
                     )
@@ -405,16 +408,27 @@ fun BrowserScreen(
             }
         }
 
-        // 2.5 Proactive "Video Found" Floating Notification Banner (tells user what to download)
+        // 2.5 Proactive "Video Found" Notification Banner (auto-dismisses after 3 seconds; tap opens Video Grabber)
         val currentVideoPromptKey = "${activeTab.id}|${activeTab.url.substringBefore('#')}"
-        val showVideoPromptBanner = !activeTab.isStartPage &&
+        LaunchedEffect(currentVideoPromptKey, downloadableVideoCount, activeTab.isStartPage) {
+            if (!activeTab.isStartPage && downloadableVideoCount > 0 && lastShownVideoToastKey != currentVideoPromptKey) {
+                lastShownVideoToastKey = currentVideoPromptKey
+                videoToastVisible = true
+                delay(3000L)
+                videoToastVisible = false
+            } else if (activeTab.isStartPage || downloadableVideoCount == 0) {
+                videoToastVisible = false
+            }
+        }
+
+        val showVideoPromptBanner = videoToastVisible &&
+            !activeTab.isStartPage &&
             !isImeVisible &&
             fullscreenVideoView == null &&
             !showTabSwitcher &&
             !showUrlSearch &&
             !showVideoGrabber &&
-            downloadableVideoCount > 0 &&
-            dismissedVideoPromptKey != currentVideoPromptKey
+            downloadableVideoCount > 0
 
         val videoPromptBottomOffset by animateDpAsState(
             targetValue = when (prefs.safariBarLayout) {
@@ -438,8 +452,11 @@ fun BrowserScreen(
             VideoFoundFloatingPrompt(
                 videos = activeTabVideos,
                 isPrivate = activeTab.isPrivate,
-                onOpenGrabber = { openVideoGrabber() },
-                onDismiss = { dismissedVideoPromptKey = currentVideoPromptKey }
+                onOpenGrabber = {
+                    videoToastVisible = false
+                    openVideoGrabber()
+                },
+                onDismiss = { videoToastVisible = false }
             )
         }
 
@@ -536,15 +553,13 @@ fun BrowserScreen(
                         app.tabManager.createTab(groupId = activeGroup.id, initialUrl = null, select = true)
                     },
                     onTogglePrivateMode = { app.tabManager.togglePrivateMode() },
-                    onEyeCare = { showEyeCareSheet = true },
-                    onCustomizeToolbar = { showToolbarCustomization = true },
+                    onAppearance = { showAppearanceSheet = true },
                     onLibrary = { showLibrary = true },
                     onDownloads = { showDownloads = true },
                     onVideoGrabber = { openVideoGrabber() },
                     onToggleReader = { app.tabManager.toggleReaderMode() },
                     onToggleDesktop = { app.tabManager.toggleDesktopMode() },
                     onFindInPage = { app.tabManager.openFindInPage() },
-                    onThemes = { showThemePicker = true },
                     onSettings = { showSettings = true },
                     onDismiss = { showEllipsisPopover = false }
                 )
@@ -753,12 +768,45 @@ fun BrowserScreen(
             },
             onSharePage = { shareCurrentPage() },
             onOpenVideoGrabber = { openVideoGrabber() },
-            onOpenEyeCare = { showEyeCareSheet = true },
-            onOpenToolbarCustomization = { showToolbarCustomization = true },
-            onOpenThemes = { showThemePicker = true },
+            onOpenAppearance = { showAppearanceSheet = true },
             onOpenDownloads = { showDownloads = true },
             onOpenSettings = { showSettings = true },
             onDismiss = { showPageMenu = false }
+        )
+    }
+
+    if (showAppearanceSheet) {
+        AppearanceSheet(
+            prefs = prefs,
+            onSelectTheme = { chosen ->
+                if (chosen != prefs.selectedTheme) {
+                    app.preferencesManager.setTheme(chosen)
+                    showAppearanceSheet = false
+                    pendingRestartTheme = chosen
+                }
+            },
+            onOpenFullThemePicker = { showThemePicker = true },
+            onToggleSyncAppIcon = { enabled ->
+                app.preferencesManager.setSyncAppIconWithTheme(enabled)
+                if (enabled) {
+                    showAppearanceSheet = false
+                    pendingRestartTheme = prefs.selectedTheme
+                }
+            },
+            onSelectBarLayout = { layout -> app.preferencesManager.setSafariBarLayout(layout) },
+            onOpenToolbarCustomization = { showToolbarCustomization = true },
+            onOpenEyeCare = { showEyeCareSheet = true },
+            onToggleNativeWebDark = {
+                app.preferencesManager.setPreferNativeWebsiteDarkMode(it)
+                app.tabManager.applyPreferencesToActiveWebViews()
+            },
+            onToggleForceDarkWeb = {
+                app.preferencesManager.setForceDarkWeb(it)
+                app.tabManager.applyPreferencesToActiveWebViews()
+            },
+            onToggleAutoHideBar = { app.preferencesManager.setAutoHideBottomBar(it) },
+            onToggleSwipeTabs = { app.preferencesManager.setSwipeTabsEnabled(it) },
+            onDismiss = { showAppearanceSheet = false }
         )
     }
 
@@ -933,9 +981,32 @@ fun BrowserScreen(
     }
 
     if (showLibrary) {
+        val currentBookmarked = !activeTab.isStartPage &&
+            activeTab.url.isNotBlank() &&
+            bookmarks.any { it.url == activeTab.url }
         LibrarySheet(
             bookmarks = bookmarks,
             history = history,
+            currentPageTitle = if (activeTab.isStartPage) "" else activeTab.title,
+            currentPageUrl = if (activeTab.isStartPage) "" else activeTab.url,
+            isCurrentPageBookmarked = currentBookmarked,
+            onBookmarkCurrentPage = {
+                if (!activeTab.isStartPage && activeTab.url.isNotBlank()) {
+                    if (currentBookmarked) {
+                        bookmarks.firstOrNull { it.url == activeTab.url }?.let {
+                            app.browserDatabase.deleteBookmark(it.id)
+                        }
+                        Toast.makeText(context, "Bookmark dihapus", Toast.LENGTH_SHORT).show()
+                    } else {
+                        app.browserDatabase.addOrUpdateBookmark(
+                            title = activeTab.title.ifBlank { UrlUtils.formatDisplayHost(activeTab.url) },
+                            url = activeTab.url,
+                            isFavorite = false
+                        )
+                        Toast.makeText(context, "Halaman disimpan ke Bookmarks", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            },
             onOpenUrl = { url -> app.tabManager.loadInTab(activeTab.id, url) },
             onDeleteBookmark = { app.browserDatabase.deleteBookmark(it) },
             onDeleteHistoryItem = { app.browserDatabase.deleteHistoryItem(it) },
@@ -948,9 +1019,7 @@ fun BrowserScreen(
         SettingsSheet(
             prefs = prefs,
             preferencesManager = app.preferencesManager,
-            onOpenThemePicker = { showThemePicker = true },
-            onOpenToolbarCustomization = { showToolbarCustomization = true },
-            onOpenEyeCare = { showEyeCareSheet = true },
+            onOpenAppearance = { showAppearanceSheet = true },
             onOpenDnsSettings = { showDnsSettings = true },
             onOpenShields = { showShieldsSheet = true },
             onOpenOnboarding = { showOnboardingReplay = true },
@@ -998,7 +1067,8 @@ fun BrowserScreen(
                     mimeType = req.mimeType,
                     userAgent = req.userAgent,
                     referer = req.referer,
-                    threadCount = threads
+                    threadCount = threads,
+                    audioUrl = req.audioUrl
                 )
                 app.tabManager.dismissPendingDownload()
                 showDownloads = true
@@ -1029,6 +1099,16 @@ fun BrowserScreen(
                     initialUrl = url,
                     select = true
                 )
+            },
+            onOpenInNewTabGroup = { url, inBackground ->
+                val created = app.tabManager.openUrlInNewTabGroup(url, inBackground)
+                if (inBackground) {
+                    Toast.makeText(
+                        context,
+                        "Dibuka di Tab Group \"${created.name}\" (background)",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
             },
             onDownloadUrl = { url ->
                 app.downloadEngine.enqueueDownload(url = url)

@@ -8,7 +8,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -17,9 +16,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -27,11 +23,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Download
-import androidx.compose.material.icons.rounded.Layers
-import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.VisibilityOff
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -52,40 +45,33 @@ import com.racikode.browser.adblock.AdBlockStats
 import com.racikode.browser.browser.TabGroup
 import com.racikode.browser.browser.UrlUtils
 import com.racikode.browser.data.BookmarkItem
-import com.racikode.browser.data.HistoryItem
 import com.racikode.browser.download.DownloadChunkPlanner
 import com.racikode.browser.download.DownloadItem
-import com.racikode.browser.ui.theme.BrowserThemeId
 import com.racikode.browser.ui.theme.BrowserThemePalette
 import com.racikode.browser.ui.theme.LocalBrowserTheme
 import com.racikode.browser.ui.theme.ThemeMotif
 
 /**
- * Authentic iOS 26 Safari Start Page:
- * Clean, airy Apple spacing with crisp squircle Favorites, minimal Safari Privacy Report card,
- * active Tab Group pill switcher, Frequently Visited inset card, and bottom centered Liquid Glass "Edit" button.
+ * Minimalist, clutter-free Start Page:
+ * Clean centered header, crisp 4-column Favorites grid, and a single subtle Shields pill.
  */
 @Composable
 fun StartPage(
     isPrivate: Boolean,
     activeGroup: TabGroup,
-    tabGroups: List<TabGroup>,
     favorites: List<BookmarkItem>,
-    history: List<HistoryItem>,
     adBlockStats: AdBlockStats,
     activeDownloads: List<DownloadItem>,
+    hasTopAddressBar: Boolean,
     onOpenUrl: (String) -> Unit,
     onAddFavoriteTap: () -> Unit,
-    onSelectGroup: (String) -> Unit,
     onOpenTabGroups: () -> Unit,
-    onOpenThemePicker: () -> Unit,
     onOpenShields: () -> Unit,
     onOpenDownloads: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val theme = LocalBrowserTheme.current
     val scrollState = rememberScrollState()
-    val customGroups = tabGroups.filter { !it.isDefault && !it.isPrivate }
 
     Box(modifier = modifier.fillMaxSize()) {
         SafariStartBackdrop(theme = theme, isPrivate = isPrivate)
@@ -93,83 +79,119 @@ fun StartPage(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .statusBarsPadding()
+                .then(if (!hasTopAddressBar) Modifier.statusBarsPadding() else Modifier)
                 .verticalScroll(scrollState)
-                .padding(horizontal = 20.dp)
-                .padding(top = 24.dp, bottom = 126.dp),
-            verticalArrangement = Arrangement.spacedBy(26.dp)
+                .padding(horizontal = 22.dp)
+                .padding(top = if (hasTopAddressBar) 18.dp else 32.dp, bottom = 110.dp),
+            verticalArrangement = Arrangement.spacedBy(24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            // Private Mode Authentic iOS Safari Hero Card
+            // Minimal Header (Private badge / Custom Group title / Clean Brand mark)
             if (isPrivate) {
                 Surface(
                     shape = RoundedCornerShape(18.dp),
                     color = Color(0xCC1C1C22),
-                    border = BorderStroke(0.75.dp, Color(0x33FFFFFF))
+                    border = BorderStroke(0.75.dp, Color(0x33FFFFFF)),
+                    modifier = Modifier.fillMaxWidth()
                 ) {
-                    Column(
-                        modifier = Modifier.padding(18.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    Row(
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.VisibilityOff,
-                                contentDescription = null,
-                                tint = Color.White,
-                                modifier = Modifier.size(20.dp)
-                            )
+                        Icon(
+                            imageVector = Icons.Rounded.VisibilityOff,
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Column {
                             Text(
                                 text = "Private Browsing",
                                 color = Color.White,
-                                fontSize = 18.sp,
+                                fontSize = 15.sp,
                                 fontWeight = FontWeight.Bold
                             )
+                            Text(
+                                text = "Riwayat & cookie tidak disimpan saat tab ditutup.",
+                                color = Color(0xFFB4B4BE),
+                                fontSize = 12.sp
+                            )
                         }
-                        Text(
-                            text = "BrowserGuweh won't remember the pages you visited, your search history, or your AutoFill information after you close a tab in Private Browsing.",
-                            color = Color(0xFFB4B4BE),
-                            fontSize = 13.sp,
-                            lineHeight = 18.sp
-                        )
                     }
                 }
             } else if (!activeGroup.isDefault) {
-                // Custom Tab Group Header (exact Safari iOS Tab Group Start Page banner)
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clickable { onOpenTabGroups() },
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    horizontalArrangement = Arrangement.spacedBy(9.dp)
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(12.dp)
+                            .size(11.dp)
                             .clip(CircleShape)
                             .background(Color(activeGroup.colorHex))
                     )
                     Text(
                         text = activeGroup.name,
                         color = theme.onBackground,
-                        fontSize = 28.sp,
+                        fontSize = 24.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = (-0.4).sp
+                    )
+                }
+            } else {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.padding(top = 6.dp)
+                ) {
+                    Text(
+                        text = "BrowserGuweh",
+                        color = theme.onBackground,
+                        fontSize = 24.sp,
                         fontWeight = FontWeight.Bold,
                         letterSpacing = (-0.5).sp
                     )
+
+                    // Single clean, subtle Shields badge
+                    Surface(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .clickable { onOpenShields() },
+                        shape = RoundedCornerShape(50),
+                        color = theme.surface.copy(alpha = if (theme.isDark) 0.72f else 0.85f),
+                        border = BorderStroke(0.6.dp, theme.glassBorder)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Shield,
+                                contentDescription = null,
+                                tint = theme.shieldGreen,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Text(
+                                text = "${adBlockStats.totalBlockedCount} iklan diblokir",
+                                color = theme.onSurfaceMuted,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium
+                            )
+                        }
+                    }
                 }
             }
 
-            // Favorites Section (Authentic iOS Safari 4-column squircle icons)
-            Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                Text(
-                    text = "Favorites",
-                    color = theme.onBackground,
-                    fontSize = 20.sp,
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = (-0.3).sp
-                )
-
+            // Clean 4-Column Favorites Grid
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
                 val favoriteTiles = favorites.take(7)
                 val totalCells = favoriteTiles.size + 1
                 val rows = (totalCells + 3) / 4
@@ -208,146 +230,34 @@ fun StartPage(
                 }
             }
 
-            // Tab Groups Shelf (only visible when custom Tab Groups exist, clean iOS pills)
-            if (customGroups.isNotEmpty() && !isPrivate) {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = "Tab Groups",
-                            color = theme.onBackground,
-                            fontSize = 20.sp,
-                            fontWeight = FontWeight.Bold,
-                            letterSpacing = (-0.3).sp
-                        )
-                        Text(
-                            text = "Manage",
-                            color = theme.primaryAccent,
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.Medium,
-                            modifier = Modifier.clickable { onOpenTabGroups() }
-                        )
-                    }
-
-                    LazyRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        contentPadding = PaddingValues(end = 4.dp)
-                    ) {
-                        items(customGroups, key = { it.id }) { grp ->
-                            val isSelected = grp.id == activeGroup.id
-                            LiquidGlassContainer(
-                                modifier = Modifier.clickable { onSelectGroup(grp.id) },
-                                shape = RoundedCornerShape(16.dp),
-                                elevation = 4.dp
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(9.dp)
-                                            .clip(CircleShape)
-                                            .background(Color(grp.colorHex))
-                                    )
-                                    Text(
-                                        text = grp.name,
-                                        color = if (isSelected) theme.primaryAccent else theme.onSurface,
-                                        fontSize = 13.sp,
-                                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            // Authentic Safari Privacy Report Section
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(
-                    text = "Privacy Report",
-                    color = theme.onBackground,
-                    fontSize = 20.sp,
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = (-0.3).sp
-                )
-
-                Surface(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { onOpenShields() },
-                    shape = RoundedCornerShape(18.dp),
-                    color = if (isPrivate) Color(0xCC1C1C22) else theme.surface.copy(alpha = if (theme.isDark) 0.78f else 0.86f),
-                    border = BorderStroke(0.6.dp, theme.glassBorder)
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 14.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(14.dp)
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Shield,
-                                contentDescription = null,
-                                tint = theme.shieldGreen,
-                                modifier = Modifier.size(24.dp)
-                            )
-                            Text(
-                                text = adBlockStats.totalBlockedCount.toString(),
-                                color = if (isPrivate) Color.White else theme.onSurface,
-                                fontSize = 22.sp,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
-
-                        Text(
-                            text = "Trackers and ads prevented from profiling you (${DownloadChunkPlanner.formatBytes(adBlockStats.estimatedBytesSaved)} saved).",
-                            color = if (isPrivate) Color(0xFFB4B4BE) else theme.onSurfaceMuted,
-                            fontSize = 13.sp,
-                            lineHeight = 17.sp,
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
-                }
-            }
-
-            // Active Download Banner (only shown when actively downloading)
+            // Slim Active Download Pill (only shown while an active download is running)
             if (activeDownloads.isNotEmpty()) {
                 val top = activeDownloads.first()
                 Surface(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .clip(RoundedCornerShape(16.dp))
                         .clickable { onOpenDownloads() },
                     shape = RoundedCornerShape(16.dp),
                     color = theme.surface.copy(alpha = 0.85f),
-                    border = BorderStroke(0.75.dp, theme.primaryAccent.copy(alpha = 0.4f))
+                    border = BorderStroke(0.75.dp, theme.primaryAccent.copy(alpha = 0.45f))
                 ) {
                     Row(
-                        modifier = Modifier.padding(14.dp),
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Download,
                             contentDescription = null,
                             tint = theme.primaryAccent,
-                            modifier = Modifier.size(20.dp)
+                            modifier = Modifier.size(18.dp)
                         )
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = top.fileName,
                                 color = theme.onSurface,
-                                fontSize = 14.sp,
+                                fontSize = 13.sp,
                                 fontWeight = FontWeight.Medium,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
@@ -355,134 +265,14 @@ fun StartPage(
                             Text(
                                 text = "${top.progressPercent}% • ${DownloadChunkPlanner.formatSpeed(top.speedBytesPerSec)}",
                                 color = theme.onSurfaceMuted,
-                                fontSize = 12.sp
+                                fontSize = 11.5.sp
                             )
                         }
                     }
                 }
             }
 
-            // Frequently Visited (Clean iOS inset grouped card)
-            if (history.isNotEmpty() && !isPrivate) {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(
-                        text = "Frequently Visited",
-                        color = theme.onBackground,
-                        fontSize = 20.sp,
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = (-0.3).sp
-                    )
-                    Surface(
-                        shape = RoundedCornerShape(18.dp),
-                        color = theme.surface.copy(alpha = if (theme.isDark) 0.78f else 0.86f),
-                        border = BorderStroke(0.6.dp, theme.glassBorder)
-                    ) {
-                        Column(modifier = Modifier.fillMaxWidth()) {
-                            history.take(4).forEachIndexed { idx, item ->
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clickable { onOpenUrl(item.url) }
-                                        .padding(horizontal = 14.dp, vertical = 12.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(30.dp)
-                                            .clip(RoundedCornerShape(8.dp))
-                                            .background(theme.primaryAccent.copy(alpha = 0.14f)),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Public,
-                                            contentDescription = null,
-                                            tint = theme.primaryAccent,
-                                            modifier = Modifier.size(16.dp)
-                                        )
-                                    }
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = item.title,
-                                            color = theme.onSurface,
-                                            fontSize = 14.sp,
-                                            fontWeight = FontWeight.Medium,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                        Text(
-                                            text = UrlUtils.formatDisplayHost(item.url),
-                                            color = theme.onSurfaceMuted,
-                                            fontSize = 12.sp,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-                                }
-                                if (idx < minOf(3, history.lastIndex)) {
-                                    HorizontalDivider(
-                                        modifier = Modifier.padding(start = 56.dp),
-                                        color = theme.glassBorder.copy(alpha = 0.5f),
-                                        thickness = 0.5.dp
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            // Authentic Safari Bottom Centered "Edit" Floating Glass Button (Customize Start Page & Themes)
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 6.dp),
-                horizontalArrangement = Arrangement.Center,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                LiquidGlassContainer(
-                    modifier = Modifier.clickable { onOpenThemePicker() },
-                    shape = RoundedCornerShape(50),
-                    isPrivate = isPrivate,
-                    elevation = 6.dp
-                ) {
-                    Text(
-                        text = "Edit",
-                        color = if (isPrivate) Color.White else theme.onSurface,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier.padding(horizontal = 26.dp, vertical = 10.dp)
-                    )
-                }
-
-                Spacer(modifier = Modifier.width(10.dp))
-
-                LiquidGlassContainer(
-                    modifier = Modifier.clickable { onOpenTabGroups() },
-                    shape = RoundedCornerShape(50),
-                    isPrivate = isPrivate,
-                    elevation = 6.dp
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Layers,
-                            contentDescription = null,
-                            tint = if (isPrivate) Color.White else theme.primaryAccent,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Text(
-                            text = "Tab Groups",
-                            color = if (isPrivate) Color.White else theme.onSurface,
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                    }
-                }
-            }
+            Spacer(modifier = Modifier.height(12.dp))
         }
     }
 }
@@ -507,161 +297,23 @@ private fun SafariStartBackdrop(
     ) {
         if (!isPrivate) {
             Canvas(modifier = Modifier.fillMaxSize()) {
-                when (theme.motif) {
-                    ThemeMotif.AMOLED -> {
-                        // Ultra-subtle deep OLED sapphire horizon glow at top edge, pure black below
-                        drawCircle(
-                            brush = Brush.radialGradient(
-                                colors = listOf(
-                                    theme.primaryAccent.copy(alpha = 0.13f),
-                                    Color.Transparent
-                                ),
-                                center = Offset(size.width * 0.5f, size.height * 0.02f),
-                                radius = size.width * 0.72f
-                            ),
-                            center = Offset(size.width * 0.5f, size.height * 0.02f),
-                            radius = size.width * 0.72f
-                        )
-                    }
-                    ThemeMotif.FROST -> {
-                        drawCircle(
-                            brush = Brush.radialGradient(
-                                colors = listOf(theme.primaryAccent.copy(alpha = 0.14f), Color.Transparent),
-                                center = Offset(size.width * 0.85f, size.height * 0.10f),
-                                radius = size.width * 0.72f
-                            ),
-                            center = Offset(size.width * 0.85f, size.height * 0.10f),
-                            radius = size.width * 0.72f
-                        )
-                        drawCircle(
-                            brush = Brush.radialGradient(
-                                colors = listOf(theme.secondaryAccent.copy(alpha = 0.12f), Color.Transparent),
-                                center = Offset(size.width * 0.15f, size.height * 0.65f),
-                                radius = size.width * 0.65f
-                            ),
-                            center = Offset(size.width * 0.15f, size.height * 0.65f),
-                            radius = size.width * 0.65f
-                        )
-                    }
-                    ThemeMotif.VICE_SUNSET -> {
-                        drawCircle(
-                            brush = Brush.radialGradient(
-                                colors = listOf(theme.primaryAccent.copy(alpha = 0.28f), Color.Transparent),
-                                center = Offset(size.width * 0.85f, size.height * 0.10f),
-                                radius = size.width * 0.78f
-                            ),
-                            center = Offset(size.width * 0.85f, size.height * 0.10f),
-                            radius = size.width * 0.78f
-                        )
-                        drawCircle(
-                            brush = Brush.radialGradient(
-                                colors = listOf(theme.tertiaryAccent.copy(alpha = 0.22f), Color.Transparent),
-                                center = Offset(size.width * 0.12f, size.height * 0.42f),
-                                radius = size.width * 0.65f
-                            ),
-                            center = Offset(size.width * 0.12f, size.height * 0.42f),
-                            radius = size.width * 0.65f
-                        )
-                        drawCircle(
-                            brush = Brush.radialGradient(
-                                colors = listOf(theme.secondaryAccent.copy(alpha = 0.16f), Color.Transparent),
-                                center = Offset(size.width * 0.80f, size.height * 0.78f),
-                                radius = size.width * 0.62f
-                            ),
-                            center = Offset(size.width * 0.80f, size.height * 0.78f),
-                            radius = size.width * 0.62f
-                        )
-                    }
-                    ThemeMotif.BLUEPRINT_GRID -> {
-                        drawCircle(
-                            brush = Brush.radialGradient(
-                                colors = listOf(theme.primaryAccent.copy(alpha = 0.20f), Color.Transparent),
-                                center = Offset(size.width * 0.82f, size.height * 0.12f),
-                                radius = size.width * 0.70f
-                            ),
-                            center = Offset(size.width * 0.82f, size.height * 0.12f),
-                            radius = size.width * 0.70f
-                        )
-                        val step = 56f
-                        val gridColor = theme.primaryAccent.copy(alpha = 0.06f)
-                        var x = 0f
-                        while (x < size.width) {
-                            drawLine(gridColor, Offset(x, 0f), Offset(x, size.height), strokeWidth = 1f)
-                            x += step
-                        }
-                        var y = 0f
-                        while (y < size.height) {
-                            drawLine(gridColor, Offset(0f, y), Offset(size.width, y), strokeWidth = 1f)
-                            y += step
-                        }
-                    }
-                    ThemeMotif.CYBER_HUD -> {
-                        drawCircle(
-                            brush = Brush.radialGradient(
-                                colors = listOf(theme.primaryAccent.copy(alpha = 0.16f), Color.Transparent),
-                                center = Offset(size.width * 0.88f, size.height * 0.08f),
-                                radius = size.width * 0.68f
-                            ),
-                            center = Offset(size.width * 0.88f, size.height * 0.08f),
-                            radius = size.width * 0.68f
-                        )
-                        drawCircle(
-                            brush = Brush.radialGradient(
-                                colors = listOf(theme.tertiaryAccent.copy(alpha = 0.22f), Color.Transparent),
-                                center = Offset(size.width * 0.14f, size.height * 0.76f),
-                                radius = size.width * 0.72f
-                            ),
-                            center = Offset(size.width * 0.14f, size.height * 0.76f),
-                            radius = size.width * 0.72f
-                        )
-                    }
-                    ThemeMotif.RETRO_SCANLINES -> {
-                        drawCircle(
-                            brush = Brush.radialGradient(
-                                colors = listOf(theme.primaryAccent.copy(alpha = 0.24f), Color.Transparent),
-                                center = Offset(size.width * 0.50f, size.height * 0.15f),
-                                radius = size.width * 0.75f
-                            ),
-                            center = Offset(size.width * 0.50f, size.height * 0.15f),
-                            radius = size.width * 0.75f
-                        )
-                        drawCircle(
-                            brush = Brush.radialGradient(
-                                colors = listOf(theme.secondaryAccent.copy(alpha = 0.20f), Color.Transparent),
-                                center = Offset(size.width * 0.82f, size.height * 0.68f),
-                                radius = size.width * 0.62f
-                            ),
-                            center = Offset(size.width * 0.82f, size.height * 0.68f),
-                            radius = size.width * 0.62f
-                        )
-                        val scanColor = theme.primaryAccent.copy(alpha = 0.045f)
-                        var y = 0f
-                        while (y < size.height) {
-                            drawLine(scanColor, Offset(0f, y), Offset(size.width, y), strokeWidth = 1.4f)
-                            y += 12f
-                        }
-                    }
-                    ThemeMotif.GOLD_LUXURY -> {
-                        drawCircle(
-                            brush = Brush.radialGradient(
-                                colors = listOf(theme.primaryAccent.copy(alpha = 0.20f), Color.Transparent),
-                                center = Offset(size.width * 0.50f, size.height * 0.08f),
-                                radius = size.width * 0.78f
-                            ),
-                            center = Offset(size.width * 0.50f, size.height * 0.08f),
-                            radius = size.width * 0.78f
-                        )
-                        drawCircle(
-                            brush = Brush.radialGradient(
-                                colors = listOf(theme.tertiaryAccent.copy(alpha = 0.12f), Color.Transparent),
-                                center = Offset(size.width * 0.85f, size.height * 0.75f),
-                                radius = size.width * 0.60f
-                            ),
-                            center = Offset(size.width * 0.85f, size.height * 0.75f),
-                            radius = size.width * 0.60f
-                        )
-                    }
+                val glowAlpha = when (theme.motif) {
+                    ThemeMotif.AMOLED -> 0.12f
+                    ThemeMotif.FROST -> 0.14f
+                    else -> 0.20f
                 }
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(
+                            theme.primaryAccent.copy(alpha = glowAlpha),
+                            Color.Transparent
+                        ),
+                        center = Offset(size.width * 0.5f, size.height * 0.04f),
+                        radius = size.width * 0.72f
+                    ),
+                    center = Offset(size.width * 0.5f, size.height * 0.04f),
+                    radius = size.width * 0.72f
+                )
             }
         }
     }
@@ -692,12 +344,12 @@ private fun SafariFavoriteSquircle(
     ) {
         Surface(
             modifier = Modifier
-                .size(62.dp)
+                .size(60.dp)
                 .shadow(
-                    elevation = if (theme.isDark || isPrivate) 6.dp else 4.dp,
+                    elevation = if (theme.isDark || isPrivate) 5.dp else 3.dp,
                     shape = RoundedCornerShape(15.dp),
-                    ambientColor = Color.Black.copy(alpha = 0.15f),
-                    spotColor = Color.Black.copy(alpha = 0.18f)
+                    ambientColor = Color.Black.copy(alpha = 0.14f),
+                    spotColor = Color.Black.copy(alpha = 0.16f)
                 ),
             shape = RoundedCornerShape(15.dp),
             color = iconSurface,
@@ -707,7 +359,7 @@ private fun SafariFavoriteSquircle(
                 Text(
                     text = UrlUtils.monogramForTitle(title, url),
                     color = if (isPrivate) Color.White else theme.primaryAccent,
-                    fontSize = 24.sp,
+                    fontSize = 23.sp,
                     fontWeight = FontWeight.SemiBold
                 )
             }
@@ -741,7 +393,7 @@ private fun SafariAddFavoriteTile(
     ) {
         Box(
             modifier = Modifier
-                .size(62.dp)
+                .size(60.dp)
                 .clip(RoundedCornerShape(15.dp))
                 .background(
                     if (isPrivate) Color(0x662C2C34)
@@ -754,11 +406,11 @@ private fun SafariAddFavoriteTile(
                 imageVector = Icons.Rounded.Add,
                 contentDescription = "Add Favorite",
                 tint = if (isPrivate) Color(0xFFB4B4BE) else theme.onSurfaceMuted,
-                modifier = Modifier.size(24.dp)
+                modifier = Modifier.size(22.dp)
             )
         }
         Text(
-            text = "Add",
+            text = "Tambah",
             color = if (isPrivate) Color(0xFFB4B4BE) else theme.onSurfaceMuted,
             fontSize = 11.sp,
             maxLines = 1

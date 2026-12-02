@@ -69,7 +69,6 @@ fun toolbarActionIcon(action: ToolbarAction): ImageVector = when (action) {
     ToolbarAction.PRIVATE_SWITCH -> Icons.Rounded.VisibilityOff
     ToolbarAction.BOOKMARKS -> Icons.Rounded.Bookmarks
     ToolbarAction.DOWNLOADS -> Icons.Rounded.DownloadForOffline
-    ToolbarAction.VIDEO_GRABBER -> Icons.Rounded.OndemandVideo
     ToolbarAction.SHIELDS -> Icons.Rounded.VerifiedUser
     ToolbarAction.EYE_CARE -> Icons.Rounded.Bedtime
     ToolbarAction.DARK_MODE -> Icons.Rounded.Contrast

@@ -59,16 +59,27 @@ class RacikodeWebViewClient(
     private val httpsFallbackHosts = ConcurrentHashMap.newKeySet<String>()
     private val dohTunnelHosts = ConcurrentHashMap.newKeySet<String>()
 
-    private val dohHttpClient: OkHttpClient by lazy {
-        OkHttpClient.Builder()
-            .protocols(listOf(Protocol.HTTP_2, Protocol.HTTP_1_1))
-            .connectionPool(ConnectionPool(12, 5, TimeUnit.MINUTES))
-            .dns(dnsResolver)
-            .connectTimeout(12, TimeUnit.SECONDS)
-            .readTimeout(20, TimeUnit.SECONDS)
-            .followRedirects(true)
-            .followSslRedirects(true)
-            .build()
+    private val dohHttpClient: OkHttpClient
+        get() = getSharedDohClient(dnsResolver)
+
+    companion object {
+        @Volatile
+        private var sharedDohClient: OkHttpClient? = null
+
+        private fun getSharedDohClient(dnsResolver: DnsOverHttpsResolver): OkHttpClient {
+            return sharedDohClient ?: synchronized(this) {
+                sharedDohClient ?: OkHttpClient.Builder()
+                    .protocols(listOf(Protocol.HTTP_2, Protocol.HTTP_1_1))
+                    .connectionPool(ConnectionPool(10, 3, TimeUnit.MINUTES))
+                    .dns(dnsResolver)
+                    .connectTimeout(12, TimeUnit.SECONDS)
+                    .readTimeout(20, TimeUnit.SECONDS)
+                    .followRedirects(true)
+                    .followSslRedirects(true)
+                    .build()
+                    .also { sharedDohClient = it }
+            }
+        }
     }
 
     override fun shouldInterceptRequest(

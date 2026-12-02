@@ -21,7 +21,6 @@ enum class ToolbarAction(
     PRIVATE_SWITCH("private_switch", "Private", "Pindah cepat Normal ↔ Private"),
     BOOKMARKS("bookmarks", "Bookmarks", "Buka Bookmarks & History"),
     DOWNLOADS("downloads", "Downloads", "Buka Download Manager"),
-    VIDEO_GRABBER("video_grabber", "Videos", "Deteksi & unduh semua video di halaman ini"),
     SHIELDS("shields", "Shields", "Status & pengaturan Ad Blocker"),
     EYE_CARE("eye_care", "Eye Care", "Mode Eye Care & Screen Dimmer"),
     DARK_MODE("dark_mode", "Dark Web", "Toggle Force Dark Mode situs"),
@@ -41,7 +40,7 @@ enum class ToolbarAction(
         )
 
         val CompactPreset = listOf(BACK, TABS, MORE)
-        val PowerUserPreset = listOf(BACK, FORWARD, TABS, VIDEO_GRABBER, BOOKMARKS, MORE)
+        val PowerUserPreset = listOf(BACK, FORWARD, TABS, EYE_CARE, BOOKMARKS, MORE)
         val PrivacyPreset = listOf(BACK, SHIELDS, PRIVATE_SWITCH, TABS, MORE)
         val ClassicSafariPreset = listOf(BACK, FORWARD, TABS, BOOKMARKS, MORE)
 
@@ -89,7 +88,7 @@ enum class SafariBarLayout(
 
     companion object {
         fun fromId(id: String?): SafariBarLayout {
-            return entries.firstOrNull { it.id == id } ?: BOTTOM
+            return entries.firstOrNull { it.id == id } ?: TOP
         }
     }
 }

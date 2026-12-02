@@ -78,6 +78,7 @@ data class DetectedVideo(
     val tabId: String,
     val pageUrl: String,
     val url: String,
+    val audioUrl: String = "",
     val title: String,
     val fileName: String,
     val mimeType: String,

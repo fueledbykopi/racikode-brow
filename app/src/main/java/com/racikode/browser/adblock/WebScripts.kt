@@ -505,10 +505,15 @@ object WebScripts {
             const startObserver = () => {
               if (!document.body) return;
               let scheduled = false;
-              const obs = new MutationObserver(() => {
+              const obs = new MutationObserver((mutations) => {
                 if (scheduled) return;
+                let added = false;
+                for (let i = 0; i < mutations.length; i++) {
+                  if (mutations[i].addedNodes && mutations[i].addedNodes.length > 0) { added = true; break; }
+                }
+                if (!added) return;
                 scheduled = true;
-                setTimeout(() => { scheduled = false; sweepAds(); }, 300);
+                setTimeout(() => { scheduled = false; sweepAds(); }, 850);
               });
               obs.observe(document.body, { childList: true, subtree: true });
             };
@@ -579,7 +584,7 @@ object WebScripts {
                 .forEach(el => { el.style.display = 'none'; });
             };
             skipYtAds();
-            setInterval(skipYtAds, 280);
+            setInterval(skipYtAds, 800);
           }
         } catch (_) {}
     """
@@ -706,10 +711,11 @@ object WebScripts {
 
             // 3. Lightweight heartbeat to keep notification seekbar duration & position synced
             setInterval(() => {
+              if (!document.querySelector('video, audio')) return;
               if (anyActiveMedia()) {
                 notifyMediaState(true, false);
               }
-            }, 2000);
+            }, 2500);
           }
         } catch (_) {}
     """
@@ -756,6 +762,35 @@ object WebScripts {
     const val MEDIA_PAUSE_ALL_JS = """
         (function() {
           document.querySelectorAll('video, audio').forEach(m => { try { m.pause(); } catch(_){} });
+        })();
+    """
+
+    const val VIDEO_ENTER_FULLSCREEN_JS = """
+        (function() {
+          try {
+            if (document.fullscreenElement || document.webkitFullscreenElement) return;
+            const ytBtn = document.querySelector('button.fullscreen-icon, .ytp-fullscreen-button, button[aria-label*="Full screen"], button[aria-label*="Layar penuh"]');
+            if (ytBtn) { ytBtn.click(); return; }
+            const videos = Array.from(document.querySelectorAll('video'));
+            const target = videos.find(v => !v.paused && !v.ended) || videos[0];
+            if (target) {
+              if (target.requestFullscreen) target.requestFullscreen().catch(() => {});
+              else if (target.webkitRequestFullscreen) target.webkitRequestFullscreen();
+              else if (target.webkitEnterFullscreen) target.webkitEnterFullscreen();
+            }
+          } catch (_) {}
+        })();
+    """
+
+    const val VIDEO_EXIT_FULLSCREEN_JS = """
+        (function() {
+          try {
+            if (document.fullscreenElement && document.exitFullscreen) {
+              document.exitFullscreen().catch(() => {});
+            } else if (document.webkitFullscreenElement && document.webkitExitFullscreen) {
+              document.webkitExitFullscreen();
+            }
+          } catch (_) {}
         })();
     """
 
@@ -1089,6 +1124,21 @@ object WebScripts {
               setTimeout(() => window.__bgRunVideoDeepScan(false), 600);
               setTimeout(() => window.__bgRunVideoDeepScan(false), 2200);
             };
+            // Detect YouTube / SPA route changes so clicking another video immediately extracts its streams
+            if (location.hostname.includes('youtube.com')) {
+              let lastHref = location.href;
+              const checkYtHref = () => {
+                if (location.href !== lastHref) {
+                  lastHref = location.href;
+                  if (window.RacikodeVideoBridge) {
+                    window.RacikodeVideoBridge.onVideosFound(location.href, document.title || '', '[]');
+                  }
+                }
+              };
+              window.addEventListener('yt-navigate-finish', checkYtHref);
+              window.addEventListener('popstate', checkYtHref);
+              setInterval(checkYtHref, 1500);
+            }
             if (document.readyState === 'loading') {
               document.addEventListener('DOMContentLoaded', scheduleScan, { once: true });
             } else {

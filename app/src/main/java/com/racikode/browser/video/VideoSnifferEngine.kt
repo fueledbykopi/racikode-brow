@@ -41,6 +41,7 @@ class VideoSnifferEngine(
 
     private val tabVideos = ConcurrentHashMap<String, ConcurrentHashMap<String, DetectedVideo>>()
     private val tabPageBaseUrls = ConcurrentHashMap<String, String>()
+    private val tabYoutubeVideoIds = ConcurrentHashMap<String, String>()
     private val probedKeys = ConcurrentHashMap<String, MutableSet<String>>()
     private val expandedMasterPlaylists = ConcurrentHashMap<String, MutableSet<String>>()
 
@@ -77,11 +78,37 @@ class VideoSnifferEngine(
             clearTab(tabId)
         }
         tabPageBaseUrls[tabId] = normalized
+        triggerYouTubeExtractionIfApplicable(tabId, newUrl)
+    }
+
+    fun triggerYouTubeExtractionIfApplicable(tabId: String, pageUrl: String) {
+        val ytId = YouTubeVideoExtractor.extractVideoId(pageUrl) ?: return
+        val prevYtId = tabYoutubeVideoIds[tabId]
+        if (prevYtId == ytId && !tabVideos[tabId].isNullOrEmpty()) return
+        if (prevYtId != null && prevYtId != ytId) {
+            clearTab(tabId)
+            tabPageBaseUrls[tabId] = normalizePageBase(pageUrl)
+        }
+        tabYoutubeVideoIds[tabId] = ytId
+        markTabScanning(tabId, true)
+        scope.launch {
+            runCatching {
+                val streams = YouTubeVideoExtractor.extractStreams(tabId, pageUrl, httpClient)
+                if (streams.isNotEmpty() && tabYoutubeVideoIds[tabId] == ytId) {
+                    val map = tabVideos.computeIfAbsent(tabId) { ConcurrentHashMap() }
+                    map.clear()
+                    streams.forEach { map[it.dedupeKey] = it }
+                    publishTab(tabId)
+                }
+            }
+            markTabScanning(tabId, false)
+        }
     }
 
     fun clearTab(tabId: String) {
         tabVideos.remove(tabId)
         tabPageBaseUrls.remove(tabId)
+        tabYoutubeVideoIds.remove(tabId)
         probedKeys.remove(tabId)
         expandedMasterPlaylists.remove(tabId)
         _scanningTabs.update { it - tabId }
@@ -103,6 +130,13 @@ class VideoSnifferEngine(
         referer: String?,
         userAgent: String?
     ) {
+        // On YouTube, web-client googlevideo chunks always return HTTP 403 outside WebView;
+        // use our dedicated InnerTube extractor instead!
+        if (YouTubeVideoExtractor.isYouTubeDomain(pageUrl) || requestUrl.contains("googlevideo.com", ignoreCase = true)) {
+            triggerYouTubeExtractionIfApplicable(tabId, pageUrl)
+            return
+        }
+
         if (!VideoUrlAnalyzer.isCandidateVideoRequest(requestUrl, acceptHeader)) return
 
         val cleanedUrl = VideoUrlAnalyzer.cleanDownloadUrl(requestUrl)
@@ -149,6 +183,10 @@ class VideoSnifferEngine(
         jsonPayload: String,
         userAgent: String
     ) {
+        if (YouTubeVideoExtractor.isYouTubeWatchUrl(pageUrl)) {
+            triggerYouTubeExtractionIfApplicable(tabId, pageUrl)
+            return
+        }
         if (jsonPayload.isBlank()) {
             markTabScanning(tabId, false)
             return
