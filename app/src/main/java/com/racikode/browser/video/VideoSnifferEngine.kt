@@ -102,21 +102,22 @@ class VideoSnifferEngine(
     ) {
         if (!VideoUrlAnalyzer.isCandidateVideoRequest(requestUrl, acceptHeader)) return
 
-        val format = VideoUrlAnalyzer.inferFormat(requestUrl)
-        val dedupeKey = VideoUrlAnalyzer.normalizeDedupeKey(requestUrl)
+        val cleanedUrl = VideoUrlAnalyzer.cleanDownloadUrl(requestUrl)
+        val format = VideoUrlAnalyzer.inferFormat(cleanedUrl)
+        val dedupeKey = VideoUrlAnalyzer.normalizeDedupeKey(cleanedUrl)
         val expandedSet = expandedMasterPlaylists[tabId]
         if (expandedSet != null && expandedSet.contains(dedupeKey)) {
             return
         }
 
-        val quality = VideoUrlAnalyzer.inferQualityLabel(requestUrl)
+        val quality = VideoUrlAnalyzer.inferQualityLabel(cleanedUrl)
         val cleanTitle = pageTitle.trim().ifBlank { "Web Video" }
         val fileName = VideoUrlAnalyzer.buildSuggestedFileName(
             pageTitle = cleanTitle,
             videoTitle = "",
             qualityLabel = quality,
             format = format,
-            url = requestUrl
+            url = cleanedUrl
         )
 
         val candidate = DetectedVideo(
@@ -124,7 +125,7 @@ class VideoSnifferEngine(
             dedupeKey = dedupeKey,
             tabId = tabId,
             pageUrl = pageUrl,
-            url = requestUrl,
+            url = cleanedUrl,
             title = cleanTitle,
             fileName = fileName,
             mimeType = format.defaultMimeType,
@@ -161,7 +162,9 @@ class VideoSnifferEngine(
                     val obj = arr.optJSONObject(i) ?: continue
                     val rawUrl = obj.optString("url").trim()
                     if (rawUrl.isBlank()) continue
-                    val resolvedUrl = VideoUrlAnalyzer.resolveRelativeUrl(pageUrl, rawUrl)
+                    val resolvedUrl = VideoUrlAnalyzer.cleanDownloadUrl(
+                        VideoUrlAnalyzer.resolveRelativeUrl(pageUrl, rawUrl)
+                    )
                     val mimeHint = obj.optString("mimeType").trim().takeIf { it.isNotBlank() }
                     val sourceStr = obj.optString("source").trim().lowercase()
                     val isDomTag = sourceStr == "dom" || sourceStr == "meta"
@@ -482,17 +485,26 @@ class VideoSnifferEngine(
     }
 
     private fun buildRequest(url: String, referer: String, userAgent: String): Request.Builder {
-        val builder = Request.Builder().url(url)
+        val builder = Request.Builder()
+            .url(url)
+            .header("Accept", "*/*")
         if (userAgent.isNotBlank()) {
             builder.header("User-Agent", userAgent)
         }
         if (referer.isNotBlank()) {
             builder.header("Referer", referer)
+            val origin = VideoUrlAnalyzer.extractOrigin(referer)
+            if (origin.isNotBlank()) {
+                builder.header("Origin", origin)
+            }
         }
-        runCatching {
-            CookieManager.getInstance().getCookie(url)
-        }.getOrNull()?.takeIf { it.isNotBlank() }?.let { cookies ->
-            builder.header("Cookie", cookies)
+        val cookie = runCatching {
+            val cm = CookieManager.getInstance()
+            cm.getCookie(url)?.takeIf { it.isNotBlank() }
+                ?: referer.takeIf { it.isNotBlank() }?.let { cm.getCookie(it) }
+        }.getOrNull()
+        if (!cookie.isNullOrBlank()) {
+            builder.header("Cookie", cookie)
         }
         return builder
     }

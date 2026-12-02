@@ -34,6 +34,7 @@ import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.OndemandVideo
+import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Button
@@ -42,6 +43,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
@@ -64,6 +66,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.racikode.browser.browser.UrlUtils
 import com.racikode.browser.download.DownloadChunkPlanner
+import com.racikode.browser.download.DownloadItem
+import com.racikode.browser.download.DownloadStatus
 import com.racikode.browser.ui.components.LiquidGlassContainer
 import com.racikode.browser.ui.theme.LocalBrowserTheme
 import com.racikode.browser.video.DetectedVideo
@@ -202,11 +206,14 @@ fun VideoFoundFloatingPrompt(
 fun VideoGrabberSheet(
     pageUrl: String,
     videos: List<DetectedVideo>,
+    downloads: List<DownloadItem>,
     isScanning: Boolean,
     onScanAgain: () -> Unit,
     onDownloadVideo: (DetectedVideo) -> Unit,
     onCustomizeDownload: (DetectedVideo) -> Unit,
     onDownloadAll: (List<DetectedVideo>) -> Unit,
+    onOpenDownloadedItem: (DownloadItem) -> Boolean,
+    onRetryDownload: (String) -> Unit,
     onOpenDownloads: () -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -417,9 +424,13 @@ fun VideoGrabberSheet(
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     items(videos, key = { it.id }) { video ->
+                        val matchedDownload = remember(downloads, video.url) {
+                            downloads.firstOrNull { it.url == video.url }
+                        }
                         val isQueued = queuedIds.contains(video.id)
                         DetectedVideoCard(
                             video = video,
+                            downloadItem = matchedDownload,
                             isQueued = isQueued,
                             onDownload = {
                                 queuedIds = queuedIds + video.id
@@ -430,6 +441,12 @@ fun VideoGrabberSheet(
                                     Toast.LENGTH_SHORT
                                 ).show()
                             },
+                            onOpenDownloaded = { item ->
+                                if (!onOpenDownloadedItem(item)) {
+                                    Toast.makeText(context, "Buka file lewat Download Manager", Toast.LENGTH_SHORT).show()
+                                }
+                            },
+                            onRetry = { dlId -> onRetryDownload(dlId) },
                             onCustomize = {
                                 onCustomizeDownload(video)
                             },
@@ -481,8 +498,11 @@ fun VideoGrabberSheet(
 @Composable
 private fun DetectedVideoCard(
     video: DetectedVideo,
+    downloadItem: DownloadItem?,
     isQueued: Boolean,
     onDownload: () -> Unit,
+    onOpenDownloaded: (DownloadItem) -> Unit,
+    onRetry: (String) -> Unit,
     onCustomize: () -> Unit,
     onCopyUrl: () -> Unit
 ) {
@@ -601,6 +621,62 @@ private fun DetectedVideoCard(
                 VideoMetaChip(label = video.source.label)
             }
 
+            // Live Download Status Bar (when active, completed, or failed)
+            if (downloadItem != null) {
+                when (downloadItem.status) {
+                    DownloadStatus.QUEUED, DownloadStatus.RUNNING -> {
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            if (downloadItem.totalBytes > 0L) {
+                                LinearProgressIndicator(
+                                    progress = { downloadItem.progressFraction },
+                                    modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(4.dp)),
+                                    color = theme.primaryAccent,
+                                    trackColor = theme.glassBorder
+                                )
+                            } else {
+                                LinearProgressIndicator(
+                                    modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(4.dp)),
+                                    color = theme.primaryAccent,
+                                    trackColor = theme.glassBorder
+                                )
+                            }
+                            val statusInfo = buildString {
+                                if (downloadItem.totalBytes > 0L) {
+                                    append("${downloadItem.progressPercent}% • ")
+                                    append(DownloadChunkPlanner.formatBytes(downloadItem.downloadedBytes))
+                                    append(" / ")
+                                    append(DownloadChunkPlanner.formatBytes(downloadItem.totalBytes))
+                                } else {
+                                    append("Mengunduh • ")
+                                    append(DownloadChunkPlanner.formatBytes(downloadItem.downloadedBytes))
+                                }
+                                if (downloadItem.speedBytesPerSec > 0L) {
+                                    append(" • ")
+                                    append(DownloadChunkPlanner.formatSpeed(downloadItem.speedBytesPerSec))
+                                }
+                            }
+                            Text(
+                                text = statusInfo,
+                                color = theme.primaryAccent,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Medium
+                            )
+                        }
+                    }
+                    DownloadStatus.FAILED -> {
+                        Text(
+                            text = "Gagal: ${downloadItem.errorMessage ?: "Koneksi terputus"}",
+                            color = theme.dangerRed,
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    else -> {}
+                }
+            }
+
             // Action Buttons Row
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -608,28 +684,68 @@ private fun DetectedVideoCard(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 if (video.isDownloadable) {
-                    Button(
-                        onClick = onDownload,
-                        enabled = !isQueued,
-                        modifier = Modifier.weight(1f),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = if (isQueued) theme.shieldGreen else theme.primaryAccent,
-                            disabledContainerColor = theme.shieldGreen.copy(alpha = 0.85f),
-                            disabledContentColor = Color.White
-                        ),
-                        shape = RoundedCornerShape(12.dp)
-                    ) {
-                        Icon(
-                            imageVector = if (isQueued) Icons.Rounded.DownloadDone else Icons.Rounded.Download,
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = if (isQueued) "Sedang Diunduh ✓" else "Download Video",
-                            fontSize = 12.5.sp,
-                            fontWeight = FontWeight.SemiBold
-                        )
+                    val dlStatus = downloadItem?.status
+                    when {
+                        dlStatus == DownloadStatus.COMPLETED && downloadItem != null -> {
+                            Button(
+                                onClick = { onOpenDownloaded(downloadItem) },
+                                modifier = Modifier.weight(1f),
+                                colors = ButtonDefaults.buttonColors(containerColor = theme.shieldGreen),
+                                shape = RoundedCornerShape(12.dp)
+                            ) {
+                                Icon(Icons.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Selesai • Putar Video", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+                        dlStatus == DownloadStatus.FAILED && downloadItem != null -> {
+                            Button(
+                                onClick = { onRetry(downloadItem.id) },
+                                modifier = Modifier.weight(1f),
+                                colors = ButtonDefaults.buttonColors(containerColor = theme.dangerRed),
+                                shape = RoundedCornerShape(12.dp)
+                            ) {
+                                Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Coba Lagi", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+                        dlStatus == DownloadStatus.RUNNING || dlStatus == DownloadStatus.QUEUED || isQueued -> {
+                            Button(
+                                onClick = {},
+                                enabled = false,
+                                modifier = Modifier.weight(1f),
+                                colors = ButtonDefaults.buttonColors(
+                                    disabledContainerColor = theme.primaryAccent.copy(alpha = 0.72f),
+                                    disabledContentColor = Color.White
+                                ),
+                                shape = RoundedCornerShape(12.dp)
+                            ) {
+                                Icon(Icons.Rounded.DownloadDone, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = if (downloadItem != null && downloadItem.totalBytes > 0L) {
+                                        "Mengunduh ${downloadItem.progressPercent}%"
+                                    } else {
+                                        "Mengunduh..."
+                                    },
+                                    fontSize = 12.5.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                        }
+                        else -> {
+                            Button(
+                                onClick = onDownload,
+                                modifier = Modifier.weight(1f),
+                                colors = ButtonDefaults.buttonColors(containerColor = theme.primaryAccent),
+                                shape = RoundedCornerShape(12.dp)
+                            ) {
+                                Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Download Video", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+                            }
+                        }
                     }
 
                     OutlinedButton(

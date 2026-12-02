@@ -191,35 +191,39 @@ class DownloadForegroundService : Service() {
         const val EXTRA_OPEN_DOWNLOADS = "extra_open_downloads"
 
         fun startService(context: Context) {
-            val intent = Intent(context, DownloadForegroundService::class.java).apply {
-                action = ACTION_START
-            }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                context.startForegroundService(intent)
-            } else {
-                context.startService(intent)
+            runCatching {
+                val intent = Intent(context, DownloadForegroundService::class.java).apply {
+                    action = ACTION_START
+                }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    context.startForegroundService(intent)
+                } else {
+                    context.startService(intent)
+                }
             }
         }
 
         fun notifyCompleted(context: Context, item: DownloadItem) {
-            val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-            val openAppIntent = PendingIntent.getActivity(
-                context,
-                item.id.hashCode() + 10,
-                Intent(context, MainActivity::class.java).apply {
-                    addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
-                    putExtra(EXTRA_OPEN_DOWNLOADS, true)
-                },
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-            )
-            val notif = NotificationCompat.Builder(context, COMPLETED_CHANNEL_ID)
-                .setSmallIcon(android.R.drawable.stat_sys_download_done)
-                .setContentTitle("Download complete")
-                .setContentText("${item.fileName} (${DownloadChunkPlanner.formatBytes(item.downloadedBytes)})")
-                .setAutoCancel(true)
-                .setContentIntent(openAppIntent)
-                .build()
-            nm.notify(item.id.hashCode(), notif)
+            runCatching {
+                val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                val openAppIntent = PendingIntent.getActivity(
+                    context,
+                    item.id.hashCode() + 10,
+                    Intent(context, MainActivity::class.java).apply {
+                        addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                        putExtra(EXTRA_OPEN_DOWNLOADS, true)
+                    },
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                )
+                val notif = NotificationCompat.Builder(context, COMPLETED_CHANNEL_ID)
+                    .setSmallIcon(android.R.drawable.stat_sys_download_done)
+                    .setContentTitle("Download complete")
+                    .setContentText("${item.fileName} (${DownloadChunkPlanner.formatBytes(item.downloadedBytes)})")
+                    .setAutoCancel(true)
+                    .setContentIntent(openAppIntent)
+                    .build()
+                nm.notify(item.id.hashCode(), notif)
+            }
         }
     }
 }

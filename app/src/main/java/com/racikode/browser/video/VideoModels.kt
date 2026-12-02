@@ -10,7 +10,7 @@ enum class VideoFormat(
     WEBM("WEBM", "webm", "video/webm", "Direct WebM • Multi-thread download"),
     MKV("MKV", "mkv", "video/x-matroska", "Direct MKV • Multi-thread download"),
     MOV("MOV", "mov", "video/quicktime", "Direct MOV • Multi-thread download"),
-    HLS("HLS", "ts", "video/mp2t", "HLS Stream • Auto-merged to playable video"),
+    HLS("HLS", "ts", "application/vnd.apple.mpegurl", "HLS Stream • Auto-merged to playable video"),
     DASH("DASH", "mpd", "application/dash+xml", "MPEG-DASH Manifest"),
     TS("TS", "ts", "video/mp2t", "MPEG-TS Video Stream"),
     OTHER("VIDEO", "mp4", "video/mp4", "Video Stream");

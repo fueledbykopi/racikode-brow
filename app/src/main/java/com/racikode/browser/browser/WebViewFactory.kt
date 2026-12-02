@@ -2,7 +2,9 @@ package com.racikode.browser.browser
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.content.res.Configuration
 import android.graphics.Color
+import android.os.Build
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.CookieManager
@@ -87,6 +89,21 @@ object WebViewFactory {
         }
     }
 
+    fun shouldPreferNativeDarkWeb(prefs: BrowserPreferences): Boolean {
+        if (prefs.forceDarkWeb) return true
+        if (!prefs.preferNativeWebsiteDarkMode) return false
+        return com.racikode.browser.ui.theme.BrowserThemes.paletteFor(prefs.selectedTheme).isDark
+    }
+
+    private fun createThemedWebViewContext(context: Context, preferDark: Boolean): Context {
+        return runCatching {
+            val cfg = Configuration(context.resources.configuration)
+            val nightFlag = if (preferDark) Configuration.UI_MODE_NIGHT_YES else Configuration.UI_MODE_NIGHT_NO
+            cfg.uiMode = (cfg.uiMode and Configuration.UI_MODE_NIGHT_MASK.inv()) or nightFlag
+            context.createConfigurationContext(cfg)
+        }.getOrElse { context }
+    }
+
     @SuppressLint("SetJavaScriptEnabled")
     fun createWebView(
         context: Context,
@@ -104,8 +121,10 @@ object WebViewFactory {
         onScrollChanged: (deltaY: Int, scrollY: Int, atBottom: Boolean) -> Unit,
         onLongPressContext: (WebDialogRequest.LinkContextMenu) -> Unit
     ): WebView {
+        val preferDark = shouldPreferNativeDarkWeb(prefs)
+        val webContext = createThemedWebViewContext(context, preferDark)
         val webView = BackgroundCapableWebView(
-            context = context,
+            context = webContext,
             allowBackgroundPlayback = { preferencesProvider().backgroundMediaPlayback }
         ).apply {
             layoutParams = ViewGroup.LayoutParams(
@@ -141,8 +160,6 @@ object WebViewFactory {
 
         if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
             runCatching {
-                val preferDark = prefs.forceDarkWeb ||
-                    com.racikode.browser.ui.theme.BrowserThemes.paletteFor(prefs.selectedTheme).isDark
                 val baseScript = WebScripts.buildDocumentStartScript(
                     enableShields = prefs.shieldsEnabled,
                     enableAntiFingerprint = prefs.shieldsEnabled && prefs.antiFingerprinting,
@@ -234,29 +251,55 @@ object WebViewFactory {
         val cookieManager = CookieManager.getInstance()
         cookieManager.setAcceptCookie(true)
         cookieManager.setAcceptThirdPartyCookies(webView, !prefs.blockThirdPartyCookies && !isPrivate)
-        val wantDarkNative = prefs.forceDarkWeb ||
-            com.racikode.browser.ui.theme.BrowserThemes.paletteFor(prefs.selectedTheme).isDark
+        val wantDarkNative = shouldPreferNativeDarkWeb(prefs)
         if (!isPrivate) {
             syncYoutubeDarkCookie(wantDarkNative)
         }
 
-        // Disable OEM algorithmic darkening to prevent double-inversion;
-        // BrowserGuweh signals native `prefers-color-scheme: dark` first, and only falls back to
-        // luminance-aware Force Dark if the site still renders a bright light canvas.
-        if (WebViewFeature.isFeatureSupported(WebViewFeature.ALGORITHMIC_DARKENING)) {
+        // Native-first website dark mode:
+        // - On Android 10-12 (API 29-32): enable FORCE_DARK_ON with WEB_THEME_DARKENING_ONLY so Chromium
+        //   evaluates CSS `@media (prefers-color-scheme: dark)` natively WITHOUT forcing algorithmic inversion!
+        // - On Android 13+ (API 33+): Chromium reads the WebView Context's UI_MODE_NIGHT_YES for native
+        //   `@media (prefers-color-scheme: dark)` while setAlgorithmicDarkeningAllowed(false) prevents double inversion.
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+            @Suppress("DEPRECATION")
+            if (WebViewFeature.isFeatureSupported(WebViewFeature.FORCE_DARK)) {
+                runCatching {
+                    WebSettingsCompat.setForceDark(
+                        settings,
+                        if (wantDarkNative) WebSettingsCompat.FORCE_DARK_ON else WebSettingsCompat.FORCE_DARK_OFF
+                    )
+                }
+            }
+            @Suppress("DEPRECATION")
+            if (WebViewFeature.isFeatureSupported(WebViewFeature.FORCE_DARK_STRATEGY)) {
+                runCatching {
+                    WebSettingsCompat.setForceDarkStrategy(
+                        settings,
+                        WebSettingsCompat.DARK_STRATEGY_WEB_THEME_DARKENING_ONLY
+                    )
+                }
+            }
+        } else if (WebViewFeature.isFeatureSupported(WebViewFeature.ALGORITHMIC_DARKENING)) {
             runCatching {
                 WebSettingsCompat.setAlgorithmicDarkeningAllowed(settings, false)
             }
         }
     }
 
-    fun syncYoutubeDarkCookie(forceDarkWeb: Boolean) {
+    fun syncYoutubeDarkCookie(preferDarkWeb: Boolean) {
         runCatching {
             val cm = CookieManager.getInstance()
-            val prefVal = if (forceDarkWeb) "PREF=f6=400; Path=/; Domain=.youtube.com; SameSite=Lax"
+            val prefVal = if (preferDarkWeb) "PREF=f6=400; Path=/; Domain=.youtube.com; SameSite=Lax"
             else "PREF=f6=80000; Path=/; Domain=.youtube.com; SameSite=Lax"
             cm.setCookie("https://m.youtube.com", prefVal)
             cm.setCookie("https://www.youtube.com", prefVal)
+
+            val wikiPref = if (preferDarkWeb) "skin-theme-clientpref-night" else "skin-theme-clientpref-day"
+            cm.setCookie("https://en.m.wikipedia.org", "enwikimwclientpreferences=$wikiPref; Path=/; SameSite=Lax")
+            cm.setCookie("https://en.wikipedia.org", "enwikimwclientpreferences=$wikiPref; Path=/; SameSite=Lax")
+            cm.setCookie("https://id.m.wikipedia.org", "idwikimwclientpreferences=$wikiPref; Path=/; SameSite=Lax")
+            cm.setCookie("https://id.wikipedia.org", "idwikimwclientpreferences=$wikiPref; Path=/; SameSite=Lax")
             cm.flush()
         }
     }

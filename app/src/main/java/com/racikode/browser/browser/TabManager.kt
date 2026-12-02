@@ -727,8 +727,12 @@ class TabManager(
 
     fun applyPreferencesToActiveWebViews() {
         val prefs = preferences.state.value
-        WebViewFactory.syncYoutubeDarkCookie(prefs.forceDarkWeb)
-        val forceDarkJs = WebScripts.buildForceDarkScript(prefs.forceDarkWeb)
+        val preferNativeDark = WebViewFactory.shouldPreferNativeDarkWeb(prefs)
+        WebViewFactory.syncYoutubeDarkCookie(preferNativeDark)
+        val forceDarkJs = WebScripts.buildForceDarkScript(
+            enabled = prefs.forceDarkWeb,
+            preferNativeDark = preferNativeDark
+        )
         _tabs.value.forEach { tab ->
             webViews[tab.id]?.let { wv ->
                 WebViewFactory.configureSettings(wv, tab.isDesktopMode, prefs, tab.isPrivate)

@@ -25,7 +25,9 @@ data class BrowserPreferences(
     val httpsUpgrade: Boolean = true,
     val stripTrackingParams: Boolean = true,
     val blockThirdPartyCookies: Boolean = true,
+    val preferNativeWebsiteDarkMode: Boolean = true,
     val forceDarkWeb: Boolean = false,
+    val hasSeenOnboarding: Boolean = false,
     val desktopModeDefault: Boolean = false,
     val backgroundMediaPlayback: Boolean = true,
     val widevineDrmEnabled: Boolean = true,
@@ -72,7 +74,9 @@ class PreferencesManager(context: Context) {
             httpsUpgrade = prefs.getBoolean("https_upgrade", true),
             stripTrackingParams = prefs.getBoolean("strip_tracking_params", true),
             blockThirdPartyCookies = prefs.getBoolean("block_3p_cookies", true),
+            preferNativeWebsiteDarkMode = prefs.getBoolean("prefer_native_website_dark_mode", true),
             forceDarkWeb = prefs.getBoolean("force_dark_web", false),
+            hasSeenOnboarding = prefs.getBoolean("has_seen_onboarding_v1", false),
             desktopModeDefault = prefs.getBoolean("desktop_mode_default", false),
             backgroundMediaPlayback = prefs.getBoolean("background_media_playback", true),
             widevineDrmEnabled = prefs.getBoolean("widevine_drm_enabled", true),
@@ -80,7 +84,7 @@ class PreferencesManager(context: Context) {
             eyeCareEnabled = prefs.getBoolean("eye_care_enabled", false),
             eyeCareWarmth = prefs.getFloat("eye_care_warmth", 0.35f).coerceIn(0f, 0.85f),
             screenDimmerLevel = prefs.getFloat("screen_dimmer_level", 0.0f).coerceIn(0f, 0.75f),
-            toolbarActions = ToolbarAction.parseList(prefs.getString("toolbar_actions_v2", null)),
+            toolbarActions = loadToolbarActions(),
             dnsProvider = DnsProvider.fromId(prefs.getString("dns_provider", DnsProvider.CLOUDFLARE.id)),
             customDnsAddress = prefs.getString("custom_dns_address", "").orEmpty(),
             dohWebViewFallback = prefs.getBoolean("doh_webview_fallback", true),
@@ -242,9 +246,34 @@ class PreferencesManager(context: Context) {
         _state.update { it.copy(screenDimmerLevel = clamped) }
     }
 
+    private fun loadToolbarActions(): List<ToolbarAction> {
+        val v3 = prefs.getString("toolbar_actions_v3", null)
+        if (!v3.isNullOrBlank()) {
+            return ToolbarAction.parseList(v3)
+        }
+        val legacyV2 = prefs.getString("toolbar_actions_v2", null)
+        if (!legacyV2.isNullOrBlank()) {
+            val migrated = ToolbarAction.parseList(legacyV2)
+                .map { if (it == ToolbarAction.SETTINGS) ToolbarAction.MORE else it }
+                .distinct()
+            if (migrated.size >= 2) return migrated
+        }
+        return ToolbarAction.DefaultActions
+    }
+
+    fun setPreferNativeWebsiteDarkMode(enabled: Boolean) {
+        prefs.edit().putBoolean("prefer_native_website_dark_mode", enabled).apply()
+        _state.update { it.copy(preferNativeWebsiteDarkMode = enabled) }
+    }
+
+    fun setHasSeenOnboarding(seen: Boolean) {
+        prefs.edit().putBoolean("has_seen_onboarding_v1", seen).apply()
+        _state.update { it.copy(hasSeenOnboarding = seen) }
+    }
+
     fun setToolbarActions(actions: List<ToolbarAction>) {
         val clean = actions.distinct().ifEmpty { ToolbarAction.DefaultActions }
-        prefs.edit().putString("toolbar_actions_v2", ToolbarAction.serializeList(clean)).apply()
+        prefs.edit().putString("toolbar_actions_v3", ToolbarAction.serializeList(clean)).apply()
         _state.update { it.copy(toolbarActions = clean) }
     }
 

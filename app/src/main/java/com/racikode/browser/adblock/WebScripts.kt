@@ -46,6 +46,7 @@ object WebScripts {
         enableAntiFingerprint: Boolean,
         enableYoutubeAdSkip: Boolean,
         forceDarkWeb: Boolean,
+        preferNativeDark: Boolean = true,
         enableBackgroundMedia: Boolean = true,
         enableDnsPrefetch: Boolean = true
     ): String {
@@ -64,7 +65,7 @@ object WebScripts {
               ${if (enableYoutubeAdSkip) YOUTUBE_AD_SKIP_SCRIPT else ""}
               ${if (enableBackgroundMedia) BACKGROUND_MEDIA_SCRIPT else ""}
               ${if (enableDnsPrefetch) DNS_PREFETCH_SCRIPT else ""}
-              ${buildForceDarkScript(forceDarkWeb)}
+              ${buildForceDarkScript(enabled = forceDarkWeb, preferNativeDark = preferNativeDark)}
               $VIDEO_SNIFFER_PASSIVE_SCRIPT
               $BLOB_INTERCEPT_SCRIPT
             })();
@@ -121,8 +122,8 @@ object WebScripts {
      *    canvas (lum >= 90) and has no active native dark background — and auto-removes the fallback if the
      *    site switches into its own dark mode after hydration!
      */
-    fun buildForceDarkScript(enabled: Boolean): String {
-        if (!enabled) {
+    fun buildForceDarkScript(enabled: Boolean, preferNativeDark: Boolean = enabled): String {
+        if (!enabled && !preferNativeDark) {
             return """
                 try {
                   window.__bgPreferDark = false;
@@ -137,6 +138,41 @@ object WebScripts {
                       document.documentElement.removeAttribute('dark');
                       document.cookie = 'PREF=f6=80000; path=/; domain=.youtube.com; max-age=31536000; SameSite=Lax';
                     }
+                  }
+                } catch (_) {}
+            """.trimIndent()
+        }
+
+        // Native-only mode: tell websites we prefer THEIR OWN built-in dark theme, NEVER invert light-only sites!
+        if (!enabled && preferNativeDark) {
+            return """
+                try {
+                  window.__bgPreferDark = true;
+                  const forceEl = document.getElementById('bg-force-dark-style');
+                  if (forceEl) forceEl.remove();
+                  if (document.documentElement) {
+                    document.documentElement.removeAttribute('data-bg-dark');
+                  }
+                  const applyNativeOnly = () => {
+                    const root = document.documentElement;
+                    if (!root) return;
+                    if (location.hostname.includes('youtube.com')) {
+                      root.setAttribute('dark', '');
+                      root.setAttribute('darker-dark-theme', '');
+                      root.style.colorScheme = 'dark';
+                      document.cookie = 'PREF=f6=400; path=/; domain=.youtube.com; max-age=31536000; SameSite=Lax';
+                      return;
+                    }
+                    const metaScheme = document.querySelector('meta[name="color-scheme"]');
+                    const metaContent = (metaScheme && metaScheme.getAttribute('content') || '').toLowerCase();
+                    const rootScheme = (getComputedStyle(root).colorScheme || '').toLowerCase();
+                    if (metaContent.includes('dark') || rootScheme.includes('dark')) {
+                      root.style.colorScheme = 'dark';
+                    }
+                  };
+                  applyNativeOnly();
+                  if (document.readyState === 'loading') {
+                    document.addEventListener('DOMContentLoaded', applyNativeOnly, { once: true });
                   }
                 } catch (_) {}
             """.trimIndent()
@@ -931,6 +967,61 @@ object WebScripts {
                   }
                 }
               }
+
+              // YouTube direct progressive MP4 streams from ytInitialPlayerResponse (when unencrypted URLs exist)
+              try {
+                const ytResp = window.ytInitialPlayerResponse;
+                const sd = ytResp && ytResp.streamingData;
+                const ytTitle = (ytResp && ytResp.videoDetails && ytResp.videoDetails.title) || pageTitle;
+                const ytDur = parseInt((ytResp && ytResp.videoDetails && ytResp.videoDetails.lengthSeconds) || '0', 10) || 0;
+                if (sd && Array.isArray(sd.formats)) {
+                  for (let f = 0; f < sd.formats.length; f++) {
+                    const fmt = sd.formats[f];
+                    if (fmt && typeof fmt.url === 'string' && fmt.url.startsWith('http')) {
+                      pushItem({
+                        url: fmt.url,
+                        title: ytTitle,
+                        mimeType: (fmt.mimeType || 'video/mp4').split(';')[0],
+                        width: fmt.width || 0,
+                        height: fmt.height || 0,
+                        durationSec: ytDur,
+                        poster: '',
+                        quality: fmt.qualityLabel || '',
+                        source: 'dom'
+                      });
+                    }
+                  }
+                }
+              } catch (_) {}
+
+              // Scan same-origin iframes for embedded <video> players
+              try {
+                const frames = document.querySelectorAll('iframe');
+                for (let fi = 0; fi < frames.length && fi < 8; fi++) {
+                  try {
+                    const fDoc = frames[fi].contentDocument;
+                    if (!fDoc) continue;
+                    const fVids = fDoc.querySelectorAll('video, video source');
+                    for (let fv = 0; fv < fVids.length; fv++) {
+                      const el = fVids[fv];
+                      const fu = el.currentSrc || el.src || el.getAttribute('src') || '';
+                      if (fu && !fu.startsWith('blob:')) {
+                        pushItem({
+                          url: new URL(fu, fDoc.URL || location.href).href,
+                          title: pageTitle,
+                          mimeType: el.type || '',
+                          width: el.videoWidth || 0,
+                          height: el.videoHeight || 0,
+                          durationSec: (isFinite(el.duration) && el.duration > 0) ? Math.floor(el.duration) : 0,
+                          poster: el.poster || '',
+                          quality: '',
+                          source: 'dom'
+                        });
+                      }
+                    }
+                  } catch (_) {}
+                }
+              } catch (_) {}
 
               return found;
             };

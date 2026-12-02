@@ -28,14 +28,14 @@ class ToolbarActionTest {
     }
 
     @Test
-    fun defaultsToClassicFiveIconSafariToolbarWithoutShare() {
+    fun defaultsToClassicFiveIconSafariToolbarWithMoreMenu() {
         assertEquals(
             listOf(
                 ToolbarAction.BACK,
                 ToolbarAction.FORWARD,
                 ToolbarAction.TABS,
                 ToolbarAction.BOOKMARKS,
-                ToolbarAction.SETTINGS
+                ToolbarAction.MORE
             ),
             ToolbarAction.DefaultActions
         )

@@ -364,6 +364,7 @@ class RacikodeWebViewClient(
             enableAntiFingerprint = shieldsOn && siteSettings.antiFingerprinting,
             enableYoutubeAdSkip = shieldsOn,
             forceDarkWeb = prefs.forceDarkWeb,
+            preferNativeDark = WebViewFactory.shouldPreferNativeDarkWeb(prefs),
             enableBackgroundMedia = prefs.backgroundMediaPlayback,
             enableDnsPrefetch = prefs.dnsPrefetchEnabled
         )

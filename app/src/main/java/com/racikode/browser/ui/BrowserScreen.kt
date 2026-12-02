@@ -83,6 +83,7 @@ import com.racikode.browser.ui.components.StartPage
 import com.racikode.browser.ui.components.TabSwitcherOverlay
 import com.racikode.browser.ui.components.UrlSearchOverlay
 import com.racikode.browser.ui.components.WebDialogHost
+import com.racikode.browser.ui.components.WelcomeOnboardingOverlay
 import com.racikode.browser.ui.sheets.ConfirmDownloadSheet
 import com.racikode.browser.ui.sheets.DnsSettingsSheet
 import com.racikode.browser.ui.sheets.DownloadManagerSheet
@@ -163,6 +164,7 @@ fun BrowserScreen(
     var showThemePicker by remember { mutableStateOf(false) }
     var showDownloads by remember(openDownloadsTrigger) { mutableStateOf(openDownloadsTrigger > 0) }
     var showVideoGrabber by remember { mutableStateOf(false) }
+    var showOnboardingReplay by remember { mutableStateOf(false) }
     var dismissedVideoPromptKey by remember { mutableStateOf<String?>(null) }
     var showLibrary by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
@@ -205,7 +207,9 @@ fun BrowserScreen(
 
     // Back gesture handling
     BackHandler(
-        enabled = fullscreenVideoView != null ||
+        enabled = !prefs.hasSeenOnboarding ||
+            showOnboardingReplay ||
+            fullscreenVideoView != null ||
             showEllipsisPopover ||
             showUrlSearch ||
             showTabSwitcher ||
@@ -213,6 +217,10 @@ fun BrowserScreen(
             !activeTab.isStartPage
     ) {
         when {
+            !prefs.hasSeenOnboarding || showOnboardingReplay -> {
+                showOnboardingReplay = false
+                if (!prefs.hasSeenOnboarding) app.preferencesManager.setHasSeenOnboarding(true)
+            }
             fullscreenVideoView != null -> onExitFullscreenVideo()
             showEllipsisPopover -> showEllipsisPopover = false
             showUrlSearch -> showUrlSearch = false
@@ -638,6 +646,22 @@ fun BrowserScreen(
             warmth = prefs.eyeCareWarmth,
             dimmerLevel = prefs.screenDimmerLevel
         )
+
+        // 8. First-Launch Flagship Features Showcase (and replayable from Settings)
+        AnimatedVisibility(
+            visible = !prefs.hasSeenOnboarding || showOnboardingReplay,
+            enter = fadeIn(),
+            exit = fadeOut()
+        ) {
+            WelcomeOnboardingOverlay(
+                onFinish = {
+                    showOnboardingReplay = false
+                    if (!prefs.hasSeenOnboarding) {
+                        app.preferencesManager.setHasSeenOnboarding(true)
+                    }
+                }
+            )
+        }
     }
 
     // 7. Safari Tab Groups Sheet
@@ -862,6 +886,7 @@ fun BrowserScreen(
         VideoGrabberSheet(
             pageUrl = activeTab.url,
             videos = activeTabVideos,
+            downloads = downloads,
             isScanning = isActiveTabScanningVideos,
             onScanAgain = { app.tabManager.scanActiveTabForVideos() },
             onDownloadVideo = { video ->
@@ -876,6 +901,8 @@ fun BrowserScreen(
                     app.tabManager.downloadDetectedVideo(video, confirmFirst = false)
                 }
             },
+            onOpenDownloadedItem = { item -> app.downloadEngine.openDownload(item) },
+            onRetryDownload = { dlId -> app.downloadEngine.retryDownload(dlId) },
             onOpenDownloads = { showDownloads = true },
             onDismiss = { showVideoGrabber = false }
         )
@@ -925,6 +952,7 @@ fun BrowserScreen(
             onOpenEyeCare = { showEyeCareSheet = true },
             onOpenDnsSettings = { showDnsSettings = true },
             onOpenShields = { showShieldsSheet = true },
+            onOpenOnboarding = { showOnboardingReplay = true },
             onOpenUrl = { url -> app.tabManager.loadInTab(activeTab.id, url) },
             onClearBrowsingData = {
                 app.browserDatabase.clearHistory()

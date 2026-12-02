@@ -16,6 +16,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CleaningServices
 import androidx.compose.material.icons.rounded.Dns
 import androidx.compose.material.icons.rounded.Language
@@ -57,6 +58,7 @@ fun SettingsSheet(
     onOpenEyeCare: () -> Unit,
     onOpenDnsSettings: () -> Unit,
     onOpenShields: () -> Unit,
+    onOpenOnboarding: () -> Unit = {},
     onOpenUrl: (String) -> Unit,
     onClearBrowsingData: () -> Unit,
     onApplyWebPreferences: () -> Unit,
@@ -229,14 +231,46 @@ fun SettingsSheet(
                     onCheckedChange = { preferencesManager.setSwipeTabsEnabled(it) }
                 )
                 SettingsSwitchRow(
-                    title = "Force Dark Mode on Web Pages",
-                    subtitle = "Darken bright websites automatically",
+                    title = "Dark Mode Bawaan Website",
+                    subtitle = "Gunakan tema gelap asli situs jika tersedia (tanpa invert)",
+                    checked = prefs.preferNativeWebsiteDarkMode,
+                    onCheckedChange = {
+                        preferencesManager.setPreferNativeWebsiteDarkMode(it)
+                        onApplyWebPreferences()
+                    }
+                )
+                SettingsSwitchRow(
+                    title = "Force Dark Mode (Fallback)",
+                    subtitle = "Gelapkan situs terang yang tidak punya dark mode bawaan",
                     checked = prefs.forceDarkWeb,
                     onCheckedChange = {
                         preferencesManager.setForceDarkWeb(it)
                         onApplyWebPreferences()
                     }
                 )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable {
+                            onDismiss()
+                            onOpenOnboarding()
+                        }
+                        .padding(vertical = 10.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = theme.primaryAccent)
+                        Column {
+                            Text("Fitur Unggulan BrowserGuweh", color = theme.onSurface, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                            Text("Lihat panduan singkat fitur utama", color = theme.onSurfaceMuted, fontSize = 12.sp)
+                        }
+                    }
+                    Text("Lihat", color = theme.primaryAccent, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                }
                 SettingsSwitchRow(
                     title = "Default to Desktop Mode",
                     subtitle = "Load desktop web layout on new tabs",

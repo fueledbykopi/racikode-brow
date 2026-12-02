@@ -10,6 +10,7 @@ import android.provider.MediaStore
 import android.util.Base64
 import android.webkit.CookieManager
 import androidx.core.content.FileProvider
+import com.racikode.browser.browser.WebViewFactory
 import com.racikode.browser.data.PreferencesManager
 import com.racikode.browser.video.HlsKeyInfo
 import com.racikode.browser.video.VideoFormat
@@ -90,9 +91,14 @@ class AdvancedDownloadEngine(
         threadCount: Int = preferences.state.value.downloadThreads
     ): DownloadItem {
         val id = UUID.randomUUID().toString()
+        val sanitizedSuggestion = suggestedFileName
+            ?.replace(';', '_')
+            ?.replace('"', '_')
+            ?.trim()
+            ?.takeIf { it.isNotEmpty() }
         val resolvedName = DownloadChunkPlanner.resolveFileName(
             url = url,
-            contentDisposition = suggestedFileName?.let { "filename=\"$it\"" },
+            contentDisposition = sanitizedSuggestion?.let { "filename=\"$it\"" },
             mimeType = mimeType
         )
         val partFile = File(stagingDir, "$id.part")
@@ -104,7 +110,7 @@ class AdvancedDownloadEngine(
             threadCount = threadCount.coerceIn(1, 16),
             status = DownloadStatus.QUEUED,
             partFilePath = partFile.absolutePath,
-            userAgent = userAgent,
+            userAgent = userAgent.ifBlank { WebViewFactory.MOBILE_USER_AGENT },
             referer = referer
         )
         db.upsertDownload(item)
@@ -308,6 +314,12 @@ class AdvancedDownloadEngine(
             )
         }
 
+        // If the remote server actually serves an HLS M3U8 playlist despite a non-.m3u8 URL, switch to HLS stitcher!
+        if (VideoUrlAnalyzer.inferFormat(workingItem.url, probe.mimeType) == VideoFormat.HLS) {
+            executeHlsDownload(workingItem.copy(mimeType = probe.mimeType ?: VideoFormat.HLS.defaultMimeType))
+            return
+        }
+
         val finalName = if (initialItem.fileName.startsWith("download_") && probe.fileName != null) {
             probe.fileName
         } else {
@@ -330,7 +342,7 @@ class AdvancedDownloadEngine(
             planned.toMutableList()
         }
 
-        if (probe.totalBytes > 0L) {
+        if (probe.totalBytes > 0L && chunks.size > 1) {
             RandomAccessFile(partFile, "rw").use { raf ->
                 if (raf.length() < probe.totalBytes) {
                     raf.setLength(probe.totalBytes)
@@ -340,7 +352,7 @@ class AdvancedDownloadEngine(
 
         workingItem = workingItem.copy(
             fileName = finalName,
-            mimeType = probe.mimeType ?: workingItem.mimeType,
+            mimeType = probe.mimeType?.takeIf { !it.startsWith("text/html", ignoreCase = true) } ?: workingItem.mimeType,
             totalBytes = probe.totalBytes,
             supportsRanges = probe.supportsRanges,
             threadCount = chunks.size,
@@ -352,63 +364,109 @@ class AdvancedDownloadEngine(
         val totalDownloadedCounter = AtomicLong(chunks.sumOf { it.downloadedInChunk })
         val chunkStates = chunks.toTypedArray()
 
-        coroutineScope {
-            // Progress & speed telemetry ticker
-            val monitorJob = launch {
-                var lastBytes = totalDownloadedCounter.get()
-                var lastTime = System.currentTimeMillis()
-                var smoothedSpeed = 0L
-                while (isActive) {
-                    delay(650)
-                    val now = System.currentTimeMillis()
-                    val currentBytes = totalDownloadedCounter.get()
-                    val elapsedMs = (now - lastTime).coerceAtLeast(1L)
-                    val instantSpeed = ((currentBytes - lastBytes).coerceAtLeast(0L) * 1000L) / elapsedMs
-                    smoothedSpeed = if (smoothedSpeed == 0L) instantSpeed else (smoothedSpeed * 6 + instantSpeed * 4) / 10
-                    val remaining = if (workingItem.totalBytes > 0L) (workingItem.totalBytes - currentBytes).coerceAtLeast(0L) else -1L
-                    val eta = if (remaining >= 0L && smoothedSpeed > 0L) remaining / smoothedSpeed else -1L
+        var multiThreadFailed = false
+        var multiThreadError: Throwable? = null
 
-                    lastBytes = currentBytes
-                    lastTime = now
-
-                    db.saveChunks(workingItem.id, chunkStates.toList())
-                    val updated = workingItem.copy(
-                        downloadedBytes = currentBytes,
-                        speedBytesPerSec = smoothedSpeed,
-                        etaSeconds = eta,
-                        updatedAt = now
-                    )
-                    workingItem = updated
-                    replaceItem(updated)
-                    db.upsertDownload(updated)
-                }
-            }
-
+        if (chunks.size > 1) {
             try {
-                val jobs = chunkStates.indices.map { idx ->
-                    async(Dispatchers.IO) {
-                        val chunk = chunkStates[idx]
-                        if (!chunk.isFinished) {
-                            downloadSingleChunk(
-                                item = workingItem,
-                                chunk = chunk,
-                                partFile = partFile,
-                                onAdvance = { newCurrent, delta ->
-                                    chunkStates[idx] = chunk.copy(currentByte = newCurrent)
-                                    totalDownloadedCounter.addAndGet(delta)
-                                }
+                coroutineScope {
+                    val monitorJob = launch {
+                        var lastBytes = totalDownloadedCounter.get()
+                        var lastTime = System.currentTimeMillis()
+                        var smoothedSpeed = 0L
+                        while (isActive) {
+                            delay(650)
+                            val now = System.currentTimeMillis()
+                            val currentBytes = totalDownloadedCounter.get()
+                            val elapsedMs = (now - lastTime).coerceAtLeast(1L)
+                            val instantSpeed = ((currentBytes - lastBytes).coerceAtLeast(0L) * 1000L) / elapsedMs
+                            smoothedSpeed = if (smoothedSpeed == 0L) instantSpeed else (smoothedSpeed * 6 + instantSpeed * 4) / 10
+                            val remaining = if (workingItem.totalBytes > 0L) (workingItem.totalBytes - currentBytes).coerceAtLeast(0L) else -1L
+                            val eta = if (remaining >= 0L && smoothedSpeed > 0L) remaining / smoothedSpeed else -1L
+
+                            lastBytes = currentBytes
+                            lastTime = now
+
+                            db.saveChunks(workingItem.id, chunkStates.toList())
+                            val updated = workingItem.copy(
+                                downloadedBytes = currentBytes,
+                                speedBytesPerSec = smoothedSpeed,
+                                etaSeconds = eta,
+                                updatedAt = now
                             )
+                            workingItem = updated
+                            replaceItem(updated)
+                            db.upsertDownload(updated)
                         }
                     }
+
+                    try {
+                        val jobs = chunkStates.indices.map { idx ->
+                            async(Dispatchers.IO) {
+                                val chunk = chunkStates[idx]
+                                if (!chunk.isFinished) {
+                                    downloadSingleChunk(
+                                        item = workingItem,
+                                        chunk = chunk,
+                                        partFile = partFile,
+                                        onAdvance = { newCurrent, delta ->
+                                            chunkStates[idx] = chunk.copy(currentByte = newCurrent)
+                                            totalDownloadedCounter.addAndGet(delta)
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                        jobs.awaitAll()
+                    } finally {
+                        monitorJob.cancel()
+                        db.saveChunks(workingItem.id, chunkStates.toList())
+                    }
                 }
-                jobs.awaitAll()
-            } finally {
-                monitorJob.cancel()
-                db.saveChunks(workingItem.id, chunkStates.toList())
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (t: Throwable) {
+                // Video CDNs often block parallel Range connections (403/429/503) or ignore Range -> gracefully fall back to single-stream GET!
+                multiThreadFailed = true
+                multiThreadError = t
             }
         }
 
-        val finalDownloaded = totalDownloadedCounter.get()
+        val finalDownloaded = if (chunks.size <= 1 || multiThreadFailed) {
+            if (multiThreadFailed) {
+                db.saveChunks(workingItem.id, emptyList())
+                if (partFile.exists()) partFile.delete()
+                workingItem = workingItem.copy(
+                    threadCount = 1,
+                    supportsRanges = false,
+                    downloadedBytes = 0L
+                )
+                replaceItem(workingItem)
+                db.upsertDownload(workingItem)
+            }
+            val singleResult = runCatching {
+                executeSingleStreamDownload(workingItem, partFile)
+            }.getOrElse { singleErr ->
+                throw (singleErr.takeIf { it !is CancellationException } ?: multiThreadError ?: singleErr)
+            }
+            if (singleResult.detectedHlsPlaylist) {
+                if (partFile.exists()) partFile.delete()
+                executeHlsDownload(workingItem.copy(mimeType = VideoFormat.HLS.defaultMimeType))
+                return
+            }
+            workingItem = workingItem.copy(
+                totalBytes = if (singleResult.totalBytes > 0L) singleResult.totalBytes else workingItem.totalBytes,
+                mimeType = singleResult.mimeType ?: workingItem.mimeType
+            )
+            singleResult.downloadedBytes
+        } else {
+            totalDownloadedCounter.get()
+        }
+
+        if (finalDownloaded <= 0L) {
+            error("Server returned empty video stream (0 bytes)")
+        }
+
         val (publishedPath, publishedUri) = publishCompletedFile(
             sourcePartFile = partFile,
             fileName = workingItem.fileName,
@@ -427,6 +485,94 @@ class AdvancedDownloadEngine(
         db.upsertDownload(completed)
         replaceItem(completed)
         DownloadForegroundService.notifyCompleted(context, completed)
+    }
+
+    private data class SingleStreamResult(
+        val downloadedBytes: Long,
+        val totalBytes: Long,
+        val mimeType: String?,
+        val detectedHlsPlaylist: Boolean = false
+    )
+
+    private suspend fun executeSingleStreamDownload(
+        initialItem: DownloadItem,
+        partFile: File
+    ): SingleStreamResult = coroutineScope {
+        val builder = Request.Builder().url(initialItem.url)
+        attachHeaders(builder, initialItem)
+
+        httpClient.newCall(builder.build()).execute().use { response ->
+            if (!response.isSuccessful) {
+                error("Server returned HTTP ${response.code}")
+            }
+            val contentType = response.header("Content-Type")?.substringBefore(';')?.trim()
+            if (VideoUrlAnalyzer.inferFormat(initialItem.url, contentType) == VideoFormat.HLS) {
+                return@coroutineScope SingleStreamResult(0L, -1L, contentType, detectedHlsPlaylist = true)
+            }
+            val body = response.body ?: error("Empty response stream")
+            val totalLen = body.contentLength()
+            val stream = body.byteStream()
+            val buffer = ByteArray(64 * 1024)
+
+            val firstRead = stream.read(buffer)
+            if (firstRead <= 0) {
+                error("Server returned empty response body")
+            }
+            // Detect mislabelled HLS playlists sent with text/plain or application/octet-stream
+            val headerProbe = String(buffer, 0, minOf(firstRead, 64), Charsets.UTF_8)
+            if (headerProbe.trimStart().startsWith("#EXTM3U", ignoreCase = true)) {
+                return@coroutineScope SingleStreamResult(0L, -1L, VideoFormat.HLS.defaultMimeType, detectedHlsPlaylist = true)
+            }
+
+            var workingItem = initialItem.copy(
+                totalBytes = if (totalLen > 0L) totalLen else initialItem.totalBytes,
+                mimeType = contentType?.takeIf { !it.startsWith("text/html", ignoreCase = true) } ?: initialItem.mimeType
+            )
+            replaceItem(workingItem)
+
+            var downloaded = 0L
+            var lastBytes = 0L
+            var lastTickMs = System.currentTimeMillis()
+            var smoothedSpeed = 0L
+
+            FileOutputStream(partFile).use { out ->
+                out.write(buffer, 0, firstRead)
+                downloaded += firstRead
+                while (true) {
+                    ensureActive()
+                    val read = stream.read(buffer)
+                    if (read == -1) break
+                    out.write(buffer, 0, read)
+                    downloaded += read
+
+                    val now = System.currentTimeMillis()
+                    val elapsed = now - lastTickMs
+                    if (elapsed >= 550L) {
+                        val instantSpeed = ((downloaded - lastBytes).coerceAtLeast(0L) * 1000L) / elapsed.coerceAtLeast(1L)
+                        smoothedSpeed = if (smoothedSpeed == 0L) instantSpeed else (smoothedSpeed * 6 + instantSpeed * 4) / 10
+                        val remaining = if (workingItem.totalBytes > 0L) (workingItem.totalBytes - downloaded).coerceAtLeast(0L) else -1L
+                        val eta = if (remaining >= 0L && smoothedSpeed > 0L) remaining / smoothedSpeed else -1L
+                        lastBytes = downloaded
+                        lastTickMs = now
+                        workingItem = workingItem.copy(
+                            downloadedBytes = downloaded,
+                            speedBytesPerSec = smoothedSpeed,
+                            etaSeconds = eta,
+                            updatedAt = now
+                        )
+                        replaceItem(workingItem)
+                        db.upsertDownload(workingItem)
+                    }
+                }
+                out.flush()
+            }
+
+            SingleStreamResult(
+                downloadedBytes = downloaded,
+                totalBytes = if (totalLen > 0L) totalLen else downloaded,
+                mimeType = contentType?.takeIf { !it.startsWith("text/html", ignoreCase = true) }
+            )
+        }
     }
 
     /**
@@ -501,7 +647,7 @@ class AdvancedDownloadEngine(
 
             mediaPlaylist.segments.forEachIndexed { index, segmentUrl ->
                 ensureActive()
-                val rawSegment = fetchBytes(segmentUrl, workingItem)
+                val rawSegment = fetchBytesWithRetry(segmentUrl, workingItem)
                 val finalSegment = if (aesKeyBytes != null && aesKeyBytes.size == 16) {
                     decryptAes128Segment(
                         encrypted = rawSegment,
@@ -543,6 +689,10 @@ class AdvancedDownloadEngine(
             out.flush()
         }
 
+        if (downloadedBytes <= 0L) {
+            error("HLS stream produced 0 bytes")
+        }
+
         val (publishedPath, publishedUri) = publishCompletedFile(
             sourcePartFile = partFile,
             fileName = workingItem.fileName,
@@ -570,6 +720,21 @@ class AdvancedDownloadEngine(
             if (!resp.isSuccessful) error("HTTP ${resp.code} while loading HLS playlist")
             return resp.body?.string() ?: error("Empty HLS playlist")
         }
+    }
+
+    private suspend fun fetchBytesWithRetry(url: String, item: DownloadItem, maxAttempts: Int = 3): ByteArray {
+        var lastError: Throwable? = null
+        for (attempt in 1..maxAttempts) {
+            try {
+                return fetchBytes(url, item)
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (t: Throwable) {
+                lastError = t
+                if (attempt < maxAttempts) delay(350L * attempt)
+            }
+        }
+        throw (lastError ?: IllegalStateException("Failed to fetch HLS segment"))
     }
 
     private fun fetchBytes(url: String, item: DownloadItem): ByteArray {
@@ -617,6 +782,9 @@ class AdvancedDownloadEngine(
         httpClient.newCall(builder.build()).execute().use { response ->
             if (!response.isSuccessful && response.code != 206) {
                 error("Server returned HTTP ${response.code}")
+            }
+            if (useRange && chunk.chunkIndex > 0 && response.code != 206) {
+                error("Server ignored Range header (HTTP ${response.code})")
             }
             val body = response.body ?: error("Empty response stream")
             val stream = body.byteStream()
@@ -669,6 +837,9 @@ class AdvancedDownloadEngine(
         }.build()
         return runCatching {
             httpClient.newCall(rangeReq).execute().use { resp ->
+                if (!resp.isSuccessful && resp.code != 206) {
+                    return@use RemoteProbe(-1L, false, null, null)
+                }
                 val contentRange = resp.header("Content-Range") // bytes 0-0/123456
                 val totalFromRange = contentRange?.substringAfterLast('/')?.toLongOrNull()
                 val len = totalFromRange ?: resp.header("Content-Length")?.toLongOrNull() ?: -1L
@@ -683,15 +854,22 @@ class AdvancedDownloadEngine(
     }
 
     private fun attachHeaders(builder: Request.Builder, item: DownloadItem) {
-        if (item.userAgent.isNotBlank()) {
-            builder.header("User-Agent", item.userAgent)
-        }
+        builder.header("Accept", "*/*")
+        val ua = item.userAgent.ifBlank { WebViewFactory.MOBILE_USER_AGENT }
+        builder.header("User-Agent", ua)
         if (item.referer.isNotBlank()) {
             builder.header("Referer", item.referer)
+            val origin = VideoUrlAnalyzer.extractOrigin(item.referer)
+            if (origin.isNotBlank()) {
+                builder.header("Origin", origin)
+            }
         }
-        runCatching {
-            CookieManager.getInstance().getCookie(item.url)
-        }.getOrNull()?.takeIf { it.isNotBlank() }?.let { cookies ->
+        val cookies = runCatching {
+            val cm = CookieManager.getInstance()
+            cm.getCookie(item.url)?.takeIf { it.isNotBlank() }
+                ?: item.referer.takeIf { it.isNotBlank() }?.let { cm.getCookie(it) }
+        }.getOrNull()
+        if (!cookies.isNullOrBlank()) {
             builder.header("Cookie", cookies)
         }
     }

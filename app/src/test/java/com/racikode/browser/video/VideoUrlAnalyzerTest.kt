@@ -169,4 +169,14 @@ class VideoUrlAnalyzerTest {
         )
         assertEquals("Awesome Nature Clip 4K!_1080p.mp4", name)
     }
+
+    @Test
+    fun cleansRangeParamsAndExtractsOriginForVideoDownloads() {
+        val cleaned = VideoUrlAnalyzer.cleanDownloadUrl(
+            "https://rr1.googlevideo.com/videoplayback?itag=18&range=0-65535&rn=3&rbuf=1000&expire=99999"
+        )
+        assertEquals("https://rr1.googlevideo.com/videoplayback?itag=18&expire=99999", cleaned)
+        assertEquals("https://www.example.com", VideoUrlAnalyzer.extractOrigin("https://www.example.com/watch?v=123"))
+        assertEquals(VideoFormat.HLS, VideoUrlAnalyzer.inferFormat("https://cdn.example.com/stream/123", VideoFormat.HLS.defaultMimeType))
+    }
 }

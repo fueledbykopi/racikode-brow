@@ -161,6 +161,42 @@ object VideoUrlAnalyzer {
         }
     }
 
+    /**
+     * Strips ephemeral byte-range chunk query params (e.g. `&range=0-65535&rn=1` on videoplayback URLs)
+     * so downloading grabs the complete video instead of a single 64 KB MSE chunk.
+     */
+    fun cleanDownloadUrl(url: String): String {
+        val trimmed = url.trim()
+        val qIdx = trimmed.indexOf('?')
+        if (qIdx < 0) return trimmed
+        val lower = trimmed.lowercase(Locale.US)
+        if (!lower.contains("range=") && !lower.contains("rn=") && !lower.contains("rbuf=")) {
+            return trimmed
+        }
+        val base = trimmed.substring(0, qIdx)
+        val fragment = trimmed.substringAfter('#', "")
+        val query = trimmed.substring(qIdx + 1).substringBefore('#')
+        val filtered = query.split('&')
+            .filter { it.isNotBlank() }
+            .filterNot { param ->
+                val key = param.substringBefore('=').lowercase(Locale.US)
+                key == "range" || key == "rn" || key == "rbuf" || key == "sq" || key == "ump"
+            }
+        val rebuilt = if (filtered.isEmpty()) base else "$base?${filtered.joinToString("&")}"
+        return if (fragment.isNotEmpty()) "$rebuilt#$fragment" else rebuilt
+    }
+
+    fun extractOrigin(refererUrl: String): String {
+        if (refererUrl.isBlank()) return ""
+        return runCatching {
+            val uri = URI(refererUrl)
+            val scheme = uri.scheme ?: return ""
+            val host = uri.host ?: return ""
+            val port = if (uri.port > 0 && uri.port != 80 && uri.port != 443) ":${uri.port}" else ""
+            "$scheme://$host$port"
+        }.getOrDefault("")
+    }
+
     fun inferQualityLabel(
         url: String,
         width: Int = 0,
