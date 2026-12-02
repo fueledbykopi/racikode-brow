@@ -8,8 +8,13 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.media.AudioAttributes
+import android.media.AudioFocusRequest
+import android.media.AudioManager
+import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.IBinder
+import android.os.PowerManager
 import android.os.SystemClock
 import android.support.v4.media.MediaMetadataCompat
 import android.support.v4.media.session.MediaSessionCompat
@@ -21,14 +26,22 @@ import com.racikode.browser.R
 import com.racikode.browser.RacikodeApp
 
 /**
- * Native Android MediaStyle Foreground Service (`mediaPlayback`) so YouTube & web video/audio
- * always show rich SystemUI Media Controls (Quick Settings, Notification Shade & Lock Screen)
- * with Rewind -10s, Play/Pause, Forward +10s, and Stop controls.
+ * High-stability Android MediaStyle Foreground Service (`mediaPlayback`) for smooth,
+ * stutter-free background YouTube & HTML5 audio/video playback:
+ * - Holds PARTIAL_WAKE_LOCK & low-latency WifiLock ONLY while actively playing (prevents Doze/CPU audio stuttering)
+ * - Properly manages AudioFocus so Android/OEM killers don't kill background playback
+ * - Lets SystemUI advance the MediaSession seekbar natively at 1.0x without 2-second IPC/notification spam
  */
 class MediaPlaybackService : Service() {
 
     private lateinit var notificationManager: NotificationManager
+    private lateinit var audioManager: AudioManager
     private var mediaSession: MediaSessionCompat? = null
+    private var wakeLock: PowerManager.WakeLock? = null
+    private var wifiLock: WifiManager.WifiLock? = null
+    private var audioFocusRequest: AudioFocusRequest? = null
+    private var pausedByTransientFocusLoss: Boolean = false
+    private var isForegroundStarted: Boolean = false
 
     private var currentTitle: String = "BrowserGuweh Media"
     private var currentArtist: String = "Playing video"
@@ -36,26 +49,69 @@ class MediaPlaybackService : Service() {
     private var currentPositionMs: Long = 0L
     private var currentDurationMs: Long = 0L
 
+    private val audioFocusListener = AudioManager.OnAudioFocusChangeListener { focusChange ->
+        val app = application as? RacikodeApp ?: return@OnAudioFocusChangeListener
+        when (focusChange) {
+            AudioManager.AUDIOFOCUS_LOSS -> {
+                pausedByTransientFocusLoss = false
+                if (isPlaying) {
+                    isPlaying = false
+                    app.tabManager.pauseBackgroundMedia()
+                    releasePlaybackLocks()
+                    updateSessionAndNotification()
+                }
+            }
+            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
+                if (isPlaying) {
+                    pausedByTransientFocusLoss = true
+                    isPlaying = false
+                    app.tabManager.pauseBackgroundMedia()
+                    releasePlaybackLocks()
+                    updateSessionAndNotification()
+                }
+            }
+            AudioManager.AUDIOFOCUS_GAIN -> {
+                if (pausedByTransientFocusLoss) {
+                    pausedByTransientFocusLoss = false
+                    isPlaying = true
+                    acquirePlaybackLocks()
+                    app.tabManager.playBackgroundMedia()
+                    updateSessionAndNotification()
+                }
+            }
+        }
+    }
+
     override fun onCreate() {
         super.onCreate()
         notificationManager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        audioManager = getSystemService(Context.AUDIO_SERVICE) as AudioManager
         ensureChannel()
         initMediaSession()
+        initLocks()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val app = application as RacikodeApp
         when (intent?.action) {
             ACTION_TOGGLE_PLAY_PAUSE -> {
-                app.tabManager.toggleBackgroundMediaPlayPause()
-                isPlaying = !isPlaying
-                updateSessionAndNotification()
+                if (isPlaying) {
+                    isPlaying = false
+                    app.tabManager.pauseBackgroundMedia()
+                    releasePlaybackLocks()
+                } else {
+                    isPlaying = true
+                    requestAudioFocus()
+                    acquirePlaybackLocks()
+                    app.tabManager.playBackgroundMedia()
+                }
+                ensureForegroundOrNotify()
                 return START_NOT_STICKY
             }
             ACTION_REWIND -> {
                 app.tabManager.seekBackgroundMedia(-10)
                 currentPositionMs = (currentPositionMs - 10_000L).coerceAtLeast(0L)
-                updateSessionAndNotification()
+                ensureForegroundOrNotify()
                 return START_NOT_STICKY
             }
             ACTION_FORWARD -> {
@@ -63,11 +119,13 @@ class MediaPlaybackService : Service() {
                 currentPositionMs = if (currentDurationMs > 0L) {
                     (currentPositionMs + 10_000L).coerceAtMost(currentDurationMs)
                 } else currentPositionMs + 10_000L
-                updateSessionAndNotification()
+                ensureForegroundOrNotify()
                 return START_NOT_STICKY
             }
             ACTION_STOP -> {
                 app.tabManager.stopBackgroundMedia()
+                releaseAllAudioResources()
+                isForegroundStarted = false
                 stopForeground(STOP_FOREGROUND_REMOVE)
                 stopSelf()
                 return START_NOT_STICKY
@@ -80,46 +138,139 @@ class MediaPlaybackService : Service() {
                 val dur = intent.getLongExtra(EXTRA_DURATION_MS, -1L)
                 if (pos >= 0L) currentPositionMs = pos
                 if (dur > 0L) currentDurationMs = dur
+
+                if (isPlaying) {
+                    requestAudioFocus()
+                    acquirePlaybackLocks()
+                } else {
+                    releasePlaybackLocks()
+                }
             }
         }
 
+        ensureForegroundOrNotify()
+        return START_NOT_STICKY
+    }
+
+    private fun ensureForegroundOrNotify() {
         updateMediaSessionState()
         val notif = buildNotification()
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            startForeground(
-                NOTIFICATION_ID,
-                notif,
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
-            )
+        if (!isForegroundStarted) {
+            runCatching {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    startForeground(
+                        NOTIFICATION_ID,
+                        notif,
+                        ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
+                    )
+                } else {
+                    startForeground(NOTIFICATION_ID, notif)
+                }
+                isForegroundStarted = true
+            }
         } else {
-            startForeground(NOTIFICATION_ID, notif)
+            runCatching { notificationManager.notify(NOTIFICATION_ID, notif) }
         }
-        return START_NOT_STICKY
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onDestroy() {
+        releaseAllAudioResources()
         runCatching {
             mediaSession?.isActive = false
             mediaSession?.release()
         }
         mediaSession = null
+        isForegroundStarted = false
         super.onDestroy()
+    }
+
+    private fun initLocks() {
+        runCatching {
+            val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
+            wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "BrowserGuweh:MediaPlayback").apply {
+                setReferenceCounted(false)
+            }
+        }
+        runCatching {
+            val wm = applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
+            val mode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                WifiManager.WIFI_MODE_FULL_LOW_LATENCY
+            } else {
+                @Suppress("DEPRECATION")
+                WifiManager.WIFI_MODE_FULL_HIGH_PERF
+            }
+            wifiLock = wm.createWifiLock(mode, "BrowserGuweh:MediaWifi").apply {
+                setReferenceCounted(false)
+            }
+        }
+    }
+
+    private fun acquirePlaybackLocks() {
+        runCatching {
+            val wl = wakeLock
+            if (wl != null && !wl.isHeld) {
+                // 4-hour safety cap so it can never leak indefinitely
+                wl.acquire(4L * 60L * 60L * 1000L)
+            }
+        }
+        runCatching {
+            val wfl = wifiLock
+            if (wfl != null && !wfl.isHeld) {
+                wfl.acquire()
+            }
+        }
+    }
+
+    private fun releasePlaybackLocks() {
+        runCatching {
+            if (wakeLock?.isHeld == true) wakeLock?.release()
+        }
+        runCatching {
+            if (wifiLock?.isHeld == true) wifiLock?.release()
+        }
+    }
+
+    private fun requestAudioFocus() {
+        runCatching {
+            if (audioFocusRequest == null) {
+                val attrs = AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_MEDIA)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                    .build()
+                audioFocusRequest = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+                    .setAudioAttributes(attrs)
+                    .setWillPauseWhenDucked(false)
+                    .setOnAudioFocusChangeListener(audioFocusListener)
+                    .build()
+            }
+            audioFocusRequest?.let { audioManager.requestAudioFocus(it) }
+        }
+    }
+
+    private fun releaseAllAudioResources() {
+        releasePlaybackLocks()
+        runCatching {
+            audioFocusRequest?.let { audioManager.abandonAudioFocusRequest(it) }
+        }
     }
 
     private fun initMediaSession() {
         val session = MediaSessionCompat(this, "BrowserGuwehMedia")
         session.setCallback(object : MediaSessionCompat.Callback() {
             override fun onPlay() {
-                (application as RacikodeApp).tabManager.toggleBackgroundMediaPlayPause()
                 isPlaying = true
+                requestAudioFocus()
+                acquirePlaybackLocks()
+                (application as RacikodeApp).tabManager.playBackgroundMedia()
                 updateSessionAndNotification()
             }
 
             override fun onPause() {
-                (application as RacikodeApp).tabManager.toggleBackgroundMediaPlayPause()
                 isPlaying = false
+                releasePlaybackLocks()
+                (application as RacikodeApp).tabManager.pauseBackgroundMedia()
                 updateSessionAndNotification()
             }
 
@@ -146,6 +297,8 @@ class MediaPlaybackService : Service() {
 
             override fun onStop() {
                 (application as RacikodeApp).tabManager.stopBackgroundMedia()
+                releaseAllAudioResources()
+                isForegroundStarted = false
                 stopForeground(STOP_FOREGROUND_REMOVE)
                 stopSelf()
             }
@@ -156,7 +309,7 @@ class MediaPlaybackService : Service() {
 
     private fun updateSessionAndNotification() {
         updateMediaSessionState()
-        notificationManager.notify(NOTIFICATION_ID, buildNotification())
+        runCatching { notificationManager.notify(NOTIFICATION_ID, buildNotification()) }
     }
 
     private fun updateMediaSessionState() {
@@ -246,7 +399,7 @@ class MediaPlaybackService : Service() {
             .setShowWhen(false)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setCategory(NotificationCompat.CATEGORY_TRANSPORT)
-            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            .setPriority(NotificationCompat.PRIORITY_LOW)
             .setContentIntent(openIntent)
             .setDeleteIntent(stopIntent)
             .setStyle(style)
@@ -261,7 +414,7 @@ class MediaPlaybackService : Service() {
         val channel = NotificationChannel(
             CHANNEL_ID,
             getString(R.string.media_channel_name),
-            NotificationManager.IMPORTANCE_DEFAULT
+            NotificationManager.IMPORTANCE_LOW
         ).apply {
             description = getString(R.string.media_channel_desc)
             setSound(null, null)
@@ -273,7 +426,7 @@ class MediaPlaybackService : Service() {
     }
 
     companion object {
-        const val CHANNEL_ID = "racikode_media_controls_v2"
+        const val CHANNEL_ID = "racikode_media_controls_v3"
         const val NOTIFICATION_ID = 7010
         const val ACTION_UPDATE = "com.racikode.browser.action.MEDIA_UPDATE"
         const val ACTION_TOGGLE_PLAY_PAUSE = "com.racikode.browser.action.MEDIA_TOGGLE"

@@ -461,6 +461,10 @@ class TabManager(
         _isBarCollapsed.value = false
         closeFindInPage()
         ensureRestoredTabLoaded(target)
+        webViews[tabId]?.let {
+            it.onResume()
+            it.resumeTimers()
+        }
     }
 
     fun switchAdjacentTab(directionDelta: Int) {
@@ -703,6 +707,26 @@ class TabManager(
         }
     }
 
+    fun playBackgroundMedia() {
+        val targetId = activeMediaTabId ?: _activeTabId.value ?: return
+        activeMediaPlaying = true
+        mainHandler.post {
+            webViews[targetId]?.let { wv ->
+                wv.onResume()
+                wv.resumeTimers()
+                wv.evaluateJavascript(WebScripts.MEDIA_PLAY_JS, null)
+            }
+        }
+    }
+
+    fun pauseBackgroundMedia() {
+        val targetId = activeMediaTabId ?: _activeTabId.value ?: return
+        activeMediaPlaying = false
+        mainHandler.post {
+            webViews[targetId]?.evaluateJavascript(WebScripts.MEDIA_PAUSE_ALL_JS, null)
+        }
+    }
+
     fun toggleBackgroundMediaPlayPause() {
         val targetId = activeMediaTabId ?: _activeTabId.value ?: return
         mainHandler.post {
@@ -747,7 +771,7 @@ class TabManager(
             MediaPlaybackService.stop(context)
             return
         }
-        // Keep active YouTube / media playback alive with Foreground Service
+        // Keep active YouTube / media playback alive with Foreground Service + full CPU/timer priority
         val mediaTab = activeMediaTabId?.let { id -> _tabs.value.firstOrNull { it.id == id } }
             ?: activeTab?.takeIf {
                 !it.isStartPage && (
@@ -759,6 +783,16 @@ class TabManager(
             }
         if (activeMediaPlaying || mediaTab != null) {
             val tab = mediaTab ?: activeTab
+            val keepTabId = tab?.id
+            // Pause all OTHER idle tabs so 100% of CPU & audio decoding goes to the playing media tab!
+            webViews.forEach { (id, wv) ->
+                if (id == keepTabId) {
+                    wv.onResume()
+                    wv.resumeTimers()
+                } else {
+                    wv.onPause()
+                }
+            }
             val title = activeMediaTitle.ifBlank { tab?.title ?: "BrowserGuweh Media" }
             val artist = activeMediaArtist.ifBlank { UrlUtils.formatDisplayHost(tab?.url) }
             MediaPlaybackService.updatePlayback(
@@ -769,11 +803,19 @@ class TabManager(
                 positionMs = activeMediaPositionMs,
                 durationMs = activeMediaDurationMs
             )
+        } else {
+            webViews.values.forEach { it.onPause() }
         }
     }
 
     fun onAppForegrounded() {
-        webViews.values.forEach { it.onResume() }
+        val activeId = _activeTabId.value
+        webViews.forEach { (id, wv) ->
+            if (id == activeId || id == activeMediaTabId) {
+                wv.onResume()
+                wv.resumeTimers()
+            }
+        }
         if (!activeMediaPlaying) {
             MediaPlaybackService.stop(context)
         }

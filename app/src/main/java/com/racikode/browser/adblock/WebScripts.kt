@@ -600,6 +600,9 @@ object WebScripts {
         try {
           if (!window.__bgMediaAlive) {
             window.__bgMediaAlive = true;
+            window.__bgUserPaused = false;
+            let lastUserTapMs = 0;
+
             const spoofProp = (obj, prop, val) => {
               try {
                 Object.defineProperty(obj, prop, { get: () => val, configurable: true });
@@ -609,8 +612,9 @@ object WebScripts {
             spoofProp(document, 'webkitHidden', false);
             spoofProp(document, 'visibilityState', 'visible');
             spoofProp(document, 'webkitVisibilityState', 'visible');
+            try { document.hasFocus = () => true; } catch (_) {}
 
-            const blockedEvents = new Set(['visibilitychange', 'webkitvisibilitychange', 'pagehide', 'freeze']);
+            const blockedEvents = new Set(['visibilitychange', 'webkitvisibilitychange', 'pagehide', 'freeze', 'blur']);
             const origDocAdd = Document.prototype.addEventListener;
             Document.prototype.addEventListener = function(type, listener, options) {
               if (typeof type === 'string' && blockedEvents.has(type.toLowerCase())) return;
@@ -622,7 +626,15 @@ object WebScripts {
               return origWinAdd.call(this, type, listener, options);
             };
 
+            // Track genuine user interactions so we can distinguish intentional Pause from YouTube background auto-pause
+            const markUserTouch = () => { lastUserTapMs = Date.now(); };
+            origDocAdd.call(document, 'touchstart', markUserTouch, true);
+            origDocAdd.call(document, 'pointerdown', markUserTouch, true);
+            origDocAdd.call(document, 'click', markUserTouch, true);
+            origDocAdd.call(document, 'keydown', markUserTouch, true);
+
             let lastSentKey = '';
+            let wasPlayingRecently = false;
             const resolveMeta = () => {
               const ms = navigator.mediaSession && navigator.mediaSession.metadata;
               const rawTitle = (ms && ms.title) || document.title || location.hostname;
@@ -639,6 +651,7 @@ object WebScripts {
                 || null;
             };
 
+            // Event-driven updates ONLY (no 2s IPC spam — Android MediaSession advances seekbar natively at 1.0x!)
             const notifyMediaState = (isPlaying, force) => {
               try {
                 if (!window.RacikodeMediaBridge) return;
@@ -648,8 +661,7 @@ object WebScripts {
                   ? Math.floor(media.currentTime * 1000) : 0;
                 const durMs = (media && isFinite(media.duration) && media.duration > 0)
                   ? Math.floor(media.duration * 1000) : 0;
-                const bucketSec = Math.floor(posMs / 2000);
-                const key = (isPlaying ? '1|' : '0|') + meta.title + '|' + meta.artist + '|' + durMs + '|' + bucketSec;
+                const key = (isPlaying ? '1|' : '0|') + meta.title + '|' + meta.artist + '|' + durMs;
                 if (!force && key === lastSentKey) return;
                 lastSentKey = key;
                 window.RacikodeMediaBridge.onMediaStateChanged(!!isPlaying, meta.title, meta.artist, posMs, durMs);
@@ -665,34 +677,43 @@ object WebScripts {
               return false;
             };
 
-            // 1. Prototype hook catches 100% of video/audio .play()/.pause() calls immediately
+            // 1. Prototype hook catches video/audio .play()/.pause() calls
             const origPlay = HTMLMediaElement.prototype.play;
             HTMLMediaElement.prototype.play = function() {
+              window.__bgUserPaused = false;
+              wasPlayingRecently = true;
               const p = origPlay.apply(this, arguments);
-              notifyMediaState(true, true);
+              notifyMediaState(true, false);
               return p;
             };
             const origPause = HTMLMediaElement.prototype.pause;
             HTMLMediaElement.prototype.pause = function() {
+              const isUserPause = window.__bgUserPaused || (Date.now() - lastUserTapMs < 1300);
+              if (isUserPause) {
+                window.__bgUserPaused = true;
+                wasPlayingRecently = false;
+              }
               const r = origPause.apply(this, arguments);
-              setTimeout(() => notifyMediaState(anyActiveMedia(), true), 120);
+              setTimeout(() => notifyMediaState(anyActiveMedia(), false), 150);
               return r;
             };
 
-            // 2. Capture-phase listeners catch playback, seeks, and duration metadata immediately
+            // 2. Capture-phase listeners catch playback, seeks, unexpected background pauses, and duration changes
             origDocAdd.call(document, 'playing', (e) => {
               if (e && e.target && (e.target.tagName === 'VIDEO' || e.target.tagName === 'AUDIO')) {
-                notifyMediaState(true, true);
+                window.__bgUserPaused = false;
+                wasPlayingRecently = true;
+                notifyMediaState(true, false);
               }
             }, true);
             origDocAdd.call(document, 'loadedmetadata', (e) => {
               if (e && e.target && (e.target.tagName === 'VIDEO' || e.target.tagName === 'AUDIO')) {
-                if (anyActiveMedia()) notifyMediaState(true, true);
+                if (anyActiveMedia()) notifyMediaState(true, false);
               }
             }, true);
             origDocAdd.call(document, 'durationchange', (e) => {
               if (e && e.target && (e.target.tagName === 'VIDEO' || e.target.tagName === 'AUDIO')) {
-                if (anyActiveMedia()) notifyMediaState(true, true);
+                if (anyActiveMedia()) notifyMediaState(true, false);
               }
             }, true);
             origDocAdd.call(document, 'seeked', (e) => {
@@ -701,21 +722,43 @@ object WebScripts {
               }
             }, true);
             origDocAdd.call(document, 'pause', (e) => {
-              if (e && e.target && (e.target.tagName === 'VIDEO' || e.target.tagName === 'AUDIO')) {
-                setTimeout(() => notifyMediaState(anyActiveMedia(), true), 150);
+              const m = e && e.target;
+              if (!m || (m.tagName !== 'VIDEO' && m.tagName !== 'AUDIO')) return;
+              const userInitiated = window.__bgUserPaused || (Date.now() - lastUserTapMs < 1300);
+              if (!userInitiated && wasPlayingRecently && !m.ended && m.readyState >= 2) {
+                // Unexpected background auto-pause (e.g. YouTube visibility / idle guard) -> resume immediately!
+                setTimeout(() => {
+                  if (!window.__bgUserPaused && m.paused && !m.ended) {
+                    origPlay.call(m).catch(() => {});
+                  }
+                }, 120);
+                return;
               }
+              setTimeout(() => notifyMediaState(anyActiveMedia(), false), 180);
             }, true);
             origDocAdd.call(document, 'ended', () => {
-              setTimeout(() => notifyMediaState(anyActiveMedia(), true), 150);
+              wasPlayingRecently = false;
+              setTimeout(() => notifyMediaState(anyActiveMedia(), false), 150);
             }, true);
 
-            // 3. Lightweight heartbeat to keep notification seekbar duration & position synced
+            // 3. Gentle watchdog (every 8s) ONLY to auto-dismiss YouTube "Continue watching?" idle dialogs
             setInterval(() => {
-              if (!document.querySelector('video, audio')) return;
-              if (anyActiveMedia()) {
+              if (!wasPlayingRecently || window.__bgUserPaused) return;
+              if (location.hostname.includes('youtube.com')) {
+                document.querySelectorAll('yt-confirm-dialog-renderer #confirm-button, ytm-confirm-dialog-renderer button, tp-yt-paper-dialog #confirm-button').forEach(btn => {
+                  const txt = (btn.innerText || '').toLowerCase();
+                  if (txt.includes('yes') || txt.includes('continue') || txt.includes('ya') || txt.includes('lanjut')) {
+                    btn.click();
+                  }
+                });
+              }
+              const media = getPrimaryMedia();
+              if (media && media.paused && !media.ended && media.readyState >= 2 && (Date.now() - lastUserTapMs > 3000)) {
+                origPlay.call(media).catch(() => {});
+              } else if (media && !media.paused) {
                 notifyMediaState(true, false);
               }
-            }, 2500);
+            }, 8000);
           }
         } catch (_) {}
     """
@@ -742,14 +785,29 @@ object WebScripts {
         })();
     """.trimIndent()
 
+    const val MEDIA_PLAY_JS = """
+        (function() {
+          window.__bgUserPaused = false;
+          const media = Array.from(document.querySelectorAll('video, audio'));
+          const first = media.find(m => m.readyState > 0) || media[0];
+          if (first) {
+            first.play().catch(() => {});
+            return 'playing';
+          }
+          return 'none';
+        })();
+    """
+
     const val MEDIA_PLAY_PAUSE_TOGGLE_JS = """
         (function() {
           const media = Array.from(document.querySelectorAll('video, audio'));
           const playing = media.find(m => !m.paused && !m.ended);
           if (playing) {
+            window.__bgUserPaused = true;
             playing.pause();
             return 'paused';
           }
+          window.__bgUserPaused = false;
           const first = media.find(m => m.readyState > 0) || media[0];
           if (first) {
             first.play().catch(() => {});
@@ -761,6 +819,7 @@ object WebScripts {
 
     const val MEDIA_PAUSE_ALL_JS = """
         (function() {
+          window.__bgUserPaused = true;
           document.querySelectorAll('video, audio').forEach(m => { try { m.pause(); } catch(_){} });
         })();
     """
