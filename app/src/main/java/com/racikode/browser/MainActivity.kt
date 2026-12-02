@@ -7,7 +7,6 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
-import android.view.OrientationEventListener
 import android.view.View
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
@@ -40,10 +39,8 @@ class MainActivity : ComponentActivity() {
     private var fullscreenCallback: WebChromeClient.CustomViewCallback? = null
     private var openDownloadsTrigger by mutableIntStateOf(0)
     private var pendingPermissionGrantCallback: (() -> Unit)? = null
-    private var orientationListener: OrientationEventListener? = null
-    private var lastTiltZone: Int = 0 // 0=portrait, 1=landscape_left(270), 2=landscape_right(90)
-    private var lastTiltZoneSinceMs: Long = 0L
-    private var tiltLockedLandscape: Boolean = false
+    private var pendingOptionalPermissionCallback: (() -> Unit)? = null
+    private var hasAskedDownloadPermissionsThisSession: Boolean = false
 
     private val fileChooserLauncher =
         registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
@@ -56,14 +53,19 @@ class MainActivity : ComponentActivity() {
 
     private val permissionLauncher =
         registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { results ->
-            if (results.values.all { it }) {
-                pendingPermissionGrantCallback?.invoke()
-            }
+            val strictCallback = pendingPermissionGrantCallback
+            val optionalCallback = pendingOptionalPermissionCallback
             pendingPermissionGrantCallback = null
+            pendingOptionalPermissionCallback = null
+            if (results.values.all { it }) {
+                strictCallback?.invoke()
+            }
+            optionalCallback?.invoke()
         }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
         app = application as RacikodeApp
 
         app.tabManager.fileChooserLauncher = { cb, params ->
@@ -82,7 +84,6 @@ class MainActivity : ComponentActivity() {
             fullscreenCallback?.onCustomViewHidden()
             fullscreenView = view
             fullscreenCallback = callback
-            requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
             setImmersiveFullscreen(true)
         }
 
@@ -90,8 +91,6 @@ class MainActivity : ComponentActivity() {
             exitFullscreenVideo()
         }
 
-        setupTiltLandscapeListener()
-        requestInitialPermissionsIfNeeded()
         handleIncomingIntent(intent)
 
         setContent {
@@ -118,25 +117,16 @@ class MainActivity : ComponentActivity() {
                     onExitFullscreenVideo = { exitFullscreenVideo() },
                     onRequestAndroidPermissions = { perms, onGranted ->
                         requestRuntimePermissions(perms, onGranted)
+                    },
+                    onRequestDownloadPermissions = { onReady ->
+                        requestDownloadPermissionsOnDemand(onReady)
                     }
                 )
             }
         }
     }
 
-    override fun onResume() {
-        super.onResume()
-        orientationListener?.takeIf { it.canDetectOrientation() }?.enable()
-    }
-
-    override fun onPause() {
-        orientationListener?.disable()
-        super.onPause()
-    }
-
     override fun onDestroy() {
-        orientationListener?.disable()
-        orientationListener = null
         // Clear Activity callbacks from singleton TabManager to prevent Activity memory leaks
         app.tabManager.fileChooserLauncher = null
         app.tabManager.onShowFullscreenView = null
@@ -144,55 +134,6 @@ class MainActivity : ComponentActivity() {
         fullscreenCallback = null
         fullscreenView = null
         super.onDestroy()
-    }
-
-    private fun setupTiltLandscapeListener() {
-        orientationListener = object : OrientationEventListener(this) {
-            override fun onOrientationChanged(orientation: Int) {
-                if (orientation == ORIENTATION_UNKNOWN) return
-
-                val zone = when {
-                    orientation in 235..305 -> 1 // Tilted left (standard landscape)
-                    orientation in 55..125 -> 2  // Tilted right (reverse landscape)
-                    orientation <= 35 || orientation >= 325 -> 0 // Portrait upright
-                    else -> return
-                }
-
-                val now = System.currentTimeMillis()
-                if (zone != lastTiltZone) {
-                    lastTiltZone = zone
-                    lastTiltZoneSinceMs = now
-                    return
-                }
-                if (now - lastTiltZoneSinceMs < 380L) return
-
-                val watchingVideo = fullscreenView != null || app.tabManager.isActiveTabWatchingVideo()
-                if (zone == 1 || zone == 2) {
-                    if (watchingVideo) {
-                        val targetOrient = if (zone == 1) {
-                            ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
-                        } else {
-                            ActivityInfo.SCREEN_ORIENTATION_REVERSE_LANDSCAPE
-                        }
-                        if (requestedOrientation != targetOrient) {
-                            requestedOrientation = targetOrient
-                            tiltLockedLandscape = true
-                            if (fullscreenView == null) {
-                                app.tabManager.setActiveVideoFullscreen(true)
-                            }
-                        }
-                    }
-                } else if (zone == 0 && (tiltLockedLandscape || fullscreenView != null)) {
-                    tiltLockedLandscape = false
-                    if (fullscreenView != null) {
-                        app.tabManager.setActiveVideoFullscreen(false)
-                        exitFullscreenVideo()
-                    } else if (requestedOrientation != ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED) {
-                        requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
-                    }
-                }
-            }
-        }
     }
 
     override fun onStart() {
@@ -240,8 +181,7 @@ class MainActivity : ComponentActivity() {
         fullscreenCallback?.onCustomViewHidden()
         fullscreenCallback = null
         fullscreenView = null
-        tiltLockedLandscape = false
-        requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
         setImmersiveFullscreen(false)
     }
 
@@ -256,22 +196,30 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun requestInitialPermissionsIfNeeded() {
+    /**
+     * Requests storage / download notification permissions strictly ON DEMAND when the user
+     * actually starts a download (never on app launch).
+     */
+    private fun requestDownloadPermissionsOnDemand(onReady: () -> Unit) {
+        if (hasAskedDownloadPermissionsThisSession) {
+            onReady()
+            return
+        }
         val needed = mutableListOf<String>()
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            needed += Manifest.permission.POST_NOTIFICATIONS
-            needed += Manifest.permission.READ_MEDIA_VIDEO
-            needed += Manifest.permission.READ_MEDIA_IMAGES
-        } else {
+        if (Build.VERSION.SDK_INT <= Build.VERSION_CODES.Q) {
+            needed += Manifest.permission.WRITE_EXTERNAL_STORAGE
             needed += Manifest.permission.READ_EXTERNAL_STORAGE
-            if (Build.VERSION.SDK_INT <= Build.VERSION_CODES.Q) {
-                needed += Manifest.permission.WRITE_EXTERNAL_STORAGE
-            }
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            needed += Manifest.permission.POST_NOTIFICATIONS
         }
         val missing = needed.filter {
             ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED
         }
-        if (missing.isNotEmpty()) {
+        if (missing.isEmpty()) {
+            onReady()
+        } else {
+            hasAskedDownloadPermissionsThisSession = true
+            pendingOptionalPermissionCallback = onReady
             permissionLauncher.launch(missing.toTypedArray())
         }
     }

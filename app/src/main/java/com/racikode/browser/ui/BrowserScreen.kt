@@ -113,7 +113,8 @@ fun BrowserScreen(
     fullscreenVideoView: View?,
     openDownloadsTrigger: Int,
     onExitFullscreenVideo: () -> Unit,
-    onRequestAndroidPermissions: (List<String>, () -> Unit) -> Unit
+    onRequestAndroidPermissions: (List<String>, () -> Unit) -> Unit,
+    onRequestDownloadPermissions: (() -> Unit) -> Unit = { it() }
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -408,13 +409,13 @@ fun BrowserScreen(
             }
         }
 
-        // 2.5 Proactive "Video Found" Notification Pill (auto-dismisses after 2 seconds; compact & non-intrusive)
+        // 2.5 Subtle non-intrusive 3-second notice directing user to the Video Grabber menu
         val currentVideoPromptKey = "${activeTab.id}|${activeTab.url.substringBefore('#')}"
         LaunchedEffect(currentVideoPromptKey, downloadableVideoCount, activeTab.isStartPage) {
             if (!activeTab.isStartPage && downloadableVideoCount > 0 && lastShownVideoToastKey != currentVideoPromptKey) {
                 lastShownVideoToastKey = currentVideoPromptKey
                 videoToastVisible = true
-                delay(2000L)
+                delay(3000L)
                 videoToastVisible = false
             } else if (activeTab.isStartPage || downloadableVideoCount == 0) {
                 videoToastVisible = false
@@ -442,8 +443,8 @@ fun BrowserScreen(
 
         AnimatedVisibility(
             visible = showVideoPromptBanner,
-            enter = slideInVertically { it } + fadeIn(),
-            exit = slideOutVertically { it } + fadeOut(),
+            enter = fadeIn(),
+            exit = fadeOut(),
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .navigationBarsPadding()
@@ -939,15 +940,19 @@ fun BrowserScreen(
             isScanning = isActiveTabScanningVideos,
             onScanAgain = { app.tabManager.scanActiveTabForVideos() },
             onDownloadVideo = { video ->
-                app.tabManager.downloadDetectedVideo(video, confirmFirst = false)
+                onRequestDownloadPermissions {
+                    app.tabManager.downloadDetectedVideo(video, confirmFirst = false)
+                }
             },
             onCustomizeDownload = { video ->
                 showVideoGrabber = false
                 app.tabManager.downloadDetectedVideo(video, confirmFirst = true)
             },
             onDownloadAll = { list ->
-                list.forEach { video ->
-                    app.tabManager.downloadDetectedVideo(video, confirmFirst = false)
+                onRequestDownloadPermissions {
+                    list.forEach { video ->
+                        app.tabManager.downloadDetectedVideo(video, confirmFirst = false)
+                    }
                 }
             },
             onOpenDownloadedItem = { item -> app.downloadEngine.openDownload(item) },
@@ -962,11 +967,13 @@ fun BrowserScreen(
             downloads = downloads,
             defaultThreads = prefs.downloadThreads,
             onAddUrlDownload = { url, customName, threads ->
-                app.downloadEngine.enqueueDownload(
-                    url = url,
-                    suggestedFileName = customName,
-                    threadCount = threads
-                )
+                onRequestDownloadPermissions {
+                    app.downloadEngine.enqueueDownload(
+                        url = url,
+                        suggestedFileName = customName,
+                        threadCount = threads
+                    )
+                }
             },
             onPause = { app.downloadEngine.pauseDownload(it) },
             onResume = { app.downloadEngine.resumeDownload(it) },
@@ -1061,17 +1068,19 @@ fun BrowserScreen(
             request = req,
             defaultThreads = prefs.downloadThreads,
             onConfirm = { name, threads ->
-                app.downloadEngine.enqueueDownload(
-                    url = req.url,
-                    suggestedFileName = name,
-                    mimeType = req.mimeType,
-                    userAgent = req.userAgent,
-                    referer = req.referer,
-                    threadCount = threads,
-                    audioUrl = req.audioUrl
-                )
-                app.tabManager.dismissPendingDownload()
-                showDownloads = true
+                onRequestDownloadPermissions {
+                    app.downloadEngine.enqueueDownload(
+                        url = req.url,
+                        suggestedFileName = name,
+                        mimeType = req.mimeType,
+                        userAgent = req.userAgent,
+                        referer = req.referer,
+                        threadCount = threads,
+                        audioUrl = req.audioUrl
+                    )
+                    app.tabManager.dismissPendingDownload()
+                    showDownloads = true
+                }
             },
             onDismiss = { app.tabManager.dismissPendingDownload() }
         )
@@ -1093,26 +1102,23 @@ fun BrowserScreen(
         WebDialogHost(
             request = dialogReq,
             onOpenNewTab = { url, priv ->
+                // Open silently in background without switching away or showing a Toast
                 app.tabManager.createTab(
                     groupId = if (priv) TabGroup.PRIVATE_GROUP_ID else activeGroup.id,
                     isPrivate = priv,
                     initialUrl = url,
-                    select = true
+                    select = false
                 )
             },
-            onOpenInNewTabGroup = { url, inBackground ->
-                val created = app.tabManager.openUrlInNewTabGroup(url, inBackground)
-                if (inBackground) {
-                    Toast.makeText(
-                        context,
-                        "Dibuka di Tab Group \"${created.name}\" (background)",
-                        Toast.LENGTH_SHORT
-                    ).show()
-                }
+            onOpenInNewTabGroup = { url, _ ->
+                // Open silently in a new Tab Group in background with zero popups/toasts
+                app.tabManager.openUrlInNewTabGroup(url, inBackground = true)
             },
             onDownloadUrl = { url ->
-                app.downloadEngine.enqueueDownload(url = url)
-                showDownloads = true
+                onRequestDownloadPermissions {
+                    app.downloadEngine.enqueueDownload(url = url)
+                    showDownloads = true
+                }
             },
             onShareUrl = { url ->
                 val shareIntent = Intent(Intent.ACTION_SEND).apply {

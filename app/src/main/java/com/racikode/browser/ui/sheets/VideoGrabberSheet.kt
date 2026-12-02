@@ -84,8 +84,8 @@ private fun formatVideoSizeDisplay(video: DetectedVideo): String {
 }
 
 /**
- * Compact, non-intrusive 2-second floating pill notifying the user that downloadable video(s)
- * were detected on the current webpage without obstructing the main browser UI.
+ * Ultra-subtle, non-intrusive 3-second micro status notice letting the user know
+ * downloadable video(s) are ready in the Video Grabber menu (•••) without blocking the UI.
  */
 @Composable
 fun VideoFoundFloatingPrompt(
@@ -99,57 +99,39 @@ fun VideoFoundFloatingPrompt(
     val downloadable = remember(videos) { videos.filter { it.isDownloadable } }
     if (downloadable.isEmpty()) return
 
-    val topPick = downloadable.firstOrNull { it.isRecommended } ?: downloadable.first()
-    val sizeText = if (topPick.sizeBytes > 0L) formatVideoSizeDisplay(topPick) else ""
-    val labelText = buildString {
-        append(if (downloadable.size == 1) "1 Video" else "${downloadable.size} Video")
-        if (sizeText.isNotEmpty()) {
-            append(" • ")
-            append(sizeText)
-        } else if (topPick.qualityLabel.isNotBlank()) {
-            append(" • ")
-            append(topPick.qualityLabel)
-        }
+    val noticeText = if (downloadable.size == 1) {
+        "Video bisa diunduh • Cek menu Video Grabber (•••)"
+    } else {
+        "${downloadable.size} video bisa diunduh • Cek menu Video Grabber (•••)"
     }
 
-    LiquidGlassContainer(
-        modifier = modifier.padding(horizontal = 20.dp),
+    Surface(
+        modifier = modifier.padding(horizontal = 24.dp),
         shape = RoundedCornerShape(50),
-        isPrivate = isPrivate,
-        elevation = 10.dp
+        color = (if (isPrivate) theme.privatePill else theme.surfaceElevated).copy(alpha = 0.86f),
+        border = BorderStroke(0.6.dp, theme.glassBorder.copy(alpha = 0.55f)),
+        shadowElevation = 2.dp
     ) {
         Row(
             modifier = Modifier
                 .clickable { onOpenGrabber() }
-                .padding(horizontal = 13.dp, vertical = 7.dp),
+                .padding(horizontal = 12.dp, vertical = 5.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(7.dp)
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             Icon(
                 imageVector = Icons.Rounded.OndemandVideo,
                 contentDescription = null,
                 tint = theme.primaryAccent,
-                modifier = Modifier.size(16.dp)
+                modifier = Modifier.size(14.dp)
             )
             Text(
-                text = labelText,
-                color = theme.onSurface,
-                fontSize = 12.sp,
-                fontWeight = FontWeight.SemiBold,
+                text = noticeText,
+                color = theme.onSurface.copy(alpha = 0.92f),
+                fontSize = 11.5.sp,
+                fontWeight = FontWeight.Medium,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
-            )
-            Text(
-                text = "•",
-                color = theme.onSurfaceMuted,
-                fontSize = 11.sp
-            )
-            Text(
-                text = "Unduh",
-                color = theme.primaryAccent,
-                fontSize = 12.sp,
-                fontWeight = FontWeight.Bold,
-                maxLines = 1
             )
         }
     }

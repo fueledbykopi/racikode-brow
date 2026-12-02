@@ -258,10 +258,6 @@ fun WebDialogHost(
                                 onDismiss()
                             }
                             ContextMenuItem(Icons.Rounded.GridView, "Open in New Tab Group") {
-                                onOpenInNewTabGroup(request.url, false)
-                                onDismiss()
-                            }
-                            ContextMenuItem(Icons.Rounded.Layers, "Open Group in Background") {
                                 onOpenInNewTabGroup(request.url, true)
                                 onDismiss()
                             }
