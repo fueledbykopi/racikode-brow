@@ -36,7 +36,7 @@ data class BrowserPreferences(
     val eyeCareWarmth: Float = 0.35f,
     val screenDimmerLevel: Float = 0.0f,
     val toolbarActions: List<ToolbarAction> = ToolbarAction.DefaultActions,
-    val dnsProvider: DnsProvider = DnsProvider.CLOUDFLARE,
+    val dnsProvider: DnsProvider = DnsProvider.GOOGLE,
     val customDnsAddress: String = "",
     val dohWebViewFallback: Boolean = true,
     val dnsPrefetchEnabled: Boolean = true,
@@ -85,7 +85,7 @@ class PreferencesManager(context: Context) {
             eyeCareWarmth = prefs.getFloat("eye_care_warmth", 0.35f).coerceIn(0f, 0.85f),
             screenDimmerLevel = prefs.getFloat("screen_dimmer_level", 0.0f).coerceIn(0f, 0.75f),
             toolbarActions = loadToolbarActions(),
-            dnsProvider = DnsProvider.fromId(prefs.getString("dns_provider", DnsProvider.CLOUDFLARE.id)),
+            dnsProvider = DnsProvider.fromId(prefs.getString("dns_provider_v2", DnsProvider.GOOGLE.id)),
             customDnsAddress = prefs.getString("custom_dns_address", "").orEmpty(),
             dohWebViewFallback = prefs.getBoolean("doh_webview_fallback", true),
             dnsPrefetchEnabled = prefs.getBoolean("dns_prefetch_enabled", true),
@@ -285,7 +285,7 @@ class PreferencesManager(context: Context) {
     }
 
     fun setDnsProvider(provider: DnsProvider) {
-        prefs.edit().putString("dns_provider", provider.id).apply()
+        prefs.edit().putString("dns_provider_v2", provider.id).apply()
         _state.update { it.copy(dnsProvider = provider) }
     }
 

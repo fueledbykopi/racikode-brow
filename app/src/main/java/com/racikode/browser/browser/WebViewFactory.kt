@@ -110,6 +110,7 @@ object WebViewFactory {
         desktopMode: Boolean,
         prefs: BrowserPreferences,
         preferencesProvider: () -> BrowserPreferences,
+        isTabActivelyPlaying: () -> Boolean = { false },
         downloadEngine: AdvancedDownloadEngine,
         webViewClient: RacikodeWebViewClient,
         webChromeClient: RacikodeWebChromeClient,
@@ -123,7 +124,9 @@ object WebViewFactory {
         val webContext = createThemedWebViewContext(context, preferDark)
         val webView = BackgroundCapableWebView(
             context = webContext,
-            allowBackgroundPlayback = { preferencesProvider().backgroundMediaPlayback }
+            allowBackgroundPlayback = {
+                preferencesProvider().backgroundMediaPlayback && isTabActivelyPlaying()
+            }
         ).apply {
             layoutParams = ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,

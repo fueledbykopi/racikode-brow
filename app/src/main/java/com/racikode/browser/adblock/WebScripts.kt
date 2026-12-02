@@ -772,6 +772,41 @@ object WebScripts {
         })();
     """
 
+    /**
+     * Gentle recovery when returning to a paused YouTube video after being backgrounded:
+     * Only activates if the player actually entered an error state (expired stream or MediaCodec error),
+     * preserving the exact playback position and never disturbing a healthy paused player.
+     */
+    const val YOUTUBE_FOREGROUND_RECOVERY_JS = """
+        (function() {
+          try {
+            if (!location.hostname.includes('youtube.com')) return;
+            const video = document.querySelector('video.html5-main-video, video');
+            const errOverlay = document.querySelector(
+              '.ytp-error, ytm-player-error-message-renderer, .player-error-message-container, [class*="error-screen"]'
+            );
+            const hasOverlayErr = !!(errOverlay && errOverlay.offsetParent !== null && (errOverlay.innerText || '').trim().length > 0);
+            const hasVideoErr = !!(video && (video.error || (video.networkState === 3 && video.readyState === 0)));
+            if (!hasOverlayErr && !hasVideoErr) return;
+
+            const savedSec = (video && isFinite(video.currentTime) && video.currentTime > 1)
+              ? Math.floor(video.currentTime) : 0;
+            const retryBtn = document.querySelector(
+              'button[aria-label*="Retry"], button[aria-label*="Coba lagi"], .ytp-error-content button'
+            );
+            if (retryBtn) {
+              retryBtn.click();
+              return;
+            }
+            const u = new URL(location.href);
+            if (u.pathname.startsWith('/watch') || u.pathname.startsWith('/shorts/')) {
+              if (savedSec > 0) u.searchParams.set('t', savedSec + 's');
+              location.replace(u.toString());
+            }
+          } catch (_) {}
+        })();
+    """
+
     const val VIDEO_ENTER_FULLSCREEN_JS = """
         (function() {
           try {

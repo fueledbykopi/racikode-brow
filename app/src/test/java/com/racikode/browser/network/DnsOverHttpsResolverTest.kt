@@ -46,4 +46,10 @@ class DnsOverHttpsResolverTest {
         assertFalse(DnsOverHttpsResolver.isValidCustomDnsInput(""))
         assertFalse(DnsOverHttpsResolver.isValidCustomDnsInput("not-a-valid-dns"))
     }
+
+    @Test
+    fun defaultsToGoogleDns() {
+        assertEquals(DnsProvider.GOOGLE, DnsProvider.fromId(null))
+        assertEquals(DnsProvider.GOOGLE, DnsProvider.fromId("unknown_provider"))
+    }
 }

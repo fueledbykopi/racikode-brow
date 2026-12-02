@@ -57,6 +57,9 @@ fun SettingsSheet(
     onOpenDnsSettings: () -> Unit,
     onOpenShields: () -> Unit,
     onOpenOnboarding: () -> Unit = {},
+    onImportHistory: () -> Unit = {},
+    onExportHistoryJson: () -> Unit = {},
+    onExportHistoryCsv: () -> Unit = {},
     onOpenUrl: (String) -> Unit,
     onClearBrowsingData: () -> Unit,
     onApplyWebPreferences: () -> Unit,
@@ -312,6 +315,52 @@ fun SettingsSheet(
                         checked = prefs.askBeforeDownload,
                         onCheckedChange = { preferencesManager.setAskBeforeDownload(it) }
                     )
+                }
+            }
+
+            // Browser History Export & Import (Chrome, Brave, Firefox, Edge, CSV, HTML, JSON)
+            SettingsSectionCard(title = "Riwayat Browser (Import / Export)") {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = "Impor riwayat dari Chrome, Brave, Firefox, Edge, Safari (JSON, CSV, HTML, atau file SQLite History/places.sqlite), atau ekspor riwayat kamu.",
+                        color = theme.onSurfaceMuted,
+                        fontSize = 12.sp,
+                        lineHeight = 17.sp
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Button(
+                            onClick = onImportHistory,
+                            modifier = Modifier.weight(1.1f),
+                            shape = RoundedCornerShape(12.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = theme.primaryAccent)
+                        ) {
+                            Text("Import", fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+                        }
+                        Button(
+                            onClick = onExportHistoryJson,
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(12.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = theme.surface)
+                        ) {
+                            Text("Ekspor JSON", color = theme.onSurface, fontSize = 12.sp)
+                        }
+                        Button(
+                            onClick = onExportHistoryCsv,
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(12.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = theme.surface)
+                        ) {
+                            Text("Ekspor CSV", color = theme.onSurface, fontSize = 12.sp)
+                        }
+                    }
                 }
             }
 

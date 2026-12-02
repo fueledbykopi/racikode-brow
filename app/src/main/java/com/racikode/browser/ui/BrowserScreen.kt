@@ -114,7 +114,10 @@ fun BrowserScreen(
     openDownloadsTrigger: Int,
     onExitFullscreenVideo: () -> Unit,
     onRequestAndroidPermissions: (List<String>, () -> Unit) -> Unit,
-    onRequestDownloadPermissions: (() -> Unit) -> Unit = { it() }
+    onRequestDownloadPermissions: (() -> Unit) -> Unit = { it() },
+    onImportHistory: () -> Unit = {},
+    onExportHistoryJson: () -> Unit = {},
+    onExportHistoryCsv: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -1018,6 +1021,9 @@ fun BrowserScreen(
             onDeleteBookmark = { app.browserDatabase.deleteBookmark(it) },
             onDeleteHistoryItem = { app.browserDatabase.deleteHistoryItem(it) },
             onClearHistory = { app.browserDatabase.clearHistory() },
+            onImportHistory = onImportHistory,
+            onExportHistoryJson = onExportHistoryJson,
+            onExportHistoryCsv = onExportHistoryCsv,
             onDismiss = { showLibrary = false }
         )
     }
@@ -1030,6 +1036,9 @@ fun BrowserScreen(
             onOpenDnsSettings = { showDnsSettings = true },
             onOpenShields = { showShieldsSheet = true },
             onOpenOnboarding = { showOnboardingReplay = true },
+            onImportHistory = onImportHistory,
+            onExportHistoryJson = onExportHistoryJson,
+            onExportHistoryCsv = onExportHistoryCsv,
             onOpenUrl = { url -> app.tabManager.loadInTab(activeTab.id, url) },
             onClearBrowsingData = {
                 app.browserDatabase.clearHistory()

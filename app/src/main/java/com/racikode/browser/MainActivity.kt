@@ -10,6 +10,7 @@ import android.os.Bundle
 import android.view.View
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
@@ -25,14 +26,25 @@ import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import com.racikode.browser.data.BrowserHistoryPortability
 import com.racikode.browser.download.DownloadForegroundService
 import com.racikode.browser.ui.BrowserScreen
 import com.racikode.browser.ui.theme.BrowserThemes
 import com.racikode.browser.ui.theme.RacikodeTheme
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 class MainActivity : ComponentActivity() {
 
     private lateinit var app: RacikodeApp
+    private val activityScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     private var filePathCallback: ValueCallback<Array<Uri>>? = null
     private var fullscreenView by mutableStateOf<View?>(null)
@@ -63,9 +75,41 @@ class MainActivity : ComponentActivity() {
             optionalCallback?.invoke()
         }
 
+    private val importHistoryLauncher =
+        registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+            if (uri == null) return@registerForActivityResult
+            activityScope.launch {
+                val msg = withContext(Dispatchers.IO) {
+                    runCatching {
+                        val parsed = BrowserHistoryPortability.importFromUri(applicationContext, uri)
+                        if (parsed.entries.isEmpty()) {
+                            "Tidak ditemukan riwayat yang valid pada file ini"
+                        } else {
+                            val imported = app.browserDatabase.importHistoryEntries(parsed.entries)
+                            "Berhasil impor $imported riwayat (${parsed.detectedSource})"
+                        }
+                    }.getOrElse { err ->
+                        "Gagal impor riwayat: ${err.message ?: "format tidak didukung"}"
+                    }
+                }
+                Toast.makeText(this@MainActivity, msg, Toast.LENGTH_LONG).show()
+            }
+        }
+
+    private val exportHistoryJsonLauncher =
+        registerForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+            if (uri == null) return@registerForActivityResult
+            exportHistoryToUri(uri, asCsv = false)
+        }
+
+    private val exportHistoryCsvLauncher =
+        registerForActivityResult(ActivityResultContracts.CreateDocument("text/csv")) { uri ->
+            if (uri == null) return@registerForActivityResult
+            exportHistoryToUri(uri, asCsv = true)
+        }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
         app = application as RacikodeApp
 
         app.tabManager.fileChooserLauncher = { cb, params ->
@@ -120,6 +164,17 @@ class MainActivity : ComponentActivity() {
                     },
                     onRequestDownloadPermissions = { onReady ->
                         requestDownloadPermissionsOnDemand(onReady)
+                    },
+                    onImportHistory = {
+                        importHistoryLauncher.launch(arrayOf("*/*"))
+                    },
+                    onExportHistoryJson = {
+                        val stamp = SimpleDateFormat("yyyyMMdd", Locale.US).format(Date())
+                        exportHistoryJsonLauncher.launch("BrowserGuweh_History_$stamp.json")
+                    },
+                    onExportHistoryCsv = {
+                        val stamp = SimpleDateFormat("yyyyMMdd", Locale.US).format(Date())
+                        exportHistoryCsvLauncher.launch("BrowserGuweh_History_$stamp.csv")
                     }
                 )
             }
@@ -127,6 +182,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        activityScope.cancel()
         // Clear Activity callbacks from singleton TabManager to prevent Activity memory leaks
         app.tabManager.fileChooserLauncher = null
         app.tabManager.onShowFullscreenView = null
@@ -134,6 +190,29 @@ class MainActivity : ComponentActivity() {
         fullscreenCallback = null
         fullscreenView = null
         super.onDestroy()
+    }
+
+    private fun exportHistoryToUri(uri: Uri, asCsv: Boolean) {
+        activityScope.launch {
+            val msg = withContext(Dispatchers.IO) {
+                runCatching {
+                    val items = app.browserDatabase.getAllHistoryForExport()
+                    val payload = if (asCsv) {
+                        BrowserHistoryPortability.exportToCsv(items)
+                    } else {
+                        BrowserHistoryPortability.exportToJson(items)
+                    }
+                    contentResolver.openOutputStream(uri)?.use { out ->
+                        out.write(payload.toByteArray(Charsets.UTF_8))
+                    } ?: error("Tidak dapat menulis ke file tujuan")
+                    val fmt = if (asCsv) "CSV" else "JSON"
+                    "Berhasil ekspor ${items.size} riwayat ke $fmt"
+                }.getOrElse { err ->
+                    "Gagal ekspor riwayat: ${err.message ?: "error"}"
+                }
+            }
+            Toast.makeText(this@MainActivity, msg, Toast.LENGTH_LONG).show()
+        }
     }
 
     override fun onStart() {
@@ -181,7 +260,7 @@ class MainActivity : ComponentActivity() {
         fullscreenCallback?.onCustomViewHidden()
         fullscreenCallback = null
         fullscreenView = null
-        requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+        requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
         setImmersiveFullscreen(false)
     }
 

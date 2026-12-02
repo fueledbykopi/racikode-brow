@@ -66,7 +66,7 @@ enum class DnsProvider(
 
     companion object {
         fun fromId(id: String?): DnsProvider {
-            return entries.firstOrNull { it.id == id } ?: CLOUDFLARE
+            return entries.firstOrNull { it.id == id } ?: GOOGLE
         }
     }
 }

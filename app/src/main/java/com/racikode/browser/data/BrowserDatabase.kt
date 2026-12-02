@@ -364,6 +364,64 @@ class BrowserDatabase(context: Context) : SQLiteOpenHelper(context, "racikode_br
         }
     }
 
+    fun getAllHistoryForExport(): List<HistoryItem> {
+        synchronized(lock) {
+            return queryHistory(limit = 50_000)
+        }
+    }
+
+    fun importHistoryEntries(entries: List<ImportedHistoryEntry>): Int {
+        if (entries.isEmpty()) return 0
+        var importedCount = 0
+        synchronized(lock) {
+            val db = writableDatabase
+            db.beginTransaction()
+            try {
+                for (entry in entries) {
+                    val cleanUrl = entry.url.trim()
+                    if (!cleanUrl.startsWith("http://", ignoreCase = true) &&
+                        !cleanUrl.startsWith("https://", ignoreCase = true)
+                    ) {
+                        continue
+                    }
+                    var existingId: Long? = null
+                    var existingCount = 0
+                    var existingVisitedAt = 0L
+                    db.rawQuery(
+                        "SELECT id, visit_count, visited_at FROM history WHERE url = ? LIMIT 1",
+                        arrayOf(cleanUrl)
+                    ).use { c ->
+                        if (c.moveToFirst()) {
+                            existingId = c.getLong(0)
+                            existingCount = c.getInt(1)
+                            existingVisitedAt = c.getLong(2)
+                        }
+                    }
+                    val safeTitle = entry.title.trim().ifBlank { cleanUrl }
+                    val safeVisitedAt = if (entry.visitedAt > 0L) entry.visitedAt else System.currentTimeMillis()
+                    val safeCount = entry.visitCount.coerceAtLeast(1)
+                    val values = ContentValues().apply {
+                        put("title", safeTitle)
+                        put("url", cleanUrl)
+                        put("visited_at", maxOf(existingVisitedAt, safeVisitedAt))
+                        put("visit_count", if (existingId != null) existingCount + safeCount else safeCount)
+                    }
+                    if (existingId != null) {
+                        db.update("history", values, "id = ?", arrayOf(existingId.toString()))
+                    } else {
+                        db.insert("history", null, values)
+                    }
+                    importedCount++
+                }
+                db.setTransactionSuccessful()
+            } finally {
+                db.endTransaction()
+            }
+            _history.value = queryHistory(limit = 250)
+        }
+        return importedCount
+    }
+
     fun getSiteShields(domain: String, defaultPrefs: BrowserPreferences): SiteShieldSettings {
         val norm = domain.trim().lowercase().removePrefix("www.")
         if (norm.isEmpty()) {

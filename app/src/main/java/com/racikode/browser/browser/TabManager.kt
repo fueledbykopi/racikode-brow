@@ -766,58 +766,61 @@ class TabManager(
 
     fun onAppBackgrounded() {
         val prefs = preferences.state.value
-        if (!prefs.backgroundMediaPlayback) {
+        if (!prefs.backgroundMediaPlayback || !activeMediaPlaying) {
+            // When video is PAUSED (not actively playing) or background media is disabled,
+            // let WebViews suspend cleanly so Android releases MediaCodec/GPU surfaces properly
+            // (prevents YouTube "An error occurred" when resuming a paused video later!).
             webViews.values.forEach { it.onPause() }
             MediaPlaybackService.stop(context)
             return
         }
-        // Keep active YouTube / media playback alive with Foreground Service + full CPU/timer priority
-        val mediaTab = activeMediaTabId?.let { id -> _tabs.value.firstOrNull { it.id == id } }
-            ?: activeTab?.takeIf {
-                !it.isStartPage && (
-                    it.url.contains("youtube.com", ignoreCase = true) ||
-                        it.url.contains("youtu.be", ignoreCase = true) ||
-                        it.url.contains("spotify.com", ignoreCase = true) ||
-                        it.url.contains("soundcloud.com", ignoreCase = true)
-                    )
+        // Keep ONLY the actively playing media tab alive with Foreground Service + full CPU priority
+        val keepTabId = activeMediaTabId ?: activeTab?.id
+        val tab = keepTabId?.let { id -> _tabs.value.firstOrNull { it.id == id } } ?: activeTab
+        webViews.forEach { (id, wv) ->
+            if (id == keepTabId) {
+                wv.onResume()
+                wv.resumeTimers()
+            } else {
+                wv.onPause()
             }
-        if (activeMediaPlaying || mediaTab != null) {
-            val tab = mediaTab ?: activeTab
-            val keepTabId = tab?.id
-            // Pause all OTHER idle tabs so 100% of CPU & audio decoding goes to the playing media tab!
-            webViews.forEach { (id, wv) ->
-                if (id == keepTabId) {
-                    wv.onResume()
-                    wv.resumeTimers()
-                } else {
-                    wv.onPause()
-                }
-            }
-            val title = activeMediaTitle.ifBlank { tab?.title ?: "BrowserGuweh Media" }
-            val artist = activeMediaArtist.ifBlank { UrlUtils.formatDisplayHost(tab?.url) }
-            MediaPlaybackService.updatePlayback(
-                context = context,
-                title = title,
-                artist = artist,
-                isPlaying = true,
-                positionMs = activeMediaPositionMs,
-                durationMs = activeMediaDurationMs
-            )
-        } else {
-            webViews.values.forEach { it.onPause() }
         }
+        val title = activeMediaTitle.ifBlank { tab?.title ?: "BrowserGuweh Media" }
+        val artist = activeMediaArtist.ifBlank { UrlUtils.formatDisplayHost(tab?.url) }
+        MediaPlaybackService.updatePlayback(
+            context = context,
+            title = title,
+            artist = artist,
+            isPlaying = true,
+            positionMs = activeMediaPositionMs,
+            durationMs = activeMediaDurationMs
+        )
     }
 
     fun onAppForegrounded() {
         val activeId = _activeTabId.value
         webViews.forEach { (id, wv) ->
-            if (id == activeId || id == activeMediaTabId) {
+            if (id == activeId || (activeMediaPlaying && id == activeMediaTabId)) {
                 wv.onResume()
                 wv.resumeTimers()
             }
         }
         if (!activeMediaPlaying) {
             MediaPlaybackService.stop(context)
+        }
+        // If returning to a paused YouTube video whose stream expired or hit a decoder error in background,
+        // seamlessly recover playback at the exact saved timestamp.
+        val current = activeTab
+        if (current != null && !current.isStartPage &&
+            (current.url.contains("youtube.com", ignoreCase = true) ||
+                current.url.contains("youtu.be", ignoreCase = true))
+        ) {
+            val targetId = current.id
+            mainHandler.postDelayed({
+                if (_activeTabId.value == targetId) {
+                    webViews[targetId]?.evaluateJavascript(WebScripts.YOUTUBE_FOREGROUND_RECOVERY_JS, null)
+                }
+            }, 450L)
         }
     }
 
@@ -983,6 +986,7 @@ class TabManager(
             desktopMode = tab.isDesktopMode,
             prefs = preferences.state.value,
             preferencesProvider = { preferences.state.value },
+            isTabActivelyPlaying = { activeMediaPlaying && activeMediaTabId == tabId },
             downloadEngine = downloadEngine,
             webViewClient = client,
             webChromeClient = chrome,
