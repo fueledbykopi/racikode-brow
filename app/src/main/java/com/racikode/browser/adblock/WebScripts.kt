@@ -28,6 +28,7 @@ object WebScripts {
                 ${if (enableShields) YOUTUBE_JSON_PRUNER else ""}
                 ${if (enableShields && enableAntiFingerprint) ANTI_FINGERPRINT_SCRIPT else ""}
                 ${if (enableBackgroundMedia) BACKGROUND_MEDIA_SCRIPT else ""}
+                $VIDEO_SNIFFER_PASSIVE_SCRIPT
                 $BLOB_INTERCEPT_SCRIPT
               }
             })();
@@ -64,6 +65,7 @@ object WebScripts {
               ${if (enableBackgroundMedia) BACKGROUND_MEDIA_SCRIPT else ""}
               ${if (enableDnsPrefetch) DNS_PREFETCH_SCRIPT else ""}
               ${buildForceDarkScript(forceDarkWeb)}
+              $VIDEO_SNIFFER_PASSIVE_SCRIPT
               $BLOB_INTERCEPT_SCRIPT
             })();
         """.trimIndent()
@@ -749,6 +751,276 @@ object WebScripts {
             else setTimeout(runPrefetch, 900);
           }
         } catch (_) {}
+    """
+
+    const val VIDEO_SNIFFER_PASSIVE_SCRIPT = """
+        try {
+          if (!window.__bgVideoSnifferInstalled) {
+            window.__bgVideoSnifferInstalled = true;
+            const reported = new Set();
+            const vidUrlRe = /(\.mp4|\.m4v|\.webm|\.mkv|\.mov|\.m3u8|\.mpd|videoplayback|mime=video|mime%3dvideo|video\.twimg\.com|v\.redd\.it)/i;
+
+            const emitItems = (items, forceEmpty) => {
+              try {
+                if (!window.RacikodeVideoBridge) return;
+                if (!forceEmpty && (!items || items.length === 0)) return;
+                window.RacikodeVideoBridge.onVideosFound(
+                  location.href || '',
+                  document.title || '',
+                  JSON.stringify(items || [])
+                );
+              } catch (_) {}
+            };
+
+            const collectVideoElements = (forceRescan) => {
+              const found = [];
+              const pushItem = (item) => {
+                if (!item || !item.url) return;
+                const u = String(item.url).trim();
+                if (!u || u.startsWith('blob:') || u.startsWith('data:') || u.startsWith('javascript:')) return;
+                const key = u + '|' + (item.height || 0) + '|' + (item.durationSec || 0);
+                if (!forceRescan && reported.has(key)) return;
+                reported.add(key);
+                found.push(item);
+              };
+
+              const pageTitle = (document.title || '').trim();
+              const videos = document.querySelectorAll('video');
+              for (let i = 0; i < videos.length; i++) {
+                const v = videos[i];
+                const poster = v.poster || v.getAttribute('data-poster') || '';
+                const width = v.videoWidth || parseInt(v.getAttribute('width') || '0', 10) || 0;
+                const height = v.videoHeight || parseInt(v.getAttribute('height') || '0', 10) || 0;
+                const dur = (isFinite(v.duration) && v.duration > 0) ? Math.floor(v.duration) : 0;
+                const vTitle = v.getAttribute('title') || v.getAttribute('aria-label') || pageTitle;
+
+                const directUrls = [
+                  v.currentSrc,
+                  v.src,
+                  v.getAttribute('src'),
+                  v.getAttribute('data-src'),
+                  v.getAttribute('data-video-url'),
+                  v.getAttribute('data-mp4'),
+                  v.getAttribute('data-hls')
+                ];
+                for (let j = 0; j < directUrls.length; j++) {
+                  const u = directUrls[j];
+                  if (u && typeof u === 'string' && !u.startsWith('blob:')) {
+                    pushItem({
+                      url: u,
+                      title: vTitle,
+                      mimeType: '',
+                      width: width,
+                      height: height,
+                      durationSec: dur,
+                      poster: poster,
+                      quality: v.getAttribute('data-quality') || '',
+                      source: 'dom'
+                    });
+                  }
+                }
+
+                const sources = v.querySelectorAll('source');
+                for (let s = 0; s < sources.length; s++) {
+                  const srcEl = sources[s];
+                  const su = srcEl.src || srcEl.getAttribute('src') || srcEl.getAttribute('data-src') || '';
+                  if (su && !su.startsWith('blob:')) {
+                    const label = srcEl.getAttribute('label') || srcEl.getAttribute('res') || srcEl.getAttribute('size') || srcEl.getAttribute('data-quality') || '';
+                    pushItem({
+                      url: su,
+                      title: vTitle,
+                      mimeType: srcEl.type || srcEl.getAttribute('type') || '',
+                      width: width,
+                      height: height,
+                      durationSec: dur,
+                      poster: poster,
+                      quality: label,
+                      source: 'dom'
+                    });
+                  }
+                }
+              }
+
+              // OpenGraph & Twitter Card video meta tags
+              const metas = document.querySelectorAll('meta[property="og:video"], meta[property="og:video:url"], meta[property="og:video:secure_url"], meta[name="twitter:player:stream"]');
+              for (let m = 0; m < metas.length; m++) {
+                const content = metas[m].getAttribute('content') || '';
+                if (content && vidUrlRe.test(content)) {
+                  pushItem({
+                    url: content,
+                    title: pageTitle,
+                    mimeType: '',
+                    width: 0,
+                    height: 0,
+                    durationSec: 0,
+                    poster: '',
+                    quality: '',
+                    source: 'meta'
+                  });
+                }
+              }
+
+              // JSON-LD VideoObject structured data
+              const ldScripts = document.querySelectorAll('script[type="application/ld+json"]');
+              for (let k = 0; k < ldScripts.length; k++) {
+                try {
+                  const txt = ldScripts[k].textContent || '';
+                  if (!txt || !txt.includes('contentUrl')) continue;
+                  const parsed = JSON.parse(txt);
+                  const queue = Array.isArray(parsed) ? parsed.slice() : [parsed];
+                  while (queue.length > 0) {
+                    const node = queue.shift();
+                    if (!node || typeof node !== 'object') continue;
+                    if (Array.isArray(node['@graph'])) {
+                      for (let g = 0; g < node['@graph'].length; g++) queue.push(node['@graph'][g]);
+                    }
+                    if (typeof node.contentUrl === 'string' && node.contentUrl.startsWith('http')) {
+                      pushItem({
+                        url: node.contentUrl,
+                        title: (typeof node.name === 'string' && node.name) || pageTitle,
+                        mimeType: typeof node.encodingFormat === 'string' ? node.encodingFormat : '',
+                        width: parseInt(node.width || '0', 10) || 0,
+                        height: parseInt(node.height || '0', 10) || 0,
+                        durationSec: 0,
+                        poster: typeof node.thumbnailUrl === 'string' ? node.thumbnailUrl : (Array.isArray(node.thumbnailUrl) ? (node.thumbnailUrl[0] || '') : ''),
+                        quality: '',
+                        source: 'meta'
+                      });
+                    }
+                  }
+                } catch (_) {}
+              }
+
+              // Direct anchor links to downloadable video files
+              const anchors = document.querySelectorAll('a[href]');
+              for (let a = 0; a < anchors.length && a < 400; a++) {
+                const href = anchors[a].href || '';
+                if (href && /\.(mp4|m4v|webm|mkv|mov|m3u8)(\?|#|$)/i.test(href)) {
+                  const aTitle = (anchors[a].getAttribute('download') || anchors[a].innerText || '').trim();
+                  pushItem({
+                    url: href,
+                    title: aTitle.length > 2 ? aTitle : pageTitle,
+                    mimeType: '',
+                    width: 0,
+                    height: 0,
+                    durationSec: 0,
+                    poster: '',
+                    quality: '',
+                    source: 'link'
+                  });
+                }
+              }
+
+              // Performance Resource Timing captures video/HLS streams already fetched by players
+              if (forceRescan && window.performance && performance.getEntriesByType) {
+                const entries = performance.getEntriesByType('resource') || [];
+                for (let r = 0; r < entries.length; r++) {
+                  const name = entries[r] && entries[r].name ? String(entries[r].name) : '';
+                  if (name && vidUrlRe.test(name)) {
+                    pushItem({
+                      url: name,
+                      title: pageTitle,
+                      mimeType: '',
+                      width: 0,
+                      height: 0,
+                      durationSec: 0,
+                      poster: '',
+                      quality: '',
+                      source: 'network'
+                    });
+                  }
+                }
+              }
+
+              return found;
+            };
+
+            window.__bgRunVideoDeepScan = (forceRescan) => {
+              const items = collectVideoElements(!!forceRescan);
+              emitItems(items, !!forceRescan);
+              return items.length;
+            };
+
+            // Passive hooks on fetch & XHR to catch JS players loading .m3u8 / .mp4 / .mpd
+            const sniffNetUrl = (u) => {
+              try {
+                if (typeof u !== 'string' || !u || !vidUrlRe.test(u)) return;
+                const abs = new URL(u, location.href).href;
+                if (reported.has(abs + '|0|0')) return;
+                reported.add(abs + '|0|0');
+                emitItems([{
+                  url: abs,
+                  title: (document.title || '').trim(),
+                  mimeType: '',
+                  width: 0,
+                  height: 0,
+                  durationSec: 0,
+                  poster: '',
+                  quality: '',
+                  source: 'network'
+                }], false);
+              } catch (_) {}
+            };
+
+            const prevFetch = window.fetch;
+            if (prevFetch) {
+              window.fetch = function() {
+                try {
+                  const arg0 = arguments[0];
+                  const u = typeof arg0 === 'string' ? arg0 : (arg0 && arg0.url) || '';
+                  sniffNetUrl(u);
+                } catch (_) {}
+                return prevFetch.apply(this, arguments);
+              };
+            }
+
+            const prevXhrOpen = XMLHttpRequest.prototype.open;
+            if (prevXhrOpen) {
+              XMLHttpRequest.prototype.open = function(method, url) {
+                try {
+                  if (typeof url === 'string') sniffNetUrl(url);
+                } catch (_) {}
+                return prevXhrOpen.apply(this, arguments);
+              };
+            }
+
+            // Capture video metadata as soon as any player loads or starts playing
+            const onMediaEvt = (e) => {
+              if (e && e.target && e.target.tagName === 'VIDEO') {
+                setTimeout(() => window.__bgRunVideoDeepScan(false), 180);
+              }
+            };
+            document.addEventListener('loadedmetadata', onMediaEvt, true);
+            document.addEventListener('play', onMediaEvt, true);
+            document.addEventListener('loadstart', onMediaEvt, true);
+
+            const scheduleScan = () => {
+              setTimeout(() => window.__bgRunVideoDeepScan(false), 600);
+              setTimeout(() => window.__bgRunVideoDeepScan(false), 2200);
+            };
+            if (document.readyState === 'loading') {
+              document.addEventListener('DOMContentLoaded', scheduleScan, { once: true });
+            } else {
+              scheduleScan();
+            }
+          }
+        } catch (_) {}
+    """
+
+    const val VIDEO_DEEP_SCAN_JS = """
+        (function() {
+          try {
+            if (typeof window.__bgRunVideoDeepScan === 'function') {
+              return window.__bgRunVideoDeepScan(true);
+            }
+          } catch (_) {}
+          try {
+            if (window.RacikodeVideoBridge) {
+              window.RacikodeVideoBridge.onVideosFound(location.href || '', document.title || '', '[]');
+            }
+          } catch (_) {}
+          return 0;
+        })();
     """
 
     const val BLOB_INTERCEPT_SCRIPT = """

@@ -8,6 +8,7 @@ import com.racikode.browser.data.BrowserDatabase
 import com.racikode.browser.data.PreferencesManager
 import com.racikode.browser.download.AdvancedDownloadEngine
 import com.racikode.browser.network.DnsOverHttpsResolver
+import com.racikode.browser.video.VideoSnifferEngine
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -35,6 +36,9 @@ class RacikodeApp : Application() {
     lateinit var downloadEngine: AdvancedDownloadEngine
         private set
 
+    lateinit var videoSnifferEngine: VideoSnifferEngine
+        private set
+
     lateinit var tabManager: TabManager
         private set
 
@@ -57,13 +61,15 @@ class RacikodeApp : Application() {
 
         filterListUpdater = FilterListUpdater(this, adBlockEngine, dnsResolver)
         downloadEngine = AdvancedDownloadEngine(this, preferencesManager, dnsResolver)
+        videoSnifferEngine = VideoSnifferEngine(dnsResolver)
         tabManager = TabManager(
             context = this,
             preferences = preferencesManager,
             database = browserDatabase,
             adBlockEngine = adBlockEngine,
             downloadEngine = downloadEngine,
-            dnsResolver = dnsResolver
+            dnsResolver = dnsResolver,
+            videoSnifferEngine = videoSnifferEngine
         )
 
         // Automatically sync EasyList, EasyPrivacy, uBlock, AdGuard Mobile, Peter Lowe & ABPindo in background

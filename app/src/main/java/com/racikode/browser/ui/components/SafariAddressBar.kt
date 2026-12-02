@@ -50,6 +50,7 @@ import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.MenuBook
 import androidx.compose.material.icons.rounded.MoreHoriz
+import androidx.compose.material.icons.rounded.OndemandVideo
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.PhoneAndroid
 import androidx.compose.material.icons.rounded.Public
@@ -115,11 +116,13 @@ fun SafariAddressBar(
     forceDarkWeb: Boolean,
     activeDownloadCount: Int,
     activeDownloadProgress: Float,
+    detectedVideoCount: Int = 0,
     isCollapsed: Boolean,
     swipeTabsEnabled: Boolean,
     onExpandBar: () -> Unit,
     onAddressTap: () -> Unit,
     onPageMenuTap: () -> Unit,
+    onVideoGrabberTap: () -> Unit = {},
     onShieldsTap: () -> Unit,
     onReloadOrStopTap: () -> Unit,
     onBackTap: () -> Unit,
@@ -154,6 +157,7 @@ fun SafariAddressBar(
             ToolbarAction.PRIVATE_SWITCH -> onTogglePrivateTap()
             ToolbarAction.BOOKMARKS -> onLibraryTap()
             ToolbarAction.DOWNLOADS -> onDownloadsTap()
+            ToolbarAction.VIDEO_GRABBER -> onVideoGrabberTap()
             ToolbarAction.SHIELDS -> onShieldsTap()
             ToolbarAction.EYE_CARE -> onEyeCareTap()
             ToolbarAction.DARK_MODE -> onToggleDarkWebTap()
@@ -176,6 +180,7 @@ fun SafariAddressBar(
             forceDarkWeb = forceDarkWeb,
             activeDownloadCount = activeDownloadCount,
             activeDownloadProgress = activeDownloadProgress,
+            detectedVideoCount = detectedVideoCount,
             isCollapsed = isCollapsed,
             swipeTabsEnabled = swipeTabsEnabled,
             pillTextColor = pillTextColor,
@@ -183,6 +188,7 @@ fun SafariAddressBar(
             onExpandBar = onExpandBar,
             onAddressTap = onAddressTap,
             onPageMenuTap = onPageMenuTap,
+            onVideoGrabberTap = onVideoGrabberTap,
             onReloadOrStopTap = onReloadOrStopTap,
             onActionTap = dispatchAction,
             onNewTabQuick = onNewTabQuick,
@@ -202,6 +208,7 @@ fun SafariAddressBar(
             forceDarkWeb = forceDarkWeb,
             activeDownloadCount = activeDownloadCount,
             activeDownloadProgress = activeDownloadProgress,
+            detectedVideoCount = detectedVideoCount,
             isCollapsed = isCollapsed,
             swipeTabsEnabled = swipeTabsEnabled,
             pillTextColor = pillTextColor,
@@ -209,6 +216,7 @@ fun SafariAddressBar(
             onExpandBar = onExpandBar,
             onAddressTap = onAddressTap,
             onPageMenuTap = onPageMenuTap,
+            onVideoGrabberTap = onVideoGrabberTap,
             onReloadOrStopTap = onReloadOrStopTap,
             onActionTap = dispatchAction,
             onNewTabQuick = onNewTabQuick,
@@ -245,6 +253,7 @@ fun SafariAddressBar(
                         forceDarkWeb = forceDarkWeb,
                         activeDownloadCount = activeDownloadCount,
                         activeDownloadProgress = activeDownloadProgress,
+                        detectedVideoCount = detectedVideoCount,
                         mutedColor = pillMutedColor,
                         onActionTap = dispatchAction,
                         onNewTabQuick = onNewTabQuick
@@ -260,10 +269,12 @@ fun SafariTopAddressPill(
     tab: BrowserTab,
     activeGroup: TabGroup,
     tabBlockedCount: Int,
+    detectedVideoCount: Int = 0,
     shieldsEnabled: Boolean,
     swipeTabsEnabled: Boolean,
     onAddressTap: () -> Unit,
     onPageMenuTap: () -> Unit,
+    onVideoGrabberTap: () -> Unit = {},
     onReloadOrStopTap: () -> Unit,
     onTabsTap: () -> Unit,
     onSwipeTabDelta: (Int) -> Unit,
@@ -283,6 +294,7 @@ fun SafariTopAddressPill(
             tab = tab,
             activeGroup = activeGroup,
             tabBlockedCount = tabBlockedCount,
+            detectedVideoCount = detectedVideoCount,
             shieldsEnabled = shieldsEnabled,
             isCollapsed = false,
             swipeTabsEnabled = swipeTabsEnabled,
@@ -291,6 +303,7 @@ fun SafariTopAddressPill(
             onExpandBar = {},
             onAddressTap = onAddressTap,
             onPageMenuTap = onPageMenuTap,
+            onVideoGrabberTap = onVideoGrabberTap,
             onReloadOrStopTap = onReloadOrStopTap,
             onSwipeUpTabs = onTabsTap,
             onSwipeTabDelta = onSwipeTabDelta,
@@ -315,6 +328,7 @@ private fun CompactIos26FloatingBar(
     forceDarkWeb: Boolean,
     activeDownloadCount: Int,
     activeDownloadProgress: Float,
+    detectedVideoCount: Int,
     isCollapsed: Boolean,
     swipeTabsEnabled: Boolean,
     pillTextColor: Color,
@@ -322,6 +336,7 @@ private fun CompactIos26FloatingBar(
     onExpandBar: () -> Unit,
     onAddressTap: () -> Unit,
     onPageMenuTap: () -> Unit,
+    onVideoGrabberTap: () -> Unit,
     onReloadOrStopTap: () -> Unit,
     onActionTap: (ToolbarAction) -> Unit,
     onNewTabQuick: () -> Unit,
@@ -381,6 +396,7 @@ private fun CompactIos26FloatingBar(
                     forceDarkWeb = forceDarkWeb,
                     activeDownloadCount = activeDownloadCount,
                     activeDownloadProgress = activeDownloadProgress,
+                    detectedVideoCount = detectedVideoCount,
                     pillTextColor = pillTextColor,
                     pillMutedColor = pillMutedColor,
                     onClick = { onActionTap(leftAction) },
@@ -398,6 +414,7 @@ private fun CompactIos26FloatingBar(
                 tab = tab,
                 activeGroup = activeGroup,
                 tabBlockedCount = tabBlockedCount,
+                detectedVideoCount = detectedVideoCount,
                 shieldsEnabled = shieldsEnabled,
                 isCollapsed = isCollapsed,
                 swipeTabsEnabled = swipeTabsEnabled,
@@ -406,6 +423,7 @@ private fun CompactIos26FloatingBar(
                 onExpandBar = onExpandBar,
                 onAddressTap = onAddressTap,
                 onPageMenuTap = onPageMenuTap,
+                onVideoGrabberTap = onVideoGrabberTap,
                 onReloadOrStopTap = onReloadOrStopTap,
                 onSwipeUpTabs = onTabsTap,
                 onSwipeTabDelta = onSwipeTabDelta,
@@ -431,6 +449,7 @@ private fun CompactIos26FloatingBar(
                         forceDarkWeb = forceDarkWeb,
                         activeDownloadCount = activeDownloadCount,
                         activeDownloadProgress = activeDownloadProgress,
+                        detectedVideoCount = detectedVideoCount,
                         pillTextColor = pillTextColor,
                         pillMutedColor = pillMutedColor,
                         onClick = { onActionTap(action) },
@@ -460,6 +479,7 @@ private fun CompactToolbarOrb(
     forceDarkWeb: Boolean,
     activeDownloadCount: Int,
     activeDownloadProgress: Float,
+    detectedVideoCount: Int = 0,
     pillTextColor: Color,
     pillMutedColor: Color,
     onClick: () -> Unit,
@@ -508,6 +528,21 @@ private fun CompactToolbarOrb(
                         )
                     }
                     SafariActionGlyph(action = action, tab = tab, tint = iconTint, size = 20.dp)
+                }
+            }
+            ToolbarAction.VIDEO_GRABBER -> {
+                Box(contentAlignment = Alignment.Center) {
+                    SafariActionGlyph(action = action, tab = tab, tint = iconTint, size = 20.dp)
+                    if (detectedVideoCount > 0) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .padding(top = 6.dp, end = 6.dp)
+                                .size(6.dp)
+                                .clip(CircleShape)
+                                .background(theme.primaryAccent)
+                        )
+                    }
                 }
             }
             ToolbarAction.SHIELDS -> {
@@ -585,6 +620,7 @@ private fun BottomClassicSafariBar(
     forceDarkWeb: Boolean,
     activeDownloadCount: Int,
     activeDownloadProgress: Float,
+    detectedVideoCount: Int,
     isCollapsed: Boolean,
     swipeTabsEnabled: Boolean,
     pillTextColor: Color,
@@ -592,6 +628,7 @@ private fun BottomClassicSafariBar(
     onExpandBar: () -> Unit,
     onAddressTap: () -> Unit,
     onPageMenuTap: () -> Unit,
+    onVideoGrabberTap: () -> Unit,
     onReloadOrStopTap: () -> Unit,
     onActionTap: (ToolbarAction) -> Unit,
     onNewTabQuick: () -> Unit,
@@ -630,6 +667,7 @@ private fun BottomClassicSafariBar(
                 tab = tab,
                 activeGroup = activeGroup,
                 tabBlockedCount = tabBlockedCount,
+                detectedVideoCount = detectedVideoCount,
                 shieldsEnabled = shieldsEnabled,
                 isCollapsed = isCollapsed,
                 swipeTabsEnabled = swipeTabsEnabled,
@@ -638,6 +676,7 @@ private fun BottomClassicSafariBar(
                 onExpandBar = onExpandBar,
                 onAddressTap = onAddressTap,
                 onPageMenuTap = onPageMenuTap,
+                onVideoGrabberTap = onVideoGrabberTap,
                 onReloadOrStopTap = onReloadOrStopTap,
                 onSwipeUpTabs = onTabsTap,
                 onSwipeTabDelta = onSwipeTabDelta,
@@ -656,6 +695,7 @@ private fun BottomClassicSafariBar(
                     forceDarkWeb = forceDarkWeb,
                     activeDownloadCount = activeDownloadCount,
                     activeDownloadProgress = activeDownloadProgress,
+                    detectedVideoCount = detectedVideoCount,
                     mutedColor = pillMutedColor,
                     onActionTap = onActionTap,
                     onNewTabQuick = onNewTabQuick,
@@ -679,6 +719,7 @@ private fun SafariCustomizableIconRow(
     forceDarkWeb: Boolean,
     activeDownloadCount: Int,
     activeDownloadProgress: Float,
+    detectedVideoCount: Int = 0,
     mutedColor: Color,
     onActionTap: (ToolbarAction) -> Unit,
     onNewTabQuick: () -> Unit,
@@ -763,6 +804,15 @@ private fun SafariCustomizableIconRow(
                                     .background(theme.shieldGreen)
                             )
                         }
+                        if (action == ToolbarAction.VIDEO_GRABBER && detectedVideoCount > 0) {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .size(6.dp)
+                                    .clip(CircleShape)
+                                    .background(theme.primaryAccent)
+                            )
+                        }
                     }
                 }
             }
@@ -775,6 +825,7 @@ private fun isToolbarActionEnabled(action: ToolbarAction, tab: BrowserTab): Bool
     ToolbarAction.FORWARD -> tab.canGoForward
     ToolbarAction.READER -> !tab.isStartPage
     ToolbarAction.RELOAD -> !tab.isStartPage
+    ToolbarAction.VIDEO_GRABBER -> !tab.isStartPage
     else -> true
 }
 
@@ -805,6 +856,7 @@ private fun InteractiveSafariAddressPill(
     tab: BrowserTab,
     activeGroup: TabGroup,
     tabBlockedCount: Int,
+    detectedVideoCount: Int = 0,
     shieldsEnabled: Boolean,
     isCollapsed: Boolean,
     swipeTabsEnabled: Boolean,
@@ -813,6 +865,7 @@ private fun InteractiveSafariAddressPill(
     onExpandBar: () -> Unit,
     onAddressTap: () -> Unit,
     onPageMenuTap: () -> Unit,
+    onVideoGrabberTap: () -> Unit = {},
     onReloadOrStopTap: () -> Unit,
     onSwipeUpTabs: () -> Unit,
     onSwipeTabDelta: (Int) -> Unit,
@@ -982,6 +1035,35 @@ private fun InteractiveSafariAddressPill(
 
                 if (!isCollapsed) {
                     if (!tab.isStartPage) {
+                        if (detectedVideoCount > 0) {
+                            Surface(
+                                shape = RoundedCornerShape(50),
+                                color = theme.primaryAccent.copy(alpha = 0.18f),
+                                modifier = Modifier
+                                    .padding(end = 4.dp)
+                                    .clip(RoundedCornerShape(50))
+                                    .clickable { onVideoGrabberTap() }
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.OndemandVideo,
+                                        contentDescription = "Videos detected",
+                                        tint = theme.primaryAccent,
+                                        modifier = Modifier.size(13.dp)
+                                    )
+                                    Text(
+                                        text = "$detectedVideoCount",
+                                        color = theme.primaryAccent,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                            }
+                        }
                         Box(
                             modifier = Modifier
                                 .size(32.dp)
@@ -1033,6 +1115,7 @@ fun SafariEllipsisMenu(
     tabCount: Int,
     tabBlockedCount: Int,
     activeDownloadCount: Int,
+    detectedVideoCount: Int = 0,
     isBookmarked: Boolean,
     eyeCareEnabled: Boolean,
     themeName: String,
@@ -1048,6 +1131,7 @@ fun SafariEllipsisMenu(
     onCustomizeToolbar: () -> Unit,
     onLibrary: () -> Unit,
     onDownloads: () -> Unit,
+    onVideoGrabber: () -> Unit = {},
     onToggleReader: () -> Unit,
     onToggleDesktop: () -> Unit,
     onFindInPage: () -> Unit,
@@ -1164,6 +1248,13 @@ fun SafariEllipsisMenu(
 
                 if (!tab.isStartPage) {
                     HorizontalDivider(color = theme.glassBorder.copy(alpha = 0.55f), thickness = 0.5.dp)
+                    PopoverMenuRow(
+                        icon = Icons.Rounded.OndemandVideo,
+                        title = "Video Grabber",
+                        trailing = if (detectedVideoCount > 0) "$detectedVideoCount video" else "Scan",
+                        accentTrailing = detectedVideoCount > 0,
+                        onClick = { onDismiss(); onVideoGrabber() }
+                    )
                     PopoverMenuRow(
                         icon = Icons.Rounded.MenuBook,
                         title = if (tab.isReaderMode) "Exit Reader" else "Show Reader",

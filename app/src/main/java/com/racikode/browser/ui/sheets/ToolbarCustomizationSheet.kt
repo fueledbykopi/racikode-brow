@@ -33,6 +33,7 @@ import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.IosShare
 import androidx.compose.material.icons.rounded.MenuBook
 import androidx.compose.material.icons.rounded.MoreHoriz
+import androidx.compose.material.icons.rounded.OndemandVideo
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Settings
@@ -68,6 +69,7 @@ fun toolbarActionIcon(action: ToolbarAction): ImageVector = when (action) {
     ToolbarAction.PRIVATE_SWITCH -> Icons.Rounded.VisibilityOff
     ToolbarAction.BOOKMARKS -> Icons.Rounded.Bookmarks
     ToolbarAction.DOWNLOADS -> Icons.Rounded.DownloadForOffline
+    ToolbarAction.VIDEO_GRABBER -> Icons.Rounded.OndemandVideo
     ToolbarAction.SHIELDS -> Icons.Rounded.VerifiedUser
     ToolbarAction.EYE_CARE -> Icons.Rounded.Bedtime
     ToolbarAction.DARK_MODE -> Icons.Rounded.Contrast

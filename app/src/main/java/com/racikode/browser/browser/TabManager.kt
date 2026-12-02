@@ -18,6 +18,8 @@ import com.racikode.browser.data.PreferencesManager
 import com.racikode.browser.download.AdvancedDownloadEngine
 import com.racikode.browser.download.PendingDownloadRequest
 import com.racikode.browser.network.DnsOverHttpsResolver
+import com.racikode.browser.video.DetectedVideo
+import com.racikode.browser.video.VideoSnifferEngine
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -31,7 +33,8 @@ class TabManager(
     private val database: BrowserDatabase,
     private val adBlockEngine: AdBlockEngine,
     private val downloadEngine: AdvancedDownloadEngine,
-    private val dnsResolver: DnsOverHttpsResolver
+    private val dnsResolver: DnsOverHttpsResolver,
+    private val videoSnifferEngine: VideoSnifferEngine
 ) {
     private val webViews = ConcurrentHashMap<String, WebView>()
     private val webClients = ConcurrentHashMap<String, RacikodeWebViewClient>()
@@ -482,6 +485,7 @@ class TabManager(
     fun showStartPageForActive() {
         val tab = activeTab ?: return
         _isBarCollapsed.value = false
+        videoSnifferEngine.clearTab(tab.id)
         updateTab(tab.id) {
             it.copy(
                 isStartPage = true,
@@ -535,7 +539,44 @@ class TabManager(
         updateTab(tab.id) { it.copy(isDesktopMode = next) }
         webViews[tab.id]?.let { wv ->
             WebViewFactory.configureSettings(wv, next, preferences.state.value, tab.isPrivate)
+            webClients[tab.id]?.currentUserAgent = wv.settings.userAgentString
             if (!tab.isStartPage) wv.reload()
+        }
+    }
+
+    fun scanActiveTabForVideos() {
+        val tab = activeTab ?: return
+        if (tab.isStartPage || tab.url.isBlank()) return
+        val wv = webViews[tab.id] ?: return
+        videoSnifferEngine.markTabScanning(tab.id, true)
+        videoSnifferEngine.probeTabVideos(tab.id)
+        mainHandler.post {
+            wv.evaluateJavascript(WebScripts.VIDEO_DEEP_SCAN_JS, null)
+        }
+    }
+
+    fun downloadDetectedVideo(video: DetectedVideo, confirmFirst: Boolean = false) {
+        val ua = video.userAgent.ifBlank {
+            webClients[video.tabId]?.currentUserAgent ?: WebViewFactory.MOBILE_USER_AGENT
+        }
+        val referer = video.referer.ifBlank { video.pageUrl }
+        if (confirmFirst) {
+            _pendingDownload.value = PendingDownloadRequest(
+                url = video.url,
+                suggestedFileName = video.fileName,
+                mimeType = video.mimeType,
+                contentLength = video.sizeBytes,
+                userAgent = ua,
+                referer = referer
+            )
+        } else {
+            downloadEngine.enqueueDownload(
+                url = video.url,
+                suggestedFileName = video.fileName,
+                mimeType = video.mimeType,
+                userAgent = ua,
+                referer = referer
+            )
         }
     }
 
@@ -757,6 +798,7 @@ class TabManager(
             adBlockEngine = adBlockEngine,
             database = database,
             dnsResolver = dnsResolver,
+            videoSnifferEngine = videoSnifferEngine,
             preferencesProvider = { preferences.state.value },
             isPrivate = tab.isPrivate,
             onPageStartedCallback = { url ->
@@ -806,6 +848,7 @@ class TabManager(
                 }
             },
             onTitleChangedCallback = { title ->
+                client.currentPageTitle = title
                 updateTab(tabId) { it.copy(title = title) }
             },
             onFaviconChangedCallback = { icon ->
@@ -843,6 +886,15 @@ class TabManager(
             webChromeClient = chrome,
             onMediaStateChanged = { id, playing, title, artist, posMs, durMs ->
                 onMediaStateReported(id, playing, title, artist, posMs, durMs)
+            },
+            onVideosDiscovered = { id, pageUrl, pageTitle, jsonPayload, ua ->
+                videoSnifferEngine.onDomVideosDiscovered(
+                    tabId = id,
+                    pageUrl = pageUrl.ifBlank { client.currentPageUrl },
+                    pageTitle = pageTitle.ifBlank { client.currentPageTitle },
+                    jsonPayload = jsonPayload,
+                    userAgent = ua
+                )
             },
             onPendingDownload = { req ->
                 if (preferences.state.value.askBeforeDownload) {
@@ -938,6 +990,7 @@ class TabManager(
     }
 
     private fun destroyWebView(tabId: String) {
+        videoSnifferEngine.clearTab(tabId)
         if (activeMediaTabId == tabId) {
             activeMediaTabId = null
             activeMediaPlaying = false

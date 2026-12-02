@@ -1,0 +1,438 @@
+package com.racikode.browser.video
+
+import java.net.URI
+import java.net.URLDecoder
+import java.util.Locale
+
+/**
+ * Pure Kotlin analyzer for sniffing, classifying, deduplicating, parsing HLS playlists,
+ * and ranking downloadable video content found on webpages.
+ */
+object VideoUrlAnalyzer {
+
+    private val NON_VIDEO_EXTENSIONS = setOf(
+        ".js", ".mjs", ".css", ".html", ".htm", ".php", ".asp", ".aspx",
+        ".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".ico", ".bmp", ".avif",
+        ".woff", ".woff2", ".ttf", ".otf", ".eot",
+        ".vtt", ".srt", ".ass", ".ttml", ".xml", ".txt", ".pdf", ".zip", ".wasm"
+    )
+
+    private val DIRECT_VIDEO_EXTENSIONS = setOf(
+        ".mp4", ".m4v", ".webm", ".mkv", ".mov", ".avi", ".flv", ".3gp", ".ogv"
+    )
+
+    private val SEGMENT_CHUNK_REGEX = Regex(
+        """(^|[/_\-.])(seg|segment|chunk|frag|fragment|part|media|hls)[-_]?\d{1,6}(\.(ts|m4s|m4v|mp4|aac|cmfv|cmfa))?$""",
+        RegexOption.IGNORE_CASE
+    )
+
+    private val NUMBERED_TS_REGEX = Regex("""\d{2,}\.ts$""", RegexOption.IGNORE_CASE)
+
+    private val QUALITY_REGEX = Regex("""(?:^|[_\-./=?&])(2160|1440|1080|720|540|480|360|240|144)p?(?:$|[_\-./&])""", RegexOption.IGNORE_CASE)
+    private val RESOLUTION_REGEX = Regex("""(\d{3,4})x(\d{3,4})""", RegexOption.IGNORE_CASE)
+
+    private val EPHEMERAL_QUERY_KEYS = setOf(
+        "range", "rn", "rbuf", "cver", "cpn", "sq", "ump", "srfvp", "_", "cb", "t", "nocache"
+    )
+
+    private val VIDEO_PATH_HINT_REGEX = Regex(
+        """(/videoplayback|/v\.redd\.it/|video\.twimg\.com|/mp4/|/hls/|/dash/|/manifest|master\.m3u8|index\.m3u8|playlist\.m3u8|manifest\.mpd)""",
+        RegexOption.IGNORE_CASE
+    )
+
+    fun isCandidateVideoRequest(
+        url: String,
+        acceptHeader: String? = null,
+        mimeHint: String? = null
+    ): Boolean {
+        val trimmed = url.trim()
+        val lower = trimmed.lowercase(Locale.US)
+        if (!lower.startsWith("http://") && !lower.startsWith("https://")) return false
+        if (lower.startsWith("blob:") || lower.startsWith("data:")) return false
+
+        val cleanPath = lower.substringBefore('?').substringBefore('#')
+        val lastSegment = cleanPath.substringAfterLast('/', "")
+
+        // Reject known non-video static assets (unless MIME explicitly declares video)
+        val normalizedMime = mimeHint?.lowercase(Locale.US)?.substringBefore(';')?.trim().orEmpty()
+        val explicitVideoMime = normalizedMime.startsWith("video/") ||
+            normalizedMime == "application/vnd.apple.mpegurl" ||
+            normalizedMime == "application/x-mpegurl" ||
+            normalizedMime == "application/dash+xml"
+
+        if (!explicitVideoMime && NON_VIDEO_EXTENSIONS.any { cleanPath.endsWith(it) }) {
+            return false
+        }
+
+        // Ignore tiny HLS/DASH media segments so users see the stream/video instead of 300 chunks
+        if (cleanPath.endsWith(".m4s") || cleanPath.endsWith(".cmfv") || cleanPath.endsWith(".cmfa")) {
+            return false
+        }
+        if (cleanPath.endsWith(".ts") && (SEGMENT_CHUNK_REGEX.containsMatchIn(lastSegment) || NUMBERED_TS_REGEX.containsMatchIn(lastSegment))) {
+            return false
+        }
+        if (lastSegment.startsWith("init", ignoreCase = true) && (cleanPath.endsWith(".mp4") || cleanPath.endsWith(".m4s"))) {
+            return false
+        }
+        // Ignore audio-only googlevideo / DASH audio tracks when URL explicitly states mime=audio
+        if (lower.contains("mime=audio") || lower.contains("mime%3daudio")) {
+            return false
+        }
+
+        // 1. Explicit video MIME type
+        if (explicitVideoMime) return true
+
+        // 2. Direct video file or adaptive playlist extensions
+        if (cleanPath.endsWith(".m3u8") || cleanPath.endsWith(".mpd")) return true
+        if (DIRECT_VIDEO_EXTENSIONS.any { cleanPath.endsWith(it) }) return true
+
+        // 3. Query params declaring video MIME or video format
+        val query = lower.substringAfter('?', "")
+        if (query.isNotEmpty()) {
+            if (query.contains("mime=video") ||
+                query.contains("mime%3dvideo") ||
+                query.contains("type=video") ||
+                query.contains("format=mp4") ||
+                query.contains("format=m3u8") ||
+                query.contains(".m3u8") ||
+                query.contains(".mp4")
+            ) {
+                return true
+            }
+        }
+
+        // 4. Known video CDN / playback path patterns
+        if (VIDEO_PATH_HINT_REGEX.containsMatchIn(lower)) {
+            if (!lower.contains("thumb") && !lower.contains("poster") && !lower.contains("preview.jpg")) {
+                return true
+            }
+        }
+
+        // 5. Accept header explicitly requesting video
+        val accept = acceptHeader?.lowercase(Locale.US).orEmpty()
+        if (accept.startsWith("video/") && !accept.contains("image/")) {
+            return true
+        }
+
+        return false
+    }
+
+    fun inferFormat(url: String, mimeType: String? = null): VideoFormat {
+        val lowerUrl = url.lowercase(Locale.US)
+        val cleanPath = lowerUrl.substringBefore('?').substringBefore('#')
+        val mime = mimeType?.lowercase(Locale.US)?.substringBefore(';')?.trim().orEmpty()
+
+        return when {
+            cleanPath.endsWith(".m3u8") || lowerUrl.contains(".m3u8") ||
+                mime == "application/vnd.apple.mpegurl" || mime == "application/x-mpegurl" ||
+                mime == "audio/mpegurl" -> VideoFormat.HLS
+            cleanPath.endsWith(".mpd") || lowerUrl.contains(".mpd") ||
+                mime == "application/dash+xml" -> VideoFormat.DASH
+            cleanPath.endsWith(".mp4") || cleanPath.endsWith(".m4v") ||
+                mime == "video/mp4" || lowerUrl.contains("mime=video%2fmp4") ||
+                lowerUrl.contains("mime=video/mp4") -> VideoFormat.MP4
+            cleanPath.endsWith(".webm") || mime == "video/webm" ||
+                lowerUrl.contains("mime=video%2fwebm") || lowerUrl.contains("mime=video/webm") -> VideoFormat.WEBM
+            cleanPath.endsWith(".mkv") || mime == "video/x-matroska" -> VideoFormat.MKV
+            cleanPath.endsWith(".mov") || mime == "video/quicktime" -> VideoFormat.MOV
+            cleanPath.endsWith(".ts") || mime == "video/mp2t" -> VideoFormat.TS
+            else -> VideoFormat.OTHER
+        }
+    }
+
+    fun normalizeDedupeKey(url: String): String {
+        val trimmed = url.trim().substringBefore('#')
+        val base = trimmed.substringBefore('?')
+        val query = trimmed.substringAfter('?', "")
+        if (query.isEmpty()) return base.lowercase(Locale.US)
+
+        val keptParams = query.split('&')
+            .filter { it.isNotBlank() }
+            .filterNot { param ->
+                val key = param.substringBefore('=').lowercase(Locale.US)
+                EPHEMERAL_QUERY_KEYS.contains(key)
+            }
+            .sorted()
+
+        return if (keptParams.isEmpty()) {
+            base.lowercase(Locale.US)
+        } else {
+            "${base.lowercase(Locale.US)}?${keptParams.joinToString("&")}"
+        }
+    }
+
+    fun inferQualityLabel(
+        url: String,
+        width: Int = 0,
+        height: Int = 0,
+        explicitLabel: String = ""
+    ): String {
+        val cleanedExplicit = explicitLabel.trim()
+        if (cleanedExplicit.isNotEmpty() && cleanedExplicit.length <= 16) {
+            return cleanedExplicit
+        }
+        val effectiveHeight = when {
+            height > 0 -> height
+            width >= 3800 -> 2160
+            width >= 2500 -> 1440
+            width >= 1900 -> 1080
+            width >= 1260 -> 720
+            width >= 840 -> 480
+            width >= 600 -> 360
+            else -> 0
+        }
+        if (effectiveHeight > 0) {
+            return formatHeightToQuality(effectiveHeight)
+        }
+
+        val resMatch = RESOLUTION_REGEX.find(url)
+        if (resMatch != null) {
+            val w = resMatch.groupValues[1].toIntOrNull() ?: 0
+            val h = resMatch.groupValues[2].toIntOrNull() ?: 0
+            val minDim = minOf(w, h)
+            val maxDim = maxOf(w, h)
+            val inferredH = if (minDim in 144..2160 && maxDim >= minDim) minDim else h
+            if (inferredH in 144..2160) {
+                return formatHeightToQuality(inferredH)
+            }
+        }
+
+        val qMatch = QUALITY_REGEX.find(url)
+        if (qMatch != null) {
+            val h = qMatch.groupValues[1].toIntOrNull() ?: 0
+            if (h > 0) return formatHeightToQuality(h)
+        }
+
+        val lower = url.lowercase(Locale.US)
+        return when {
+            lower.contains("4k") || lower.contains("uhd") -> "4K"
+            lower.contains("fhd") || lower.contains("fullhd") -> "1080p"
+            lower.contains("_hd") || lower.contains("-hd") || lower.contains("/hd/") || lower.contains("quality=hd") -> "HD"
+            lower.contains("_sd") || lower.contains("-sd") || lower.contains("/sd/") || lower.contains("quality=sd") -> "SD"
+            else -> ""
+        }
+    }
+
+    fun formatHeightToQuality(height: Int): String = when {
+        height >= 2100 -> "2160p (4K)"
+        height >= 1400 -> "1440p"
+        height >= 1000 -> "1080p"
+        height >= 700 -> "720p"
+        height >= 520 -> "540p"
+        height >= 450 -> "480p"
+        height >= 340 -> "360p"
+        height >= 220 -> "240p"
+        height > 0 -> "${height}p"
+        else -> ""
+    }
+
+    fun buildSuggestedFileName(
+        pageTitle: String,
+        videoTitle: String,
+        qualityLabel: String,
+        format: VideoFormat,
+        url: String
+    ): String {
+        val rawTitle = videoTitle.trim()
+            .ifBlank { pageTitle.trim() }
+            .ifBlank {
+                val noQuery = url.substringBefore('?').substringBefore('#')
+                val seg = noQuery.substringAfterLast('/', "").substringBeforeLast('.')
+                runCatching { URLDecoder.decode(seg, "UTF-8") }.getOrDefault(seg)
+            }
+            .ifBlank { "video_${System.currentTimeMillis() / 1000}" }
+
+        val cleanBase = rawTitle
+            .replace(Regex("""\s*[-|•]\s*(YouTube|Vimeo|Dailymotion|TikTok|Instagram|Facebook|X|Twitter).*$""", RegexOption.IGNORE_CASE), "")
+            .replace(Regex("""[\\/:*?"<>|\r\n\t]+"""), " ")
+            .replace(Regex("""\s+"""), " ")
+            .trim()
+            .trim('.')
+            .take(64)
+            .ifBlank { "video" }
+
+        val cleanQuality = qualityLabel
+            .replace(Regex("""[^a-zA-Z0-9]"""), "")
+            .take(12)
+
+        val ext = format.defaultExtension
+        val stem = if (cleanQuality.isNotEmpty() && !cleanBase.contains(cleanQuality, ignoreCase = true)) {
+            "${cleanBase}_$cleanQuality"
+        } else {
+            cleanBase
+        }
+        return "$stem.$ext"
+    }
+
+    fun formatDuration(seconds: Long): String {
+        if (seconds <= 0L) return ""
+        val hrs = seconds / 3600L
+        val mins = (seconds % 3600L) / 60L
+        val secs = seconds % 60L
+        return if (hrs > 0L) {
+            String.format(Locale.US, "%d:%02d:%02d", hrs, mins, secs)
+        } else {
+            String.format(Locale.US, "%02d:%02d", mins, secs)
+        }
+    }
+
+    fun formatBitrate(bps: Long): String {
+        if (bps <= 0L) return ""
+        return if (bps >= 1_000_000L) {
+            String.format(Locale.US, "%.1f Mbps", bps / 1_000_000.0)
+        } else {
+            "${bps / 1000L} Kbps"
+        }
+    }
+
+    /**
+     * Parses an HLS Master Playlist (#EXT-X-STREAM-INF) into individual quality variants.
+     */
+    fun parseHlsMasterPlaylist(masterUrl: String, content: String): List<HlsVariant> {
+        if (!content.contains("#EXT-X-STREAM-INF", ignoreCase = true)) return emptyList()
+        val lines = content.lineSequence().map { it.trim() }.toList()
+        val variants = mutableListOf<HlsVariant>()
+        var i = 0
+        while (i < lines.size) {
+            val line = lines[i]
+            if (line.startsWith("#EXT-X-STREAM-INF:", ignoreCase = true)) {
+                val attrs = line.substringAfter(':')
+                val bandwidth = Regex("""BANDWIDTH=(\d+)""", RegexOption.IGNORE_CASE)
+                    .find(attrs)?.groupValues?.getOrNull(1)?.toLongOrNull() ?: 0L
+                val resMatch = Regex("""RESOLUTION=(\d+)x(\d+)""", RegexOption.IGNORE_CASE).find(attrs)
+                val width = resMatch?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 0
+                val height = resMatch?.groupValues?.getOrNull(2)?.toIntOrNull() ?: 0
+                val codecs = Regex("""CODECS="([^"]+)"""", RegexOption.IGNORE_CASE)
+                    .find(attrs)?.groupValues?.getOrNull(1).orEmpty()
+
+                var nextIdx = i + 1
+                while (nextIdx < lines.size && (lines[nextIdx].isEmpty() || lines[nextIdx].startsWith("#"))) {
+                    nextIdx++
+                }
+                if (nextIdx < lines.size) {
+                    val resolved = resolveRelativeUrl(masterUrl, lines[nextIdx])
+                    if (resolved.startsWith("http://", ignoreCase = true) || resolved.startsWith("https://", ignoreCase = true)) {
+                        val label = inferQualityLabel(resolved, width = width, height = height)
+                            .ifBlank { if (bandwidth > 0L) formatBitrate(bandwidth) else "HLS" }
+                        variants.add(
+                            HlsVariant(
+                                url = resolved,
+                                bandwidth = bandwidth,
+                                width = width,
+                                height = height,
+                                qualityLabel = label,
+                                codecs = codecs
+                            )
+                        )
+                    }
+                    i = nextIdx
+                }
+            }
+            i++
+        }
+        return variants
+            .distinctBy { normalizeDedupeKey(it.url) }
+            .sortedWith(compareByDescending<HlsVariant> { it.height }.thenByDescending { it.bandwidth })
+    }
+
+    /**
+     * Parses an HLS Media Playlist (#EXTINF segments, optional #EXT-X-KEY, #EXT-X-MAP).
+     */
+    fun parseHlsMediaPlaylist(playlistUrl: String, content: String): HlsMediaPlaylist {
+        val lines = content.lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.toList()
+        val segments = mutableListOf<String>()
+        var initMapUrl: String? = null
+        var keyInfo: HlsKeyInfo? = null
+        var totalDuration = 0.0
+        var mediaSequence = 0L
+
+        for (line in lines) {
+            when {
+                line.startsWith("#EXT-X-MEDIA-SEQUENCE:", ignoreCase = true) -> {
+                    mediaSequence = line.substringAfter(':').trim().toLongOrNull() ?: 0L
+                }
+                line.startsWith("#EXTINF:", ignoreCase = true) -> {
+                    val dur = line.substringAfter(':').substringBefore(',').trim().toDoubleOrNull() ?: 0.0
+                    if (dur > 0.0) totalDuration += dur
+                }
+                line.startsWith("#EXT-X-MAP:", ignoreCase = true) -> {
+                    val uri = Regex("""URI="([^"]+)"""", RegexOption.IGNORE_CASE)
+                        .find(line)?.groupValues?.getOrNull(1)
+                    if (!uri.isNullOrBlank()) {
+                        initMapUrl = resolveRelativeUrl(playlistUrl, uri)
+                    }
+                }
+                line.startsWith("#EXT-X-KEY:", ignoreCase = true) -> {
+                    val method = Regex("""METHOD=([A-Za-z0-9\-]+)""", RegexOption.IGNORE_CASE)
+                        .find(line)?.groupValues?.getOrNull(1).orEmpty()
+                    val uri = Regex("""URI="([^"]+)"""", RegexOption.IGNORE_CASE)
+                        .find(line)?.groupValues?.getOrNull(1)
+                        ?.let { resolveRelativeUrl(playlistUrl, it) }
+                    val iv = Regex("""IV=0x([0-9a-fA-F]+)""", RegexOption.IGNORE_CASE)
+                        .find(line)?.groupValues?.getOrNull(1)
+                    if (method.isNotBlank() && !method.equals("NONE", ignoreCase = true)) {
+                        keyInfo = HlsKeyInfo(method = method, uri = uri, ivHex = iv)
+                    }
+                }
+                !line.startsWith("#") -> {
+                    val resolved = resolveRelativeUrl(playlistUrl, line)
+                    if (resolved.startsWith("http://", ignoreCase = true) || resolved.startsWith("https://", ignoreCase = true)) {
+                        segments.add(resolved)
+                    }
+                }
+            }
+        }
+
+        return HlsMediaPlaylist(
+            playlistUrl = playlistUrl,
+            segments = segments,
+            initMapUrl = initMapUrl,
+            keyInfo = keyInfo,
+            totalDurationSec = totalDuration,
+            mediaSequence = mediaSequence
+        )
+    }
+
+    fun resolveRelativeUrl(baseUrl: String, relative: String): String {
+        val trimmed = relative.trim()
+        if (trimmed.startsWith("http://", ignoreCase = true) || trimmed.startsWith("https://", ignoreCase = true)) {
+            return trimmed
+        }
+        return runCatching {
+            URI(baseUrl).resolve(trimmed).toString()
+        }.getOrElse { trimmed }
+    }
+
+    /**
+     * Sorts detected videos by usefulness (downloadable direct MP4/WebM & highest quality HLS first)
+     * and flags the single best choice with `isRecommended = true` so the user knows what to download.
+     */
+    fun rankAndRecommend(videos: List<DetectedVideo>): List<DetectedVideo> {
+        if (videos.isEmpty()) return emptyList()
+
+        val sorted = videos.sortedWith(
+            compareByDescending<DetectedVideo> { it.isDownloadable }
+                .thenByDescending { formatPriority(it.format) }
+                .thenByDescending { it.resolutionRank }
+                .thenByDescending { it.sizeBytes }
+                .thenByDescending { it.bitrateBps }
+                .thenByDescending { it.detectedAt }
+        )
+
+        val recommendedIndex = sorted.indexOfFirst { it.isDownloadable }
+        return sorted.mapIndexed { idx, video ->
+            video.copy(isRecommended = idx == recommendedIndex)
+        }
+    }
+
+    private fun formatPriority(format: VideoFormat): Int = when (format) {
+        VideoFormat.MP4 -> 6
+        VideoFormat.WEBM -> 5
+        VideoFormat.MKV -> 4
+        VideoFormat.MOV -> 4
+        VideoFormat.HLS -> 3
+        VideoFormat.TS -> 2
+        VideoFormat.OTHER -> 1
+        VideoFormat.DASH -> 0
+    }
+}

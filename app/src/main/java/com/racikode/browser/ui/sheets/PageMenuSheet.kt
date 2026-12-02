@@ -21,6 +21,7 @@ import androidx.compose.material.icons.rounded.FindInPage
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.IosShare
 import androidx.compose.material.icons.rounded.MenuBook
+import androidx.compose.material.icons.rounded.OndemandVideo
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.PhoneAndroid
 import androidx.compose.material.icons.rounded.Public
@@ -54,6 +55,7 @@ fun PageMenuSheet(
     tab: BrowserTab,
     isBookmarked: Boolean,
     eyeCareEnabled: Boolean,
+    detectedVideoCount: Int = 0,
     onNewTab: () -> Unit,
     onTogglePrivateMode: () -> Unit,
     onStartPage: () -> Unit,
@@ -63,6 +65,7 @@ fun PageMenuSheet(
     onAdjustZoom: (Int) -> Unit,
     onToggleBookmark: () -> Unit,
     onSharePage: () -> Unit,
+    onOpenVideoGrabber: () -> Unit,
     onOpenEyeCare: () -> Unit,
     onOpenToolbarCustomization: () -> Unit,
     onOpenThemes: () -> Unit,
@@ -164,6 +167,16 @@ fun PageMenuSheet(
             ) {
                 Column(modifier = Modifier.fillMaxWidth()) {
                     if (!tab.isStartPage) {
+                        MenuActionRow(
+                            icon = Icons.Rounded.OndemandVideo,
+                            title = if (detectedVideoCount > 0) {
+                                "Video Grabber ($detectedVideoCount ditemukan)"
+                            } else {
+                                "Scan & Grab Videos"
+                            },
+                            accent = detectedVideoCount > 0,
+                            onClick = { onDismiss(); onOpenVideoGrabber() }
+                        )
                         MenuActionRow(
                             icon = Icons.Rounded.MenuBook,
                             title = if (tab.isReaderMode) "Exit Reader View" else "Show Reader View",

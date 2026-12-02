@@ -11,6 +11,9 @@ import android.util.Base64
 import android.webkit.CookieManager
 import androidx.core.content.FileProvider
 import com.racikode.browser.data.PreferencesManager
+import com.racikode.browser.video.HlsKeyInfo
+import com.racikode.browser.video.VideoFormat
+import com.racikode.browser.video.VideoUrlAnalyzer
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -20,6 +23,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -35,11 +39,16 @@ import okhttp3.Protocol
 import okhttp3.Request
 import java.io.File
 import java.io.FileInputStream
+import java.io.FileOutputStream
 import java.io.RandomAccessFile
+import java.nio.ByteBuffer
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
+import javax.crypto.Cipher
+import javax.crypto.spec.IvParameterSpec
+import javax.crypto.spec.SecretKeySpec
 
 /**
  * Multi-threaded, pause/resume-capable Advanced Download Engine.
@@ -282,6 +291,11 @@ class AdvancedDownloadEngine(
         replaceItem(workingItem)
         db.upsertDownload(workingItem)
 
+        if (VideoUrlAnalyzer.inferFormat(workingItem.url, workingItem.mimeType) == VideoFormat.HLS) {
+            executeHlsDownload(workingItem)
+            return
+        }
+
         val savedChunks = db.getChunks(workingItem.id).toMutableList()
         val probe = if (workingItem.totalBytes <= 0L || savedChunks.isEmpty()) {
             probeRemoteMetadata(workingItem)
@@ -413,6 +427,177 @@ class AdvancedDownloadEngine(
         db.upsertDownload(completed)
         replaceItem(completed)
         DownloadForegroundService.notifyCompleted(context, completed)
+    }
+
+    /**
+     * Downloads an HLS (.m3u8) stream by fetching all media segments (with optional AES-128 decryption)
+     * and stitching them cleanly into a single playable .ts or .mp4 video file.
+     */
+    private suspend fun executeHlsDownload(initialItem: DownloadItem) = coroutineScope {
+        var playlistUrl = initialItem.url
+        var playlistText = fetchText(playlistUrl, initialItem)
+
+        // If given a master playlist, automatically resolve to highest-quality media variant
+        val variants = VideoUrlAnalyzer.parseHlsMasterPlaylist(playlistUrl, playlistText)
+        if (variants.isNotEmpty()) {
+            playlistUrl = variants.first().url
+            playlistText = fetchText(playlistUrl, initialItem)
+        }
+
+        val mediaPlaylist = VideoUrlAnalyzer.parseHlsMediaPlaylist(playlistUrl, playlistText)
+        if (mediaPlaylist.keyInfo?.isUnsupportedDrm == true) {
+            error("DRM-protected stream (${mediaPlaylist.keyInfo.method}) cannot be downloaded")
+        }
+        if (mediaPlaylist.segments.isEmpty()) {
+            error("No downloadable video segments found in HLS playlist")
+        }
+
+        val aesKeyBytes: ByteArray? = mediaPlaylist.keyInfo
+            ?.takeIf { it.isAes128 && !it.uri.isNullOrBlank() }
+            ?.let { fetchBytes(it.uri!!, initialItem) }
+
+        val isFmp4 = !mediaPlaylist.initMapUrl.isNullOrBlank()
+        val targetExt = if (isFmp4) "mp4" else "ts"
+        val targetMime = if (isFmp4) "video/mp4" else "video/mp2t"
+        val normalizedFileName = when {
+            initialItem.fileName.endsWith(".m3u8", ignoreCase = true) ->
+                initialItem.fileName.dropLast(5) + ".$targetExt"
+            initialItem.fileName.endsWith(".$targetExt", ignoreCase = true) ->
+                initialItem.fileName
+            initialItem.fileName.contains('.') ->
+                initialItem.fileName.substringBeforeLast('.') + ".$targetExt"
+            else ->
+                "${initialItem.fileName}.$targetExt"
+        }
+
+        val partFile = File(initialItem.partFilePath.ifEmpty { File(stagingDir, "${initialItem.id}.part").absolutePath })
+        partFile.parentFile?.mkdirs()
+        if (partFile.exists()) partFile.delete()
+
+        var workingItem = initialItem.copy(
+            fileName = normalizedFileName,
+            mimeType = targetMime,
+            threadCount = 1,
+            supportsRanges = false,
+            partFilePath = partFile.absolutePath
+        )
+        replaceItem(workingItem)
+        db.upsertDownload(workingItem)
+
+        val totalSegments = mediaPlaylist.segments.size
+        var downloadedBytes = 0L
+        var lastBytes = 0L
+        var lastTickMs = System.currentTimeMillis()
+        var smoothedSpeed = 0L
+
+        FileOutputStream(partFile).use { out ->
+            // Write fMP4 init segment if present
+            if (!mediaPlaylist.initMapUrl.isNullOrBlank()) {
+                ensureActive()
+                val initData = fetchBytes(mediaPlaylist.initMapUrl, workingItem)
+                out.write(initData)
+                downloadedBytes += initData.size
+            }
+
+            mediaPlaylist.segments.forEachIndexed { index, segmentUrl ->
+                ensureActive()
+                val rawSegment = fetchBytes(segmentUrl, workingItem)
+                val finalSegment = if (aesKeyBytes != null && aesKeyBytes.size == 16) {
+                    decryptAes128Segment(
+                        encrypted = rawSegment,
+                        key = aesKeyBytes,
+                        keyInfo = mediaPlaylist.keyInfo,
+                        sequenceNumber = mediaPlaylist.mediaSequence + index
+                    )
+                } else {
+                    rawSegment
+                }
+                out.write(finalSegment)
+                downloadedBytes += finalSegment.size
+
+                val now = System.currentTimeMillis()
+                val elapsed = now - lastTickMs
+                if (elapsed >= 500L || index == totalSegments - 1) {
+                    val instantSpeed = ((downloadedBytes - lastBytes).coerceAtLeast(0L) * 1000L) / elapsed.coerceAtLeast(1L)
+                    smoothedSpeed = if (smoothedSpeed == 0L) instantSpeed else (smoothedSpeed * 6 + instantSpeed * 4) / 10
+                    val completedCount = index + 1
+                    val avgPerSegment = (downloadedBytes / completedCount.toLong()).coerceAtLeast(1L)
+                    val estimatedTotal = if (completedCount == totalSegments) downloadedBytes else avgPerSegment * totalSegments
+                    val remainingBytes = (estimatedTotal - downloadedBytes).coerceAtLeast(0L)
+                    val eta = if (smoothedSpeed > 0L) remainingBytes / smoothedSpeed else -1L
+
+                    lastBytes = downloadedBytes
+                    lastTickMs = now
+
+                    workingItem = workingItem.copy(
+                        totalBytes = estimatedTotal,
+                        downloadedBytes = downloadedBytes,
+                        speedBytesPerSec = smoothedSpeed,
+                        etaSeconds = eta,
+                        updatedAt = now
+                    )
+                    replaceItem(workingItem)
+                    db.upsertDownload(workingItem)
+                }
+            }
+            out.flush()
+        }
+
+        val (publishedPath, publishedUri) = publishCompletedFile(
+            sourcePartFile = partFile,
+            fileName = workingItem.fileName,
+            mimeType = workingItem.mimeType
+        )
+        val completed = workingItem.copy(
+            totalBytes = downloadedBytes,
+            downloadedBytes = downloadedBytes,
+            speedBytesPerSec = 0L,
+            etaSeconds = 0L,
+            status = DownloadStatus.COMPLETED,
+            finalFilePath = publishedPath,
+            contentUri = publishedUri,
+            updatedAt = System.currentTimeMillis()
+        )
+        db.upsertDownload(completed)
+        replaceItem(completed)
+        DownloadForegroundService.notifyCompleted(context, completed)
+    }
+
+    private fun fetchText(url: String, item: DownloadItem): String {
+        val builder = Request.Builder().url(url)
+        attachHeaders(builder, item)
+        httpClient.newCall(builder.build()).execute().use { resp ->
+            if (!resp.isSuccessful) error("HTTP ${resp.code} while loading HLS playlist")
+            return resp.body?.string() ?: error("Empty HLS playlist")
+        }
+    }
+
+    private fun fetchBytes(url: String, item: DownloadItem): ByteArray {
+        val builder = Request.Builder().url(url)
+        attachHeaders(builder, item)
+        httpClient.newCall(builder.build()).execute().use { resp ->
+            if (!resp.isSuccessful) error("HTTP ${resp.code} while loading HLS segment")
+            return resp.body?.bytes() ?: error("Empty HLS segment")
+        }
+    }
+
+    private fun decryptAes128Segment(
+        encrypted: ByteArray,
+        key: ByteArray,
+        keyInfo: HlsKeyInfo?,
+        sequenceNumber: Long
+    ): ByteArray {
+        val ivBytes = if (!keyInfo?.ivHex.isNullOrBlank()) {
+            val hex = keyInfo!!.ivHex!!.padStart(32, '0').takeLast(32)
+            ByteArray(16) { idx ->
+                hex.substring(idx * 2, idx * 2 + 2).toInt(16).toByte()
+            }
+        } else {
+            ByteBuffer.allocate(16).putLong(0L).putLong(sequenceNumber).array()
+        }
+        val cipher = Cipher.getInstance("AES/CBC/PKCS5Padding")
+        cipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(key, "AES"), IvParameterSpec(ivBytes))
+        return cipher.doFinal(encrypted)
     }
 
     private fun downloadSingleChunk(

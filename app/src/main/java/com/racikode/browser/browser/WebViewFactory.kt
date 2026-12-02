@@ -99,6 +99,7 @@ object WebViewFactory {
         webViewClient: RacikodeWebViewClient,
         webChromeClient: RacikodeWebChromeClient,
         onMediaStateChanged: (tabId: String, isPlaying: Boolean, title: String, artist: String, positionMs: Long, durationMs: Long) -> Unit,
+        onVideosDiscovered: (tabId: String, pageUrl: String, pageTitle: String, jsonPayload: String, userAgent: String) -> Unit,
         onPendingDownload: (PendingDownloadRequest) -> Unit,
         onScrollChanged: (deltaY: Int, scrollY: Int, atBottom: Boolean) -> Unit,
         onLongPressContext: (WebDialogRequest.LinkContextMenu) -> Unit
@@ -120,11 +121,20 @@ object WebViewFactory {
         }
 
         configureSettings(webView, desktopMode, prefs, isPrivate)
+        webViewClient.currentUserAgent = webView.settings.userAgentString
 
         webView.addJavascriptInterface(BlobDownloadBridge(downloadEngine), "RacikodeBlobBridge")
         webView.addJavascriptInterface(
             MediaPlaybackBridge(tabId, onMediaStateChanged),
             "RacikodeMediaBridge"
+        )
+        webView.addJavascriptInterface(
+            VideoSnifferBridge(
+                tabId = tabId,
+                userAgentProvider = { webViewClient.currentUserAgent },
+                onVideosDiscoveredCallback = onVideosDiscovered
+            ),
+            "RacikodeVideoBridge"
         )
         webView.webViewClient = webViewClient
         webView.webChromeClient = webChromeClient

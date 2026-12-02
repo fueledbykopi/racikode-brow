@@ -21,6 +21,7 @@ enum class ToolbarAction(
     PRIVATE_SWITCH("private_switch", "Private", "Pindah cepat Normal ↔ Private"),
     BOOKMARKS("bookmarks", "Bookmarks", "Buka Bookmarks & History"),
     DOWNLOADS("downloads", "Downloads", "Buka Download Manager"),
+    VIDEO_GRABBER("video_grabber", "Videos", "Deteksi & unduh semua video di halaman ini"),
     SHIELDS("shields", "Shields", "Status & pengaturan Ad Blocker"),
     EYE_CARE("eye_care", "Eye Care", "Mode Eye Care & Screen Dimmer"),
     DARK_MODE("dark_mode", "Dark Web", "Toggle Force Dark Mode situs"),

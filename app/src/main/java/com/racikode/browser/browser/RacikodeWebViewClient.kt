@@ -22,6 +22,7 @@ import com.racikode.browser.data.BrowserDatabase
 import com.racikode.browser.data.BrowserPreferences
 import com.racikode.browser.network.DnsOverHttpsResolver
 import com.racikode.browser.network.DnsProvider
+import com.racikode.browser.video.VideoSnifferEngine
 import okhttp3.ConnectionPool
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
@@ -35,6 +36,7 @@ class RacikodeWebViewClient(
     private val adBlockEngine: AdBlockEngine,
     private val database: BrowserDatabase,
     private val dnsResolver: DnsOverHttpsResolver,
+    private val videoSnifferEngine: VideoSnifferEngine,
     private val preferencesProvider: () -> BrowserPreferences,
     private val isPrivate: Boolean,
     private val onPageStartedCallback: (url: String) -> Unit,
@@ -47,6 +49,12 @@ class RacikodeWebViewClient(
 
     @Volatile
     var currentPageUrl: String = ""
+
+    @Volatile
+    var currentPageTitle: String = ""
+
+    @Volatile
+    var currentUserAgent: String = WebViewFactory.MOBILE_USER_AGENT
 
     private val httpsFallbackHosts = ConcurrentHashMap.newKeySet<String>()
     private val dohTunnelHosts = ConcurrentHashMap.newKeySet<String>()
@@ -73,22 +81,36 @@ class RacikodeWebViewClient(
         val pageDomain = UrlUtils.extractDomain(pageUrl)
         val siteSettings = database.getSiteShields(pageDomain, prefs)
 
-        if (!prefs.shieldsEnabled || !siteSettings.shieldsEnabled) {
-            return super.shouldInterceptRequest(view, request)
+        if (prefs.shieldsEnabled && siteSettings.shieldsEnabled) {
+            val resourceType = inferResourceType(request, url)
+            val decision = adBlockEngine.shouldBlock(
+                requestUrl = url,
+                pageUrl = pageUrl,
+                resourceType = resourceType,
+                siteSettings = siteSettings,
+                globalShieldsEnabled = prefs.shieldsEnabled
+            )
+
+            if (decision.shouldBlock) {
+                adBlockEngine.recordBlocked(tabId, url, pageUrl, decision.reason)
+                return WebViewFactory.emptyBlockedResponse()
+            }
         }
 
-        val resourceType = inferResourceType(request, url)
-        val decision = adBlockEngine.shouldBlock(
-            requestUrl = url,
-            pageUrl = pageUrl,
-            resourceType = resourceType,
-            siteSettings = siteSettings,
-            globalShieldsEnabled = prefs.shieldsEnabled
-        )
-
-        if (decision.shouldBlock) {
-            adBlockEngine.recordBlocked(tabId, url, pageUrl, decision.reason)
-            return WebViewFactory.emptyBlockedResponse()
+        // Non-blocking video content sniffing (runs on allowed network requests)
+        if (!request.isForMainFrame) {
+            val acceptHeader = request.requestHeaders["Accept"] ?: request.requestHeaders["accept"]
+            val refererHeader = request.requestHeaders["Referer"] ?: request.requestHeaders["referer"]
+            val uaHeader = request.requestHeaders["User-Agent"] ?: request.requestHeaders["user-agent"] ?: currentUserAgent
+            videoSnifferEngine.onNetworkRequest(
+                tabId = tabId,
+                pageUrl = pageUrl,
+                pageTitle = currentPageTitle,
+                requestUrl = url,
+                acceptHeader = acceptHeader,
+                referer = refererHeader,
+                userAgent = uaHeader
+            )
         }
 
         // If host previously failed ISP DNS lookup, transparently tunnel GET requests via chosen DoH/Custom DNS!
@@ -193,6 +215,7 @@ class RacikodeWebViewClient(
     override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
         super.onPageStarted(view, url, favicon)
         currentPageUrl = url
+        videoSnifferEngine.onPageNavigated(tabId, url)
         onPageStartedCallback(url)
         injectShields(view, url)
     }
@@ -205,8 +228,11 @@ class RacikodeWebViewClient(
     override fun onPageFinished(view: WebView, url: String) {
         super.onPageFinished(view, url)
         currentPageUrl = url
-        injectShields(view, url)
         val title = view.title
+        if (!title.isNullOrBlank()) {
+            currentPageTitle = title
+        }
+        injectShields(view, url)
         if (!isPrivate && url.startsWith("http")) {
             database.recordHistory(title.orEmpty().ifBlank { url }, url)
         }

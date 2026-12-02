@@ -95,6 +95,8 @@ import com.racikode.browser.ui.sheets.ShieldsSheet
 import com.racikode.browser.ui.sheets.TabGroupsSheet
 import com.racikode.browser.ui.sheets.ThemePickerSheet
 import com.racikode.browser.ui.sheets.ToolbarCustomizationSheet
+import com.racikode.browser.ui.sheets.VideoFoundFloatingPrompt
+import com.racikode.browser.ui.sheets.VideoGrabberSheet
 import com.racikode.browser.ui.theme.AppIconManager
 import com.racikode.browser.ui.theme.BrowserThemeId
 import com.racikode.browser.ui.theme.LocalBrowserTheme
@@ -126,10 +128,19 @@ fun BrowserScreen(
     val filterSubs by app.filterListUpdater.subscriptions.collectAsState()
     val isUpdatingLists by app.filterListUpdater.isUpdatingAll.collectAsState()
     val downloads by app.downloadEngine.downloads.collectAsState()
+    val detectedVideosByTab by app.videoSnifferEngine.detectedVideosByTab.collectAsState()
+    val scanningVideoTabs by app.videoSnifferEngine.scanningTabs.collectAsState()
     val bookmarks by app.browserDatabase.bookmarks.collectAsState()
     val history by app.browserDatabase.history.collectAsState()
 
     val activeTab = tabs.firstOrNull { it.id == activeTabId } ?: tabs.first()
+    val activeTabVideos = remember(detectedVideosByTab, activeTab.id, activeTab.isStartPage) {
+        if (activeTab.isStartPage) emptyList() else detectedVideosByTab[activeTab.id].orEmpty()
+    }
+    val downloadableVideoCount = remember(activeTabVideos) {
+        activeTabVideos.count { it.isDownloadable }
+    }
+    val isActiveTabScanningVideos = scanningVideoTabs.contains(activeTab.id)
     val activeGroup = remember(tabGroups, activeGroupId) {
         tabGroups.firstOrNull { it.id == activeGroupId } ?: TabGroup.DefaultGroup
     }
@@ -151,6 +162,8 @@ fun BrowserScreen(
     var showPageMenu by remember { mutableStateOf(false) }
     var showThemePicker by remember { mutableStateOf(false) }
     var showDownloads by remember(openDownloadsTrigger) { mutableStateOf(openDownloadsTrigger > 0) }
+    var showVideoGrabber by remember { mutableStateOf(false) }
+    var dismissedVideoPromptKey by remember { mutableStateOf<String?>(null) }
     var showLibrary by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
     var showDnsSettings by remember { mutableStateOf(false) }
@@ -185,6 +198,11 @@ fun BrowserScreen(
         context.startActivity(Intent.createChooser(shareIntent, "Share Page"))
     }
 
+    val openVideoGrabber = {
+        app.tabManager.scanActiveTabForVideos()
+        showVideoGrabber = true
+    }
+
     // Back gesture handling
     BackHandler(
         enabled = fullscreenVideoView != null ||
@@ -216,10 +234,12 @@ fun BrowserScreen(
                     tab = activeTab,
                     activeGroup = activeGroup,
                     tabBlockedCount = adBlockStats.tabBlockedCounts[activeTab.id] ?: 0,
+                    detectedVideoCount = downloadableVideoCount,
                     shieldsEnabled = prefs.shieldsEnabled,
                     swipeTabsEnabled = prefs.swipeTabsEnabled,
                     onAddressTap = { showUrlSearch = true },
                     onPageMenuTap = { showPageMenu = true },
+                    onVideoGrabberTap = { openVideoGrabber() },
                     onReloadOrStopTap = { app.tabManager.reloadOrStop() },
                     onTabsTap = {
                         app.tabManager.captureThumbnailForActiveTab()
@@ -377,6 +397,44 @@ fun BrowserScreen(
             }
         }
 
+        // 2.5 Proactive "Video Found" Floating Notification Banner (tells user what to download)
+        val currentVideoPromptKey = "${activeTab.id}|${activeTab.url.substringBefore('#')}"
+        val showVideoPromptBanner = !activeTab.isStartPage &&
+            !isImeVisible &&
+            fullscreenVideoView == null &&
+            !showTabSwitcher &&
+            !showUrlSearch &&
+            !showVideoGrabber &&
+            downloadableVideoCount > 0 &&
+            dismissedVideoPromptKey != currentVideoPromptKey
+
+        val videoPromptBottomOffset by animateDpAsState(
+            targetValue = when (prefs.safariBarLayout) {
+                SafariBarLayout.BOTTOM -> if (isBarCollapsed) 58.dp else 118.dp
+                SafariBarLayout.COMPACT -> if (isBarCollapsed) 54.dp else 72.dp
+                SafariBarLayout.TOP -> if (isBarCollapsed) 16.dp else 72.dp
+            },
+            animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+            label = "video_prompt_bottom"
+        )
+
+        AnimatedVisibility(
+            visible = showVideoPromptBanner,
+            enter = slideInVertically { it } + fadeIn(),
+            exit = slideOutVertically { it } + fadeOut(),
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .navigationBarsPadding()
+                .padding(bottom = videoPromptBottomOffset)
+        ) {
+            VideoFoundFloatingPrompt(
+                videos = activeTabVideos,
+                isPrivate = activeTab.isPrivate,
+                onOpenGrabber = { openVideoGrabber() },
+                onDismiss = { dismissedVideoPromptKey = currentVideoPromptKey }
+            )
+        }
+
         // 3. Authentic Latest iOS Safari Floating Bottom Bar (hides cleanly while keyboard is open for typing)
         if (!isImeVisible) {
             SafariAddressBar(
@@ -391,11 +449,13 @@ fun BrowserScreen(
                 forceDarkWeb = prefs.forceDarkWeb,
                 activeDownloadCount = activeDownloads.size,
                 activeDownloadProgress = aggregateDownloadProgress,
+                detectedVideoCount = downloadableVideoCount,
                 isCollapsed = isBarCollapsed,
                 swipeTabsEnabled = prefs.swipeTabsEnabled,
                 onExpandBar = { app.tabManager.setBarCollapsed(false) },
                 onAddressTap = { showUrlSearch = true },
                 onPageMenuTap = { showPageMenu = true },
+                onVideoGrabberTap = { openVideoGrabber() },
                 onShieldsTap = { showShieldsSheet = true },
                 onReloadOrStopTap = { app.tabManager.reloadOrStop() },
                 onBackTap = { app.tabManager.goBack() },
@@ -449,6 +509,7 @@ fun BrowserScreen(
                     tabCount = tabsInCurrentGroup.size,
                     tabBlockedCount = adBlockStats.tabBlockedCounts[activeTab.id] ?: 0,
                     activeDownloadCount = activeDownloads.size,
+                    detectedVideoCount = downloadableVideoCount,
                     isBookmarked = activeTab.url.isNotBlank() && app.browserDatabase.isBookmarked(activeTab.url),
                     eyeCareEnabled = prefs.eyeCareEnabled,
                     themeName = prefs.selectedTheme.displayName,
@@ -471,6 +532,7 @@ fun BrowserScreen(
                     onCustomizeToolbar = { showToolbarCustomization = true },
                     onLibrary = { showLibrary = true },
                     onDownloads = { showDownloads = true },
+                    onVideoGrabber = { openVideoGrabber() },
                     onToggleReader = { app.tabManager.toggleReaderMode() },
                     onToggleDesktop = { app.tabManager.toggleDesktopMode() },
                     onFindInPage = { app.tabManager.openFindInPage() },
@@ -653,6 +715,7 @@ fun BrowserScreen(
             tab = activeTab,
             isBookmarked = isSaved,
             eyeCareEnabled = prefs.eyeCareEnabled,
+            detectedVideoCount = downloadableVideoCount,
             onNewTab = { app.tabManager.createTab(groupId = activeGroup.id) },
             onTogglePrivateMode = { app.tabManager.togglePrivateMode() },
             onStartPage = { app.tabManager.showStartPageForActive() },
@@ -664,6 +727,7 @@ fun BrowserScreen(
                 if (activeTab.url.isNotBlank()) showAddFavoriteDialog = true
             },
             onSharePage = { shareCurrentPage() },
+            onOpenVideoGrabber = { openVideoGrabber() },
             onOpenEyeCare = { showEyeCareSheet = true },
             onOpenToolbarCustomization = { showToolbarCustomization = true },
             onOpenThemes = { showThemePicker = true },
@@ -791,6 +855,29 @@ fun BrowserScreen(
                     Text("Tetap di Browser", color = theme.onSurface)
                 }
             }
+        )
+    }
+
+    if (showVideoGrabber) {
+        VideoGrabberSheet(
+            pageUrl = activeTab.url,
+            videos = activeTabVideos,
+            isScanning = isActiveTabScanningVideos,
+            onScanAgain = { app.tabManager.scanActiveTabForVideos() },
+            onDownloadVideo = { video ->
+                app.tabManager.downloadDetectedVideo(video, confirmFirst = false)
+            },
+            onCustomizeDownload = { video ->
+                showVideoGrabber = false
+                app.tabManager.downloadDetectedVideo(video, confirmFirst = true)
+            },
+            onDownloadAll = { list ->
+                list.forEach { video ->
+                    app.tabManager.downloadDetectedVideo(video, confirmFirst = false)
+                }
+            },
+            onOpenDownloads = { showDownloads = true },
+            onDismiss = { showVideoGrabber = false }
         )
     }
 

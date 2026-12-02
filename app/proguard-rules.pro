@@ -10,6 +10,10 @@
 -keepclassmembers class com.racikode.browser.browser.MediaPlaybackBridge {
     public *;
 }
+-keep class com.racikode.browser.browser.VideoSnifferBridge { *; }
+-keepclassmembers class com.racikode.browser.browser.VideoSnifferBridge {
+    public *;
+}
 
 # OkHttp & Okio
 -dontwarn okhttp3.**
