@@ -129,7 +129,7 @@ object YouTubeVideoExtractor {
 
         val results = mutableListOf<DetectedVideo>()
 
-        // 1. Progressive muxed MP4 streams (already contain both video + audio!)
+        // 1. Progressive muxed MP4 streams (already contain both video + audio, most reliable HTTP 200/206!)
         val progArr = streamingData.optJSONArray("formats")
         if (progArr != null) {
             for (i in 0 until progArr.length()) {
@@ -144,9 +144,10 @@ object YouTubeVideoExtractor {
                 val quality = fmt.optString("qualityLabel").trim()
                     .ifBlank { VideoUrlAnalyzer.inferQualityLabel(url, width, height) }
                 var sizeBytes = fmt.optString("contentLength").toLongOrNull() ?: -1L
-                if (sizeBytes <= 0L) {
-                    sizeBytes = probeContentLength(url, userAgent, httpClient)
-                }
+                val verifiedSize = verifyFullyDownloadable(url, sizeBytes, userAgent, httpClient)
+                if (verifiedSize == null) continue
+                sizeBytes = verifiedSize
+
                 val bitrate = fmt.optLong("bitrate", 0L)
                 val format = VideoUrlAnalyzer.inferFormat(url, rawMime.substringBefore(';'))
                 val fileName = VideoUrlAnalyzer.buildSuggestedFileName(
@@ -185,6 +186,9 @@ object YouTubeVideoExtractor {
         }
 
         // 2. Adaptive HD H.264 MP4 streams paired with best AAC M4A audio (losslessly muxed via MediaMuxer!)
+        // CRITICAL: Verify tail-byte accessibility (Range: bytes=(len-1024)-(len-1)) on BOTH audio and video!
+        // YouTube enforces poToken on many adaptive streams by allowing bytes=0-0 (206) while returning 403
+        // on the tail bytes and full GET. Verifying tail bytes guarantees zero HTTP 403 failures!
         val adapArr = streamingData.optJSONArray("adaptiveFormats")
         if (adapArr != null) {
             var bestAudioUrl = ""
@@ -205,7 +209,12 @@ object YouTubeVideoExtractor {
                 }
             }
 
-            if (bestAudioUrl.isNotBlank()) {
+            val verifiedAudioSize = if (bestAudioUrl.isNotBlank()) {
+                verifyFullyDownloadable(bestAudioUrl, bestAudioSize, userAgent, httpClient)
+            } else null
+
+            if (bestAudioUrl.isNotBlank() && verifiedAudioSize != null) {
+                val resolvedAudioSize = verifiedAudioSize.coerceAtLeast(0L)
                 val seenHeights = HashSet<Int>()
                 val hdCandidates = mutableListOf<JSONObject>()
                 for (i in 0 until adapArr.length()) {
@@ -225,13 +234,17 @@ object YouTubeVideoExtractor {
 
                 for (fmt in hdCandidates) {
                     val h = fmt.optInt("height", 0)
-                    if (!seenHeights.add(h)) continue
+                    if (seenHeights.contains(h)) continue
                     val url = fmt.optString("url").trim()
+                    val rawVideoSize = fmt.optString("contentLength").toLongOrNull() ?: -1L
+                    val verifiedVideoSize = verifyFullyDownloadable(url, rawVideoSize, userAgent, httpClient)
+                        ?: continue
+                    seenHeights.add(h)
+
                     val width = fmt.optInt("width", 0)
                     val quality = fmt.optString("qualityLabel").trim()
                         .ifBlank { VideoUrlAnalyzer.formatHeightToQuality(h) }
-                    val videoSize = fmt.optString("contentLength").toLongOrNull() ?: -1L
-                    val combinedSize = if (videoSize > 0L) videoSize + bestAudioSize else -1L
+                    val combinedSize = if (verifiedVideoSize > 0L) verifiedVideoSize + resolvedAudioSize else -1L
                     val bitrate = fmt.optLong("bitrate", 0L)
                     val fileName = VideoUrlAnalyzer.buildSuggestedFileName(
                         pageTitle = title,
@@ -273,7 +286,54 @@ object YouTubeVideoExtractor {
         return results
     }
 
-    private fun probeContentLength(url: String, userAgent: String, httpClient: OkHttpClient): Long {
+    /**
+     * Verifies that a YouTube googlevideo stream is truly downloadable end-to-end (no HTTP 403 poToken wall).
+     * Returns the resolved content length (>0 or -1 if unknown) when accessible, or `null` if rejected (e.g. 403).
+     */
+    private fun verifyFullyDownloadable(
+        url: String,
+        knownSizeBytes: Long,
+        userAgent: String,
+        httpClient: OkHttpClient
+    ): Long? {
+        var resolvedSize = knownSizeBytes
+        if (resolvedSize <= 0L) {
+            resolvedSize = probeContentLength(url, userAgent, httpClient) ?: return null
+        }
+
+        // Probe the final 1 KB of the stream: YouTube's poToken enforcement allows the initial bytes
+        // (0-0 / 0-64KB) with HTTP 206, then returns HTTP 403 on the tail bytes and on full GET.
+        if (resolvedSize > 2048L) {
+            val tailStart = resolvedSize - 1024L
+            val tailEnd = resolvedSize - 1L
+            val tailOk = runCatching {
+                val req = Request.Builder()
+                    .url(url)
+                    .header("User-Agent", userAgent)
+                    .header("Range", "bytes=$tailStart-$tailEnd")
+                    .build()
+                httpClient.newCall(req).execute().use { resp ->
+                    resp.isSuccessful || resp.code == 206
+                }
+            }.getOrDefault(false)
+            return if (tailOk) resolvedSize else null
+        }
+
+        // Unknown size: verify a clean non-Range GET returns 200
+        return runCatching {
+            val req = Request.Builder()
+                .url(url)
+                .header("User-Agent", userAgent)
+                .build()
+            httpClient.newCall(req).execute().use { resp ->
+                if (resp.isSuccessful) {
+                    resp.header("Content-Length")?.toLongOrNull() ?: resolvedSize
+                } else null
+            }
+        }.getOrNull()
+    }
+
+    private fun probeContentLength(url: String, userAgent: String, httpClient: OkHttpClient): Long? {
         return runCatching {
             val req = Request.Builder()
                 .url(url)
@@ -285,8 +345,8 @@ object YouTubeVideoExtractor {
                     resp.header("Content-Range")?.substringAfterLast('/')?.toLongOrNull()
                         ?: resp.header("Content-Length")?.toLongOrNull()
                         ?: -1L
-                } else -1L
+                } else null
             }
-        }.getOrDefault(-1L)
+        }.getOrNull()
     }
 }

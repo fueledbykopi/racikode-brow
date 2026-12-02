@@ -31,14 +31,6 @@ class BackgroundCapableWebView(
     private val allowBackgroundPlayback: () -> Boolean
 ) : WebView(context) {
 
-    override fun dispatchWindowVisibilityChanged(visibility: Int) {
-        if (allowBackgroundPlayback() && visibility != View.VISIBLE) {
-            super.dispatchWindowVisibilityChanged(View.VISIBLE)
-        } else {
-            super.dispatchWindowVisibilityChanged(visibility)
-        }
-    }
-
     override fun onWindowVisibilityChanged(visibility: Int) {
         if (allowBackgroundPlayback() && visibility != View.VISIBLE) {
             super.onWindowVisibilityChanged(View.VISIBLE)
@@ -52,14 +44,6 @@ class BackgroundCapableWebView(
             super.onVisibilityChanged(changedView, View.VISIBLE)
         } else {
             super.onVisibilityChanged(changedView, visibility)
-        }
-    }
-
-    override fun onWindowFocusChanged(hasWindowFocus: Boolean) {
-        if (allowBackgroundPlayback() && !hasWindowFocus) {
-            super.onWindowFocusChanged(true)
-        } else {
-            super.onWindowFocusChanged(hasWindowFocus)
         }
     }
 }
@@ -106,9 +90,7 @@ object WebViewFactory {
     }
 
     fun shouldPreferNativeDarkWeb(prefs: BrowserPreferences): Boolean {
-        if (prefs.forceDarkWeb) return true
-        if (!prefs.preferNativeWebsiteDarkMode) return false
-        return com.racikode.browser.ui.theme.BrowserThemes.paletteFor(prefs.selectedTheme).isDark
+        return prefs.preferNativeWebsiteDarkMode || prefs.forceDarkWeb
     }
 
     private fun createThemedWebViewContext(context: Context, preferDark: Boolean): Context {

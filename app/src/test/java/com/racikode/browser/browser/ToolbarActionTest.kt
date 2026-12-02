@@ -28,11 +28,12 @@ class ToolbarActionTest {
     }
 
     @Test
-    fun defaultsToClassicFiveIconSafariToolbarWithMoreMenu() {
+    fun defaultsToClassicSafariToolbarWithHomeAndMoreMenu() {
         assertEquals(
             listOf(
                 ToolbarAction.BACK,
                 ToolbarAction.FORWARD,
+                ToolbarAction.HOME,
                 ToolbarAction.TABS,
                 ToolbarAction.BOOKMARKS,
                 ToolbarAction.MORE

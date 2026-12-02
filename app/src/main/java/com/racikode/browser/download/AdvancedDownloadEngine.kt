@@ -965,7 +965,10 @@ class AdvancedDownloadEngine(
         builder.header("Accept", "*/*")
         val ua = item.userAgent.ifBlank { WebViewFactory.MOBILE_USER_AGENT }
         builder.header("User-Agent", ua)
-        if (item.referer.isNotBlank()) {
+        // YouTube googlevideo streams authenticate purely via signed query params + client UA;
+        // sending web Referer/Origin/Cookies triggers HTTP 403 Forbidden.
+        val isGoogleVideo = item.url.contains("googlevideo.com", ignoreCase = true)
+        if (!isGoogleVideo && item.referer.isNotBlank()) {
             builder.header("Referer", item.referer)
             if (includeOrigin) {
                 val origin = VideoUrlAnalyzer.extractOrigin(item.referer)

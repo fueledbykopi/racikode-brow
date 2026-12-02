@@ -600,8 +600,6 @@ object WebScripts {
         try {
           if (!window.__bgMediaAlive) {
             window.__bgMediaAlive = true;
-            window.__bgUserPaused = false;
-            let lastUserTapMs = 0;
 
             const spoofProp = (obj, prop, val) => {
               try {
@@ -612,9 +610,8 @@ object WebScripts {
             spoofProp(document, 'webkitHidden', false);
             spoofProp(document, 'visibilityState', 'visible');
             spoofProp(document, 'webkitVisibilityState', 'visible');
-            try { document.hasFocus = () => true; } catch (_) {}
 
-            const blockedEvents = new Set(['visibilitychange', 'webkitvisibilitychange', 'pagehide', 'freeze', 'blur']);
+            const blockedEvents = new Set(['visibilitychange', 'webkitvisibilitychange', 'pagehide', 'freeze']);
             const origDocAdd = Document.prototype.addEventListener;
             Document.prototype.addEventListener = function(type, listener, options) {
               if (typeof type === 'string' && blockedEvents.has(type.toLowerCase())) return;
@@ -626,15 +623,7 @@ object WebScripts {
               return origWinAdd.call(this, type, listener, options);
             };
 
-            // Track genuine user interactions so we can distinguish intentional Pause from YouTube background auto-pause
-            const markUserTouch = () => { lastUserTapMs = Date.now(); };
-            origDocAdd.call(document, 'touchstart', markUserTouch, true);
-            origDocAdd.call(document, 'pointerdown', markUserTouch, true);
-            origDocAdd.call(document, 'click', markUserTouch, true);
-            origDocAdd.call(document, 'keydown', markUserTouch, true);
-
             let lastSentKey = '';
-            let wasPlayingRecently = false;
             const resolveMeta = () => {
               const ms = navigator.mediaSession && navigator.mediaSession.metadata;
               const rawTitle = (ms && ms.title) || document.title || location.hostname;
@@ -677,32 +666,9 @@ object WebScripts {
               return false;
             };
 
-            // 1. Prototype hook catches video/audio .play()/.pause() calls
-            const origPlay = HTMLMediaElement.prototype.play;
-            HTMLMediaElement.prototype.play = function() {
-              window.__bgUserPaused = false;
-              wasPlayingRecently = true;
-              const p = origPlay.apply(this, arguments);
-              notifyMediaState(true, false);
-              return p;
-            };
-            const origPause = HTMLMediaElement.prototype.pause;
-            HTMLMediaElement.prototype.pause = function() {
-              const isUserPause = window.__bgUserPaused || (Date.now() - lastUserTapMs < 1300);
-              if (isUserPause) {
-                window.__bgUserPaused = true;
-                wasPlayingRecently = false;
-              }
-              const r = origPause.apply(this, arguments);
-              setTimeout(() => notifyMediaState(anyActiveMedia(), false), 150);
-              return r;
-            };
-
-            // 2. Capture-phase listeners catch playback, seeks, unexpected background pauses, and duration changes
+            // Capture-phase listeners observe real HTML5 playback cleanly without fighting the player
             origDocAdd.call(document, 'playing', (e) => {
               if (e && e.target && (e.target.tagName === 'VIDEO' || e.target.tagName === 'AUDIO')) {
-                window.__bgUserPaused = false;
-                wasPlayingRecently = true;
                 notifyMediaState(true, false);
               }
             }, true);
@@ -722,28 +688,16 @@ object WebScripts {
               }
             }, true);
             origDocAdd.call(document, 'pause', (e) => {
-              const m = e && e.target;
-              if (!m || (m.tagName !== 'VIDEO' && m.tagName !== 'AUDIO')) return;
-              const userInitiated = window.__bgUserPaused || (Date.now() - lastUserTapMs < 1300);
-              if (!userInitiated && wasPlayingRecently && !m.ended && m.readyState >= 2) {
-                // Unexpected background auto-pause (e.g. YouTube visibility / idle guard) -> resume immediately!
-                setTimeout(() => {
-                  if (!window.__bgUserPaused && m.paused && !m.ended) {
-                    origPlay.call(m).catch(() => {});
-                  }
-                }, 120);
-                return;
+              if (e && e.target && (e.target.tagName === 'VIDEO' || e.target.tagName === 'AUDIO')) {
+                setTimeout(() => notifyMediaState(anyActiveMedia(), false), 220);
               }
-              setTimeout(() => notifyMediaState(anyActiveMedia(), false), 180);
             }, true);
             origDocAdd.call(document, 'ended', () => {
-              wasPlayingRecently = false;
               setTimeout(() => notifyMediaState(anyActiveMedia(), false), 150);
             }, true);
 
-            // 3. Gentle watchdog (every 8s) ONLY to auto-dismiss YouTube "Continue watching?" idle dialogs
+            // Gentle watchdog (every 10s) ONLY to auto-dismiss YouTube "Continue watching?" idle dialogs
             setInterval(() => {
-              if (!wasPlayingRecently || window.__bgUserPaused) return;
               if (location.hostname.includes('youtube.com')) {
                 document.querySelectorAll('yt-confirm-dialog-renderer #confirm-button, ytm-confirm-dialog-renderer button, tp-yt-paper-dialog #confirm-button').forEach(btn => {
                   const txt = (btn.innerText || '').toLowerCase();
@@ -752,13 +706,7 @@ object WebScripts {
                   }
                 });
               }
-              const media = getPrimaryMedia();
-              if (media && media.paused && !media.ended && media.readyState >= 2 && (Date.now() - lastUserTapMs > 3000)) {
-                origPlay.call(media).catch(() => {});
-              } else if (media && !media.paused) {
-                notifyMediaState(true, false);
-              }
-            }, 8000);
+            }, 10000);
           }
         } catch (_) {}
     """

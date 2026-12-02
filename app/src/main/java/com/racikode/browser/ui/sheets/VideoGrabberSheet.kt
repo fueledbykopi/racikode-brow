@@ -84,8 +84,8 @@ private fun formatVideoSizeDisplay(video: DetectedVideo): String {
 }
 
 /**
- * Proactive Liquid Glass floating banner telling the user that downloadable video(s)
- * were detected on the current webpage, with clear quality and file size preview.
+ * Compact, non-intrusive 2-second floating pill notifying the user that downloadable video(s)
+ * were detected on the current webpage without obstructing the main browser UI.
  */
 @Composable
 fun VideoFoundFloatingPrompt(
@@ -101,112 +101,56 @@ fun VideoFoundFloatingPrompt(
 
     val topPick = downloadable.firstOrNull { it.isRecommended } ?: downloadable.first()
     val sizeText = if (topPick.sizeBytes > 0L) formatVideoSizeDisplay(topPick) else ""
-    val pickSummary = buildString {
-        if (topPick.qualityLabel.isNotBlank()) {
-            append(topPick.qualityLabel)
-            append(" ")
-        }
-        append(topPick.format.badge)
+    val labelText = buildString {
+        append(if (downloadable.size == 1) "1 Video" else "${downloadable.size} Video")
         if (sizeText.isNotEmpty()) {
             append(" • ")
             append(sizeText)
-        } else if (topPick.durationSec > 0L) {
+        } else if (topPick.qualityLabel.isNotBlank()) {
             append(" • ")
-            append(VideoUrlAnalyzer.formatDuration(topPick.durationSec))
+            append(topPick.qualityLabel)
         }
     }
 
     LiquidGlassContainer(
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(horizontal = 14.dp),
-        shape = RoundedCornerShape(22.dp),
+        modifier = modifier.padding(horizontal = 20.dp),
+        shape = RoundedCornerShape(50),
         isPrivate = isPrivate,
-        elevation = 18.dp
+        elevation = 10.dp
     ) {
         Row(
             modifier = Modifier
-                .fillMaxWidth()
                 .clickable { onOpenGrabber() }
-                .padding(horizontal = 12.dp, vertical = 10.dp),
+                .padding(horizontal = 13.dp, vertical = 7.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
+            horizontalArrangement = Arrangement.spacedBy(7.dp)
         ) {
-            Box(
-                modifier = Modifier
-                    .size(38.dp)
-                    .clip(CircleShape)
-                    .background(theme.primaryAccent.copy(alpha = 0.2f)),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.OndemandVideo,
-                    contentDescription = null,
-                    tint = theme.primaryAccent,
-                    modifier = Modifier.size(21.dp)
-                )
-            }
-
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = if (downloadable.size == 1) {
-                        "1 Video Siap Diunduh"
-                    } else {
-                        "${downloadable.size} Video Ditemukan"
-                    },
-                    color = theme.onSurface,
-                    fontSize = 13.5.sp,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = "Terbaik: $pickSummary",
-                    color = theme.onSurfaceMuted,
-                    fontSize = 12.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-
-            Surface(
-                shape = RoundedCornerShape(14.dp),
+            Icon(
+                imageVector = Icons.Rounded.OndemandVideo,
+                contentDescription = null,
+                tint = theme.primaryAccent,
+                modifier = Modifier.size(16.dp)
+            )
+            Text(
+                text = labelText,
+                color = theme.onSurface,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = "•",
+                color = theme.onSurfaceMuted,
+                fontSize = 11.sp
+            )
+            Text(
+                text = "Unduh",
                 color = theme.primaryAccent,
-                modifier = Modifier
-                    .clip(RoundedCornerShape(14.dp))
-                    .clickable { onOpenGrabber() }
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Download,
-                        contentDescription = null,
-                        tint = Color.White,
-                        modifier = Modifier.size(14.dp)
-                    )
-                    Text(
-                        text = "Pilih",
-                        color = Color.White,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
-            }
-
-            IconButton(
-                onClick = onDismiss,
-                modifier = Modifier.size(28.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Close,
-                    contentDescription = "Tutup",
-                    tint = theme.onSurfaceMuted,
-                    modifier = Modifier.size(16.dp)
-                )
-            }
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1
+            )
         }
     }
 }

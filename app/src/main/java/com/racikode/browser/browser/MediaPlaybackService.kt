@@ -8,9 +8,6 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
-import android.media.AudioAttributes
-import android.media.AudioFocusRequest
-import android.media.AudioManager
 import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.IBinder
@@ -29,18 +26,15 @@ import com.racikode.browser.RacikodeApp
  * High-stability Android MediaStyle Foreground Service (`mediaPlayback`) for smooth,
  * stutter-free background YouTube & HTML5 audio/video playback:
  * - Holds PARTIAL_WAKE_LOCK & low-latency WifiLock ONLY while actively playing (prevents Doze/CPU audio stuttering)
- * - Properly manages AudioFocus so Android/OEM killers don't kill background playback
+ * - NEVER requests AudioFocus itself so it never steals AudioFocus away from Chromium WebView's own audio track!
  * - Lets SystemUI advance the MediaSession seekbar natively at 1.0x without 2-second IPC/notification spam
  */
 class MediaPlaybackService : Service() {
 
     private lateinit var notificationManager: NotificationManager
-    private lateinit var audioManager: AudioManager
     private var mediaSession: MediaSessionCompat? = null
     private var wakeLock: PowerManager.WakeLock? = null
     private var wifiLock: WifiManager.WifiLock? = null
-    private var audioFocusRequest: AudioFocusRequest? = null
-    private var pausedByTransientFocusLoss: Boolean = false
     private var isForegroundStarted: Boolean = false
 
     private var currentTitle: String = "BrowserGuweh Media"
@@ -49,43 +43,9 @@ class MediaPlaybackService : Service() {
     private var currentPositionMs: Long = 0L
     private var currentDurationMs: Long = 0L
 
-    private val audioFocusListener = AudioManager.OnAudioFocusChangeListener { focusChange ->
-        val app = application as? RacikodeApp ?: return@OnAudioFocusChangeListener
-        when (focusChange) {
-            AudioManager.AUDIOFOCUS_LOSS -> {
-                pausedByTransientFocusLoss = false
-                if (isPlaying) {
-                    isPlaying = false
-                    app.tabManager.pauseBackgroundMedia()
-                    releasePlaybackLocks()
-                    updateSessionAndNotification()
-                }
-            }
-            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
-                if (isPlaying) {
-                    pausedByTransientFocusLoss = true
-                    isPlaying = false
-                    app.tabManager.pauseBackgroundMedia()
-                    releasePlaybackLocks()
-                    updateSessionAndNotification()
-                }
-            }
-            AudioManager.AUDIOFOCUS_GAIN -> {
-                if (pausedByTransientFocusLoss) {
-                    pausedByTransientFocusLoss = false
-                    isPlaying = true
-                    acquirePlaybackLocks()
-                    app.tabManager.playBackgroundMedia()
-                    updateSessionAndNotification()
-                }
-            }
-        }
-    }
-
     override fun onCreate() {
         super.onCreate()
         notificationManager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        audioManager = getSystemService(Context.AUDIO_SERVICE) as AudioManager
         ensureChannel()
         initMediaSession()
         initLocks()
@@ -101,7 +61,6 @@ class MediaPlaybackService : Service() {
                     releasePlaybackLocks()
                 } else {
                     isPlaying = true
-                    requestAudioFocus()
                     acquirePlaybackLocks()
                     app.tabManager.playBackgroundMedia()
                 }
@@ -124,7 +83,7 @@ class MediaPlaybackService : Service() {
             }
             ACTION_STOP -> {
                 app.tabManager.stopBackgroundMedia()
-                releaseAllAudioResources()
+                releasePlaybackLocks()
                 isForegroundStarted = false
                 stopForeground(STOP_FOREGROUND_REMOVE)
                 stopSelf()
@@ -140,7 +99,6 @@ class MediaPlaybackService : Service() {
                 if (dur > 0L) currentDurationMs = dur
 
                 if (isPlaying) {
-                    requestAudioFocus()
                     acquirePlaybackLocks()
                 } else {
                     releasePlaybackLocks()
@@ -176,7 +134,7 @@ class MediaPlaybackService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onDestroy() {
-        releaseAllAudioResources()
+        releasePlaybackLocks()
         runCatching {
             mediaSession?.isActive = false
             mediaSession?.release()
@@ -232,36 +190,11 @@ class MediaPlaybackService : Service() {
         }
     }
 
-    private fun requestAudioFocus() {
-        runCatching {
-            if (audioFocusRequest == null) {
-                val attrs = AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_MEDIA)
-                    .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
-                    .build()
-                audioFocusRequest = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
-                    .setAudioAttributes(attrs)
-                    .setWillPauseWhenDucked(false)
-                    .setOnAudioFocusChangeListener(audioFocusListener)
-                    .build()
-            }
-            audioFocusRequest?.let { audioManager.requestAudioFocus(it) }
-        }
-    }
-
-    private fun releaseAllAudioResources() {
-        releasePlaybackLocks()
-        runCatching {
-            audioFocusRequest?.let { audioManager.abandonAudioFocusRequest(it) }
-        }
-    }
-
     private fun initMediaSession() {
         val session = MediaSessionCompat(this, "BrowserGuwehMedia")
         session.setCallback(object : MediaSessionCompat.Callback() {
             override fun onPlay() {
                 isPlaying = true
-                requestAudioFocus()
                 acquirePlaybackLocks()
                 (application as RacikodeApp).tabManager.playBackgroundMedia()
                 updateSessionAndNotification()
@@ -297,7 +230,7 @@ class MediaPlaybackService : Service() {
 
             override fun onStop() {
                 (application as RacikodeApp).tabManager.stopBackgroundMedia()
-                releaseAllAudioResources()
+                releasePlaybackLocks()
                 isForegroundStarted = false
                 stopForeground(STOP_FOREGROUND_REMOVE)
                 stopSelf()

@@ -408,13 +408,13 @@ fun BrowserScreen(
             }
         }
 
-        // 2.5 Proactive "Video Found" Notification Banner (auto-dismisses after 3 seconds; tap opens Video Grabber)
+        // 2.5 Proactive "Video Found" Notification Pill (auto-dismisses after 2 seconds; compact & non-intrusive)
         val currentVideoPromptKey = "${activeTab.id}|${activeTab.url.substringBefore('#')}"
         LaunchedEffect(currentVideoPromptKey, downloadableVideoCount, activeTab.isStartPage) {
             if (!activeTab.isStartPage && downloadableVideoCount > 0 && lastShownVideoToastKey != currentVideoPromptKey) {
                 lastShownVideoToastKey = currentVideoPromptKey
                 videoToastVisible = true
-                delay(3000L)
+                delay(2000L)
                 videoToastVisible = false
             } else if (activeTab.isStartPage || downloadableVideoCount == 0) {
                 videoToastVisible = false

@@ -354,9 +354,19 @@ private fun CompactIos26FloatingBar(
         label = "ios26_compact_pad"
     )
     val leftAction = toolbarActions.firstOrNull() ?: ToolbarAction.BACK
-    // Pick up to 3 right orbs (preferring the tail items so TABS / MORE stay visible when user picks 5-6 items)
+    // Pick up to 3 right orbs (preferring HOME, TABS & MORE so essential controls stay visible)
     val remaining = toolbarActions.drop(1)
-    val rightActions = if (remaining.size <= 3) remaining else remaining.takeLast(3)
+    val rightActions = when {
+        remaining.size <= 3 -> remaining
+        remaining.contains(ToolbarAction.HOME) &&
+            remaining.contains(ToolbarAction.TABS) &&
+            remaining.contains(ToolbarAction.MORE) -> listOf(
+            ToolbarAction.HOME,
+            ToolbarAction.TABS,
+            ToolbarAction.MORE
+        )
+        else -> remaining.takeLast(3)
+    }
     val orbSize = if (rightActions.size >= 3) 40.dp else 44.dp
     val orbSpacing = if (rightActions.size >= 3) 6.dp else 8.dp
 

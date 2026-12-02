@@ -26,7 +26,7 @@ data class BrowserPreferences(
     val stripTrackingParams: Boolean = true,
     val blockThirdPartyCookies: Boolean = true,
     val preferNativeWebsiteDarkMode: Boolean = true,
-    val forceDarkWeb: Boolean = true,
+    val forceDarkWeb: Boolean = false,
     val hasSeenOnboarding: Boolean = false,
     val desktopModeDefault: Boolean = false,
     val backgroundMediaPlayback: Boolean = true,
@@ -75,7 +75,7 @@ class PreferencesManager(context: Context) {
             stripTrackingParams = prefs.getBoolean("strip_tracking_params", true),
             blockThirdPartyCookies = prefs.getBoolean("block_3p_cookies", true),
             preferNativeWebsiteDarkMode = prefs.getBoolean("prefer_native_website_dark_mode", true),
-            forceDarkWeb = prefs.getBoolean("force_dark_web_v2", true),
+            forceDarkWeb = prefs.getBoolean("force_dark_web_v3", false),
             hasSeenOnboarding = prefs.getBoolean("has_seen_onboarding_v2", false),
             desktopModeDefault = prefs.getBoolean("desktop_mode_default", false),
             backgroundMediaPlayback = prefs.getBoolean("background_media_playback", true),
@@ -167,7 +167,7 @@ class PreferencesManager(context: Context) {
     }
 
     fun setForceDarkWeb(enabled: Boolean) {
-        prefs.edit().putBoolean("force_dark_web_v2", enabled).apply()
+        prefs.edit().putBoolean("force_dark_web_v3", enabled).apply()
         _state.update { it.copy(forceDarkWeb = enabled) }
     }
 
@@ -247,16 +247,23 @@ class PreferencesManager(context: Context) {
     }
 
     private fun loadToolbarActions(): List<ToolbarAction> {
-        val v3 = prefs.getString("toolbar_actions_v3", null)
-        if (!v3.isNullOrBlank()) {
-            return ToolbarAction.parseList(v3)
+        val v4 = prefs.getString("toolbar_actions_v4", null)
+        if (!v4.isNullOrBlank()) {
+            return ToolbarAction.parseList(v4)
         }
-        val legacyV2 = prefs.getString("toolbar_actions_v2", null)
-        if (!legacyV2.isNullOrBlank()) {
-            val migrated = ToolbarAction.parseList(legacyV2)
-                .map { if (it == ToolbarAction.SETTINGS) ToolbarAction.MORE else it }
-                .distinct()
-            if (migrated.size >= 2) return migrated
+        val legacyV3 = prefs.getString("toolbar_actions_v3", null)
+        if (!legacyV3.isNullOrBlank()) {
+            val parsed = ToolbarAction.parseList(legacyV3).toMutableList()
+            if (!parsed.contains(ToolbarAction.HOME) && parsed.size < 6) {
+                val insertIdx = when {
+                    parsed.contains(ToolbarAction.FORWARD) -> parsed.indexOf(ToolbarAction.FORWARD) + 1
+                    parsed.contains(ToolbarAction.BACK) -> parsed.indexOf(ToolbarAction.BACK) + 1
+                    else -> 0
+                }
+                parsed.add(insertIdx.coerceIn(0, parsed.size), ToolbarAction.HOME)
+                return parsed.distinct()
+            }
+            if (parsed.contains(ToolbarAction.HOME)) return parsed
         }
         return ToolbarAction.DefaultActions
     }
@@ -273,7 +280,7 @@ class PreferencesManager(context: Context) {
 
     fun setToolbarActions(actions: List<ToolbarAction>) {
         val clean = actions.distinct().ifEmpty { ToolbarAction.DefaultActions }
-        prefs.edit().putString("toolbar_actions_v3", ToolbarAction.serializeList(clean)).apply()
+        prefs.edit().putString("toolbar_actions_v4", ToolbarAction.serializeList(clean)).apply()
         _state.update { it.copy(toolbarActions = clean) }
     }
 
