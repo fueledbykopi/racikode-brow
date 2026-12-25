@@ -16,6 +16,7 @@ object WebScripts {
     fun buildDocumentStartScript(
         enableShields: Boolean,
         enableAntiFingerprint: Boolean,
+        enableVideoClickHijack: Boolean = true,
         enableBackgroundMedia: Boolean = true,
         preferDarkColorScheme: Boolean = true
     ): String {
@@ -25,6 +26,7 @@ object WebScripts {
                 window.__bgDocStartDone = true;
                 ${if (preferDarkColorScheme) PREFERS_DARK_SCHEME_HOOK else ""}
                 ${if (enableShields) ANTI_ADBLOCK_AND_POPUP_GUARD else ""}
+                ${if (enableShields && enableVideoClickHijack) VIDEO_CLICK_HIJACK_SHIELD_SCRIPT else ""}
                 ${if (enableShields) YOUTUBE_JSON_PRUNER else ""}
                 ${if (enableShields && enableAntiFingerprint) ANTI_FINGERPRINT_SCRIPT else ""}
                 ${if (enableBackgroundMedia) BACKGROUND_MEDIA_SCRIPT else ""}
@@ -45,6 +47,7 @@ object WebScripts {
         enableAntiAdblock: Boolean,
         enableAntiFingerprint: Boolean,
         enableYoutubeAdSkip: Boolean,
+        enableVideoClickHijack: Boolean = true,
         forceDarkWeb: Boolean,
         preferNativeDark: Boolean = true,
         enableBackgroundMedia: Boolean = true,
@@ -57,7 +60,9 @@ object WebScripts {
 
         return """
             (function() {
+              window.__bgVideoHijackShield = ${if (enableVideoClickHijack) "true" else "false"};
               ${if (enableAntiAdblock) ANTI_ADBLOCK_AND_POPUP_GUARD else ""}
+              ${if (enableVideoClickHijack) VIDEO_CLICK_HIJACK_SHIELD_SCRIPT else ""}
               ${if (enableAntiAdblock) YOUTUBE_JSON_PRUNER else ""}
               ${if (enableAntiFingerprint) ANTI_FINGERPRINT_SCRIPT else ""}
               ${if (enableCosmetic && escapedCss.isNotEmpty()) buildCosmeticInjector(escapedCss) else ""}
@@ -361,10 +366,13 @@ object WebScripts {
             window.sniffAdBlock = window.sniffAdBlock || noopDetector;
             window.google_ad_status = 1;
             window.adsbygoogle = window.adsbygoogle || { loaded: true, push: function() {} };
-            const badPopupRe = /(popads|popcash|propeller|adsterra|clickadu|monetag|exoclick|exdynsrv|hilltopads|admaven|onclick|onclkds|juicyads|trafficjunky|effectivegatecpm|highperformanceformat|profitablecpmrate|adcash|bidgear|adskeeper|plugrush|evadav|notix|propush|galaksion)/i;
+            const badPopupRe = /(popads|popcash|propeller|adsterra|clickadu|monetag|exoclick|exdynsrv|hilltopads|admaven|onclick|onclkds|juicyads|trafficjunky|effectivegatecpm|highperformanceformat|profitablecpmrate|adcash|bidgear|adskeeper|plugrush|evadav|notix|propush|galaksion|shope\.ee|s\.shopee|tokopedia\.link|c\.lazada|onelink\.me|adjust\.com|appsflyer\.com|magsrv|realsrv|tsyndicate|twinrdsrv|pemsrv|wpadmngr|rtmark)/i;
             const origOpen = window.open;
             window.open = function(url, name, specs) {
               if (!url || url === 'about:blank' || (typeof url === 'string' && badPopupRe.test(url))) {
+                return null;
+              }
+              if (window.__bgVideoHijackShield !== false && window.__bgLastVideoTapMs && (Date.now() - window.__bgLastVideoTapMs < 1500)) {
                 return null;
               }
               return origOpen ? origOpen.apply(window, arguments) : null;
@@ -376,6 +384,140 @@ object WebScripts {
                 if (typeof url === 'string' && beaconBlockRe.test(url)) return true;
                 return origBeacon(url, data);
               };
+            }
+          }
+        } catch (_) {}
+    """
+
+    /**
+     * Video Click-Hijack & Invisible Overlay Shield (Default ON, Toggleable):
+     * Eliminates transparent click-catcher overlays placed over <video> players on streaming sites,
+     * blocks synthetic `_blank` pop-under anchor clicks & forced external app schemes (intent://,
+     * shopee://, market://), while forwarding the user's tap cleanly to the actual video player!
+     */
+    private const val VIDEO_CLICK_HIJACK_SHIELD_SCRIPT = """
+        try {
+          if (!window.__bgVideoHijackInstalled) {
+            window.__bgVideoHijackInstalled = true;
+            window.__bgVideoHijackShield = true;
+            window.__bgLastVideoTapMs = 0;
+
+            const badSchemeRe = /^(intent:|market:|shopee:|shopeeid:|lazada:|tokopedia:|tiktok:|snssdk|bukalapak:|blibli:|kwai:|snackvideo:)/i;
+            const badRedirectRe = /(shope\.ee|s\.shopee|shp\.ee|c\.lazada|tokopedia\.link|play\.google\.com\/store\/apps|onelink\.me|popads|popcash|propeller|adsterra|clickadu|monetag|exoclick|hilltopads|admaven|onclick|onclkds|juicyads|trafficjunky|effectivegatecpm|highperformanceformat|profitablecpmrate|magsrv|realsrv|tsyndicate|twinrdsrv|bidgear|adskeeper|plugrush|evadav|galaksion|acscdn)/i;
+
+            // Block synthetic a.click() pop-unders spawned by hijack scripts right after tapping video
+            const origAnchorClick = HTMLAnchorElement.prototype.click;
+            HTMLAnchorElement.prototype.click = function() {
+              try {
+                if (window.__bgVideoHijackShield) {
+                  const href = String(this.href || this.getAttribute('href') || '');
+                  const target = String(this.target || '').toLowerCase();
+                  const recentVideoTap = window.__bgLastVideoTapMs && (Date.now() - window.__bgLastVideoTapMs < 1500);
+                  if (badSchemeRe.test(href) || badRedirectRe.test(href)) return;
+                  if (recentVideoTap && (target === '_blank' || !href.includes(location.hostname))) return;
+                }
+              } catch (_) {}
+              return origAnchorClick.apply(this, arguments);
+            };
+
+            const rectsOverlap = (a, b) => {
+              return !(a.right < b.left || a.left > b.right || a.bottom < b.top || a.top > b.bottom);
+            };
+
+            const isTransparentOverlay = (el, videoRects) => {
+              if (!el || el === document.body || el === document.documentElement) return false;
+              const tag = (el.tagName || '').toUpperCase();
+              if (tag === 'VIDEO' || tag === 'BUTTON' || tag === 'INPUT' || tag === 'SOURCE') return false;
+              if (el.querySelector && el.querySelector('video')) return false;
+              const st = getComputedStyle(el);
+              if (st.pointerEvents === 'none' || st.display === 'none' || st.visibility === 'hidden') return false;
+              const pos = st.position;
+              if (pos !== 'fixed' && pos !== 'absolute') return false;
+              const rect = el.getBoundingClientRect();
+              if (rect.width < 120 || rect.height < 90) return false;
+
+              const coversVideo = videoRects.some(vr => {
+                if (!rectsOverlap(rect, vr)) return false;
+                const ow = Math.min(rect.right, vr.right) - Math.max(rect.left, vr.left);
+                const oh = Math.min(rect.bottom, vr.bottom) - Math.max(rect.top, vr.top);
+                return (ow * oh) >= (vr.width * vr.height * 0.45);
+              });
+              if (!coversVideo) return false;
+
+              const txt = (el.innerText || '').trim();
+              const hasControls = !!el.querySelector('button, input, [role="slider"], [class*="control"], [class*="play"], [class*="seek"], [class*="progress"]');
+              if (hasControls) return false;
+
+              const opacity = parseFloat(st.opacity || '1');
+              const bg = (st.backgroundColor || '').toLowerCase();
+              const isInvisible = opacity <= 0.12 || bg === 'transparent' || bg === 'rgba(0, 0, 0, 0)';
+              const href = el.getAttribute && (el.getAttribute('href') || '');
+              const isExternalLink = tag === 'A' && href && (badSchemeRe.test(href) || badRedirectRe.test(href) || (href.startsWith('http') && !href.includes(location.hostname)));
+
+              if (isExternalLink) return true;
+              if (isInvisible && txt.length === 0 && (tag === 'A' || tag === 'DIV' || tag === 'SPAN' || tag === 'SECTION')) {
+                const z = parseInt(st.zIndex, 10);
+                if (!isNaN(z) && z >= 10) return true;
+                if (el.getAttribute('onclick') || tag === 'A') return true;
+              }
+              return false;
+            };
+
+            const stripVideoOverlays = () => {
+              if (!window.__bgVideoHijackShield) return;
+              const videos = Array.from(document.querySelectorAll('video, iframe[src*="player"], iframe[src*="embed"], .jwplayer, .video-js, .plyr, .dplayer'));
+              if (videos.length === 0) return;
+              const videoRects = videos.map(v => v.getBoundingClientRect()).filter(r => r.width >= 150 && r.height >= 100);
+              if (videoRects.length === 0) return;
+
+              document.querySelectorAll('a[href], div, span, section').forEach(el => {
+                try {
+                  if (isTransparentOverlay(el, videoRects)) {
+                    el.style.setProperty('pointer-events', 'none', 'important');
+                    el.style.setProperty('display', 'none', 'important');
+                  }
+                } catch (_) {}
+              });
+            };
+
+            // Capture-phase click guard: if user taps near/on a <video>, strip any hijack overlay and stop bubbling to popunder scripts
+            const guardTap = (e) => {
+              if (!window.__bgVideoHijackShield) return;
+              const target = e.target;
+              if (!target || !target.closest) return;
+
+              const anchor = target.closest('a[href]');
+              if (anchor) {
+                const href = String(anchor.href || anchor.getAttribute('href') || '');
+                if (badSchemeRe.test(href) || badRedirectRe.test(href)) {
+                  e.preventDefault();
+                  e.stopImmediatePropagation();
+                  anchor.style.setProperty('pointer-events', 'none', 'important');
+                  return;
+                }
+              }
+
+              const inVideo = target.tagName === 'VIDEO' ||
+                !!target.closest('video, .jwplayer, .video-js, .plyr, .dplayer, .artplayer-app, [class*="video-player"], [class*="html5-video-player"]');
+              if (inVideo) {
+                window.__bgLastVideoTapMs = Date.now();
+                stripVideoOverlays();
+              }
+            };
+
+            document.addEventListener('pointerdown', guardTap, true);
+            document.addEventListener('touchstart', guardTap, true);
+            document.addEventListener('click', guardTap, true);
+
+            const runInitial = () => {
+              stripVideoOverlays();
+              setTimeout(stripVideoOverlays, 900);
+              setTimeout(stripVideoOverlays, 2500);
+            };
+            if (document.readyState === 'loading') {
+              document.addEventListener('DOMContentLoaded', runInitial, { once: true });
+            } else {
+              runInitial();
             }
           }
         } catch (_) {}
@@ -1045,31 +1187,111 @@ object WebScripts {
                 }
               }
 
-              // YouTube direct progressive MP4 streams from ytInitialPlayerResponse (when unencrypted URLs exist)
+              // YouTube live player response extraction (ytInitialPlayerResponse + movie_player.getPlayerResponse)
               try {
-                const ytResp = window.ytInitialPlayerResponse;
+                const mp = document.getElementById('movie_player');
+                const ytResp = (mp && typeof mp.getPlayerResponse === 'function' ? mp.getPlayerResponse() : null) || window.ytInitialPlayerResponse;
                 const sd = ytResp && ytResp.streamingData;
                 const ytTitle = (ytResp && ytResp.videoDetails && ytResp.videoDetails.title) || pageTitle;
                 const ytDur = parseInt((ytResp && ytResp.videoDetails && ytResp.videoDetails.lengthSeconds) || '0', 10) || 0;
-                if (sd && Array.isArray(sd.formats)) {
-                  for (let f = 0; f < sd.formats.length; f++) {
-                    const fmt = sd.formats[f];
-                    if (fmt && typeof fmt.url === 'string' && fmt.url.startsWith('http')) {
-                      pushItem({
-                        url: fmt.url,
-                        title: ytTitle,
-                        mimeType: (fmt.mimeType || 'video/mp4').split(';')[0],
-                        width: fmt.width || 0,
-                        height: fmt.height || 0,
-                        durationSec: ytDur,
-                        poster: '',
-                        quality: fmt.qualityLabel || '',
-                        source: 'dom'
-                      });
+                if (sd) {
+                  if (typeof sd.hlsManifestUrl === 'string' && sd.hlsManifestUrl.startsWith('http')) {
+                    pushItem({
+                      url: sd.hlsManifestUrl,
+                      title: ytTitle,
+                      mimeType: 'application/vnd.apple.mpegurl',
+                      width: 0,
+                      height: 0,
+                      durationSec: ytDur,
+                      poster: '',
+                      quality: 'HLS',
+                      source: 'yt_live'
+                    });
+                  }
+                  if (Array.isArray(sd.formats)) {
+                    for (let f = 0; f < sd.formats.length; f++) {
+                      const fmt = sd.formats[f];
+                      if (fmt && typeof fmt.url === 'string' && fmt.url.startsWith('http')) {
+                        pushItem({
+                          url: fmt.url,
+                          title: ytTitle,
+                          mimeType: (fmt.mimeType || 'video/mp4').split(';')[0],
+                          width: fmt.width || 0,
+                          height: fmt.height || 0,
+                          durationSec: ytDur,
+                          poster: '',
+                          quality: fmt.qualityLabel || '',
+                          source: 'yt_live'
+                        });
+                      }
+                    }
+                  }
+                  if (Array.isArray(sd.adaptiveFormats)) {
+                    let bestAudio = '';
+                    let bestAudioBr = 0;
+                    for (let a = 0; a < sd.adaptiveFormats.length; a++) {
+                      const af = sd.adaptiveFormats[a];
+                      if (af && typeof af.url === 'string' && af.url.startsWith('http') && String(af.mimeType || '').startsWith('audio/mp4')) {
+                        const br = af.bitrate || 0;
+                        if (br >= bestAudioBr) { bestAudioBr = br; bestAudio = af.url; }
+                      }
+                    }
+                    if (bestAudio) {
+                      for (let v = 0; v < sd.adaptiveFormats.length; v++) {
+                        const vf = sd.adaptiveFormats[v];
+                        const mt = String((vf && vf.mimeType) || '');
+                        if (vf && typeof vf.url === 'string' && vf.url.startsWith('http') && mt.startsWith('video/mp4') && mt.includes('avc1') && (vf.height || 0) >= 360) {
+                          pushItem({
+                            url: vf.url,
+                            audioUrl: bestAudio,
+                            title: ytTitle,
+                            mimeType: 'video/mp4',
+                            width: vf.width || 0,
+                            height: vf.height || 0,
+                            durationSec: ytDur,
+                            poster: '',
+                            quality: vf.qualityLabel || '',
+                            source: 'yt_live'
+                          });
+                        }
+                      }
                     }
                   }
                 }
               } catch (_) {}
+
+              // Universal inline <script> config extractor (JWPlayer, Video.js, Plyr, Clappr, DPlayer, TikTok, IG, anime/movie sites)
+              if (forceRescan && !location.hostname.includes('youtube.com')) {
+                try {
+                  const scripts = document.querySelectorAll('script:not([src])');
+                  const inlineVidRe = /https?:\\?\/\\?\/[^"'\s<>\\]+?\.(?:m3u8|mp4|webm|mpd)(?:\\?\/[^"'\s<>]*)?(?:\?[^"'\s<>]*)?/gi;
+                  let matchedInline = 0;
+                  for (let si = 0; si < scripts.length && matchedInline < 12; si++) {
+                    const txt = scripts[si].textContent || '';
+                    if (txt.length < 20 || txt.length > 180000) continue;
+                    if (!txt.includes('.m3u8') && !txt.includes('.mp4') && !txt.includes('.mpd')) continue;
+                    const hits = txt.match(inlineVidRe);
+                    if (!hits) continue;
+                    for (let hi = 0; hi < hits.length && matchedInline < 12; hi++) {
+                      const clean = hits[hi].replace(/\\\//g, '/').replace(/\\u0026/g, '&');
+                      if (clean.length > 12 && !clean.includes('ad_') && !clean.includes('vast')) {
+                        pushItem({
+                          url: clean,
+                          title: pageTitle,
+                          mimeType: '',
+                          width: 0,
+                          height: 0,
+                          durationSec: 0,
+                          poster: '',
+                          quality: '',
+                          source: 'network'
+                        });
+                        matchedInline++;
+                      }
+                    }
+                  }
+                } catch (_) {}
+              }
 
               // Scan same-origin iframes for embedded <video> players
               try {

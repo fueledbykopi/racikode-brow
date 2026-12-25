@@ -60,23 +60,34 @@ fun LiquidGlassContainer(
     val theme = LocalBrowserTheme.current
     val darkGlass = theme.isDark || isPrivate
 
+    val isMinimalist = theme.motif == com.racikode.browser.ui.theme.ThemeMotif.MINIMALIST
+
     val baseFill = tintOverride ?: when {
-        isPrivate -> Color(0xCC181722)
-        theme.isDark -> theme.glassPill.copy(alpha = 0.80f)
-        else -> Color(0xD8FAFBFD)
+        isPrivate -> Color(0xC2181722)
+        isMinimalist -> Color(0xC41D1C1B)
+        theme.isDark -> theme.glassPill.copy(alpha = 0.76f)
+        else -> Color(0xD2FAFBFD)
     }
 
     val rimBrush = if (darkGlass) {
-        Brush.verticalGradient(
-            0.0f to Color.White.copy(alpha = 0.36f),
-            0.22f to theme.primaryAccent.copy(alpha = 0.28f),
-            0.55f to theme.glassBorder.copy(alpha = 0.24f),
-            0.85f to theme.secondaryAccent.copy(alpha = 0.14f),
-            1.0f to Color.White.copy(alpha = 0.22f)
-        )
+        if (isMinimalist) {
+            Brush.verticalGradient(
+                0.0f to Color.White.copy(alpha = 0.24f),
+                0.45f to Color.White.copy(alpha = 0.09f),
+                1.0f to Color.White.copy(alpha = 0.14f)
+            )
+        } else {
+            Brush.verticalGradient(
+                0.0f to Color.White.copy(alpha = 0.32f),
+                0.24f to theme.primaryAccent.copy(alpha = 0.22f),
+                0.55f to theme.glassBorder.copy(alpha = 0.20f),
+                0.85f to theme.secondaryAccent.copy(alpha = 0.12f),
+                1.0f to Color.White.copy(alpha = 0.18f)
+            )
+        }
     } else {
         Brush.verticalGradient(
-            0.0f to Color.White.copy(alpha = 0.98f),
+            0.0f to Color.White.copy(alpha = 0.96f),
             0.25f to Color(0xA6DCEBFF),
             0.55f to Color(0x4094A3B8),
             0.85f to Color(0x66FFFFFF),
@@ -86,15 +97,15 @@ fun LiquidGlassContainer(
 
     val innerLensSheen = if (darkGlass) {
         Brush.verticalGradient(
-            0.0f to Color.White.copy(alpha = 0.14f),
-            0.38f to Color.White.copy(alpha = 0.03f),
+            0.0f to Color.White.copy(alpha = if (isMinimalist) 0.09f else 0.13f),
+            0.38f to Color.White.copy(alpha = 0.02f),
             0.65f to Color.Transparent,
-            1.0f to theme.primaryAccent.copy(alpha = 0.10f)
+            1.0f to if (isMinimalist) Color.Black.copy(alpha = 0.08f) else theme.primaryAccent.copy(alpha = 0.08f)
         )
     } else {
         Brush.verticalGradient(
-            0.0f to Color.White.copy(alpha = 0.68f),
-            0.40f to Color.White.copy(alpha = 0.16f),
+            0.0f to Color.White.copy(alpha = 0.64f),
+            0.40f to Color.White.copy(alpha = 0.15f),
             0.68f to Color(0x0A0066FF),
             1.0f to Color(0x100F172A)
         )

@@ -461,10 +461,37 @@ class TabManager(
         _isBarCollapsed.value = false
         closeFindInPage()
         ensureRestoredTabLoaded(target)
-        webViews[tabId]?.let {
-            it.onResume()
-            it.resumeTimers()
+        // Boost foreground tab CPU/GPU renderer priority & demote idle non-media background tabs for snappiness + low RAM!
+        webViews.forEach { (id, wv) ->
+            if (id == tabId || isMediaPlayingTab(id)) {
+                wv.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false)
+                wv.onResume()
+                wv.resumeTimers()
+            } else {
+                wv.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_WAIVED, false)
+            }
         }
+    }
+
+    fun restoreClosedTab(closed: BrowserTab) {
+        createTab(
+            isPrivate = closed.isPrivate,
+            initialUrl = closed.url.takeIf { it.isNotBlank() && !closed.isStartPage },
+            select = true,
+            groupId = closed.groupId
+        )
+    }
+
+    fun translateActivePage(targetLang: String = "id") {
+        val tab = activeTab ?: return
+        if (tab.isStartPage || tab.url.isBlank()) return
+        if (!tab.url.startsWith("http://", ignoreCase = true) && !tab.url.startsWith("https://", ignoreCase = true)) return
+        if (tab.url.contains("translate.goog", ignoreCase = true) || tab.url.contains("translate.google.com/translate", ignoreCase = true)) {
+            return
+        }
+        val encoded = android.net.Uri.encode(tab.url)
+        val translateUrl = "https://translate.google.com/translate?sl=auto&tl=$targetLang&u=$encoded"
+        loadInTab(tab.id, translateUrl)
     }
 
     fun switchAdjacentTab(directionDelta: Int) {
@@ -832,11 +859,13 @@ class TabManager(
             enabled = prefs.forceDarkWeb,
             preferNativeDark = preferNativeDark
         )
+        val hijackFlagJs = "window.__bgVideoHijackShield = ${if (prefs.shieldsEnabled && prefs.blockVideoClickHijack) "true" else "false"};"
         _tabs.value.forEach { tab ->
             webViews[tab.id]?.let { wv ->
                 WebViewFactory.configureSettings(wv, tab.isDesktopMode, prefs, tab.isPrivate)
                 if (!tab.isStartPage) {
                     wv.evaluateJavascript(forceDarkJs, null)
+                    wv.evaluateJavascript(hijackFlagJs, null)
                     if (prefs.backgroundMediaPlayback) {
                         wv.evaluateJavascript(WebScripts.BACKGROUND_MEDIA_SCRIPT, null)
                     }

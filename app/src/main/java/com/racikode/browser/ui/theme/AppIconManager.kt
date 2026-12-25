@@ -14,6 +14,7 @@ object AppIconManager {
     private const val NAMESPACE = "com.racikode.browser"
 
     private val aliasMap: Map<BrowserThemeId, String> = mapOf(
+        BrowserThemeId.MINIMALIST to "$NAMESPACE.LauncherMinimalist",
         BrowserThemeId.IOS_LIGHT to "$NAMESPACE.LauncherIosLight",
         BrowserThemeId.DARK_AMOLED to "$NAMESPACE.LauncherDarkAmoled",
         BrowserThemeId.GTA6 to "$NAMESPACE.LauncherGta6",

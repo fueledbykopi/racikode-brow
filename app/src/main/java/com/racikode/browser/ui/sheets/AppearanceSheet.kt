@@ -160,51 +160,60 @@ fun AppearanceSheet(
 
             // 2. Tabs & Address Bar Layout Section
             AppearanceSectionCard(title = "Tabs & Bar Layout") {
-                Row(
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(vertical = 8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     val orderedLayouts = listOf(
+                        SafariBarLayout.SLIM_TOP,
                         SafariBarLayout.TOP,
-                        SafariBarLayout.BOTTOM,
-                        SafariBarLayout.COMPACT
+                        SafariBarLayout.COMPACT,
+                        SafariBarLayout.BOTTOM
                     )
-                    orderedLayouts.forEach { layoutOption ->
-                        val selected = prefs.safariBarLayout == layoutOption
-                        Surface(
-                            modifier = Modifier
-                                .weight(1f)
-                                .clip(RoundedCornerShape(14.dp))
-                                .clickable { onSelectBarLayout(layoutOption) },
-                            shape = RoundedCornerShape(14.dp),
-                            color = if (selected) theme.primaryAccent.copy(alpha = 0.18f) else theme.surface,
-                            border = BorderStroke(
-                                width = if (selected) 1.5.dp else 0.75.dp,
-                                color = if (selected) theme.primaryAccent else theme.glassBorder
-                            )
+                    orderedLayouts.chunked(2).forEach { rowItems ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Column(
-                                modifier = Modifier.padding(vertical = 10.dp, horizontal = 6.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(3.dp)
-                            ) {
-                                Text(
-                                    text = layoutOption.displayName,
-                                    color = if (selected) theme.primaryAccent else theme.onSurface,
-                                    fontSize = 13.sp,
-                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
-                                )
-                                Text(
-                                    text = when (layoutOption) {
-                                        SafariBarLayout.TOP -> "Default Top"
-                                        SafariBarLayout.BOTTOM -> "Classic Bottom"
-                                        SafariBarLayout.COMPACT -> "iOS 26 Pill"
-                                    },
-                                    color = theme.onSurfaceMuted,
-                                    fontSize = 10.sp
-                                )
+                            rowItems.forEach { layoutOption ->
+                                val selected = prefs.safariBarLayout == layoutOption
+                                Surface(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .clickable { onSelectBarLayout(layoutOption) },
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = if (selected) theme.primaryAccent.copy(alpha = 0.18f) else theme.surface,
+                                    border = BorderStroke(
+                                        width = if (selected) 1.5.dp else 0.75.dp,
+                                        color = if (selected) theme.primaryAccent else theme.glassBorder
+                                    )
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(vertical = 10.dp, horizontal = 8.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.spacedBy(3.dp)
+                                    ) {
+                                        Text(
+                                            text = layoutOption.displayName,
+                                            color = if (selected) theme.primaryAccent else theme.onSurface,
+                                            fontSize = 13.sp,
+                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                                        )
+                                        Text(
+                                            text = when (layoutOption) {
+                                                SafariBarLayout.SLIM_TOP -> "Langsing di atas saja"
+                                                SafariBarLayout.TOP -> "Atas + Dock bawah"
+                                                SafariBarLayout.COMPACT -> "iOS 26 Pill bawah"
+                                                SafariBarLayout.BOTTOM -> "Classic Safari bawah"
+                                            },
+                                            color = theme.onSurfaceMuted,
+                                            fontSize = 10.sp
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
@@ -219,8 +228,8 @@ fun AppearanceSheet(
                     onCheckedChange = onToggleAutoHideBar
                 )
                 AppearanceSwitchRow(
-                    title = "Swipe Pill to Switch Tabs",
-                    subtitle = "Geser kiri/kanan di address bar untuk pindah tab",
+                    title = "Swipe Ikon Tab & Address Bar",
+                    subtitle = "Geser kiri/kanan pada ikon Tab atau bar untuk pindah tab",
                     checked = prefs.swipeTabsEnabled,
                     onCheckedChange = onToggleSwipeTabs
                 )

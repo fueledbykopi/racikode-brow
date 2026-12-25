@@ -45,9 +45,16 @@ object VideoUrlAnalyzer {
     )
 
     private val VIDEO_PATH_HINT_REGEX = Regex(
-        """(/videoplayback|/v\.redd\.it/|video\.twimg\.com|master\.m3u8|index\.m3u8|playlist\.m3u8|manifest\.mpd)""",
+        """(/videoplayback|/v\.redd\.it/|video\.twimg\.com|master\.m3u8|index\.m3u8|playlist\.m3u8|manifest\.mpd|tiktokcdn\.com/video|fbcdn\.net/v/|cdninstagram\.com/v/|bilivideo\.com)""",
         RegexOption.IGNORE_CASE
     )
+
+    @Volatile
+    private var dynamicPathPatterns: List<String> = emptyList()
+
+    fun setDynamicPathPatterns(patterns: List<String>) {
+        dynamicPathPatterns = patterns.map { it.trim().lowercase(Locale.US) }.filter { it.length >= 4 }
+    }
 
     fun isCandidateVideoRequest(
         url: String,
@@ -118,8 +125,12 @@ object VideoUrlAnalyzer {
             }
         }
 
-        // 4. Known video CDN / playback path patterns
+        // 4. Known video CDN / playback path patterns (built-in + remotely updatable)
         if (VIDEO_PATH_HINT_REGEX.containsMatchIn(lower)) {
+            return true
+        }
+        val extra = dynamicPathPatterns
+        if (extra.isNotEmpty() && extra.any { lower.contains(it) }) {
             return true
         }
 

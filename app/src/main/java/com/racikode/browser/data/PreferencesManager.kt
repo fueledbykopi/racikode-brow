@@ -13,7 +13,7 @@ import kotlinx.coroutines.flow.update
 
 data class BrowserPreferences(
     val selectedTheme: BrowserThemeId = BrowserThemeId.DARK_AMOLED,
-    val syncAppIconWithTheme: Boolean = true,
+    val syncAppIconWithTheme: Boolean = false,
     val pendingIconThemeId: String? = null,
     val safariBarLayout: SafariBarLayout = SafariBarLayout.TOP,
     val searchEngine: SearchEngine = SearchEngine.GOOGLE,
@@ -25,6 +25,7 @@ data class BrowserPreferences(
     val httpsUpgrade: Boolean = true,
     val stripTrackingParams: Boolean = true,
     val blockThirdPartyCookies: Boolean = true,
+    val blockVideoClickHijack: Boolean = true,
     val preferNativeWebsiteDarkMode: Boolean = true,
     val forceDarkWeb: Boolean = false,
     val hasSeenOnboarding: Boolean = false,
@@ -32,6 +33,8 @@ data class BrowserPreferences(
     val backgroundMediaPlayback: Boolean = true,
     val widevineDrmEnabled: Boolean = true,
     val askBeforeOpeningApps: Boolean = true,
+    val keepAliveInRam: Boolean = true,
+    val frostedBlurEnabled: Boolean = true,
     val eyeCareEnabled: Boolean = false,
     val eyeCareWarmth: Float = 0.35f,
     val screenDimmerLevel: Float = 0.0f,
@@ -62,7 +65,7 @@ class PreferencesManager(context: Context) {
     private fun load(): BrowserPreferences {
         return BrowserPreferences(
             selectedTheme = BrowserThemeId.fromId(prefs.getString("selected_theme", BrowserThemeId.DARK_AMOLED.id)),
-            syncAppIconWithTheme = prefs.getBoolean("sync_app_icon_with_theme", true),
+            syncAppIconWithTheme = prefs.getBoolean("sync_app_icon_with_theme_v2", false),
             pendingIconThemeId = prefs.getString("pending_icon_theme_id", null),
             safariBarLayout = SafariBarLayout.fromId(prefs.getString("safari_bar_layout_v2", SafariBarLayout.TOP.id)),
             searchEngine = SearchEngine.fromId(prefs.getString("search_engine", SearchEngine.GOOGLE.id)),
@@ -74,6 +77,7 @@ class PreferencesManager(context: Context) {
             httpsUpgrade = prefs.getBoolean("https_upgrade", true),
             stripTrackingParams = prefs.getBoolean("strip_tracking_params", true),
             blockThirdPartyCookies = prefs.getBoolean("block_3p_cookies", true),
+            blockVideoClickHijack = prefs.getBoolean("block_video_click_hijack", true),
             preferNativeWebsiteDarkMode = prefs.getBoolean("prefer_native_website_dark_mode", true),
             forceDarkWeb = prefs.getBoolean("force_dark_web_v3", false),
             hasSeenOnboarding = prefs.getBoolean("has_seen_onboarding_v2", false),
@@ -81,6 +85,8 @@ class PreferencesManager(context: Context) {
             backgroundMediaPlayback = prefs.getBoolean("background_media_playback", true),
             widevineDrmEnabled = prefs.getBoolean("widevine_drm_enabled", true),
             askBeforeOpeningApps = prefs.getBoolean("ask_before_opening_apps", true),
+            keepAliveInRam = prefs.getBoolean("keep_alive_in_ram", true),
+            frostedBlurEnabled = prefs.getBoolean("frosted_blur_enabled", true),
             eyeCareEnabled = prefs.getBoolean("eye_care_enabled", false),
             eyeCareWarmth = prefs.getFloat("eye_care_warmth", 0.35f).coerceIn(0f, 0.85f),
             screenDimmerLevel = prefs.getFloat("screen_dimmer_level", 0.0f).coerceIn(0f, 0.75f),
@@ -108,8 +114,23 @@ class PreferencesManager(context: Context) {
     }
 
     fun setSyncAppIconWithTheme(enabled: Boolean) {
-        prefs.edit().putBoolean("sync_app_icon_with_theme", enabled).apply()
+        prefs.edit().putBoolean("sync_app_icon_with_theme_v2", enabled).apply()
         _state.update { it.copy(syncAppIconWithTheme = enabled) }
+    }
+
+    fun setBlockVideoClickHijack(enabled: Boolean) {
+        prefs.edit().putBoolean("block_video_click_hijack", enabled).apply()
+        _state.update { it.copy(blockVideoClickHijack = enabled) }
+    }
+
+    fun setKeepAliveInRam(enabled: Boolean) {
+        prefs.edit().putBoolean("keep_alive_in_ram", enabled).apply()
+        _state.update { it.copy(keepAliveInRam = enabled) }
+    }
+
+    fun setFrostedBlurEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean("frosted_blur_enabled", enabled).apply()
+        _state.update { it.copy(frostedBlurEnabled = enabled) }
     }
 
     fun setPendingIconTheme(theme: BrowserThemeId?) {

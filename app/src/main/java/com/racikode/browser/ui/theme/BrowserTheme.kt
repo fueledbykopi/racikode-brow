@@ -13,6 +13,7 @@ import androidx.compose.ui.unit.dp
 enum class ThemeMotif {
     FROST,
     AMOLED,
+    MINIMALIST,
     VICE_SUNSET,
     BLUEPRINT_GRID,
     CYBER_HUD,
@@ -26,6 +27,7 @@ enum class BrowserThemeId(
     val subtitle: String,
     val badgeTag: String
 ) {
+    MINIMALIST("minimalist", "Minimalist Clean", "Ultra-Clean Matte Graphite & Pure Frosted Glass", "CLEAN"),
     IOS_LIGHT("ios_light", "Safari Glass", "Crisp Liquid Frost Light & Sapphire", "iOS"),
     DARK_AMOLED("dark_amoled", "Dark AMOLED", "Pure Pitch Black & Electric Blue", "OLED"),
     GTA6("gta6", "GTA 6 Vice", "Leonida Neon Sunset, Magenta & Aqua", "VI"),
@@ -253,7 +255,35 @@ object BrowserThemes {
         cardCornerRadius = 18.dp
     )
 
+    val Minimalist = BrowserThemePalette(
+        id = BrowserThemeId.MINIMALIST,
+        isDark = true,
+        motif = ThemeMotif.MINIMALIST,
+        background = Color(0xFF0E0E10),
+        surface = Color(0xFF161619),
+        surfaceElevated = Color(0xFF1F1F23),
+        glassPill = Color(0xCC1E1D1B),
+        glassBorder = Color(0x28FFFFFF),
+        primaryAccent = Color(0xFFF4F4F6),
+        secondaryAccent = Color(0xFFB4B4BC),
+        tertiaryAccent = Color(0xFF71717A),
+        onBackground = Color(0xFFF5F5F7),
+        onSurface = Color(0xFFF2F2F5),
+        onSurfaceMuted = Color(0xFF9898A2),
+        gradientTop = Color(0xFF141417),
+        gradientMid = Color(0xFF0E0E10),
+        gradientBottom = Color(0xFF0A0A0C),
+        privatePill = Color(0xD81B1826),
+        shieldGreen = Color(0xFF34D399),
+        dangerRed = Color(0xFFF87171),
+        iconBackdropTop = Color(0xFF121215),
+        iconBackdropBottom = Color(0xFF2C2C32),
+        pillCornerRadius = 24.dp,
+        cardCornerRadius = 20.dp
+    )
+
     fun paletteFor(id: BrowserThemeId): BrowserThemePalette = when (id) {
+        BrowserThemeId.MINIMALIST -> Minimalist
         BrowserThemeId.IOS_LIGHT -> IosLight
         BrowserThemeId.DARK_AMOLED -> DarkAmoled
         BrowserThemeId.GTA6 -> Gta6
@@ -272,7 +302,8 @@ fun RacikodeTheme(
     content: @Composable () -> Unit
 ) {
     val palette = BrowserThemes.paletteFor(themeId)
-    val darkOnPrimary = palette.id == BrowserThemeId.CYBERPUNK ||
+    val darkOnPrimary = palette.id == BrowserThemeId.MINIMALIST ||
+        palette.id == BrowserThemeId.CYBERPUNK ||
         palette.id == BrowserThemeId.THE_MAN ||
         palette.id == BrowserThemeId.TECH ||
         palette.id == BrowserThemeId.RETRO

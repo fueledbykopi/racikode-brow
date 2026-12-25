@@ -39,6 +39,9 @@ class RacikodeApp : Application() {
     lateinit var videoSnifferEngine: VideoSnifferEngine
         private set
 
+    lateinit var videoExtractorConfigUpdater: com.racikode.browser.video.VideoExtractorConfigUpdater
+        private set
+
     lateinit var tabManager: TabManager
         private set
 
@@ -60,6 +63,7 @@ class RacikodeApp : Application() {
         adBlockEngine.initializeFromContext(this)
 
         filterListUpdater = FilterListUpdater(this, adBlockEngine, dnsResolver)
+        videoExtractorConfigUpdater = com.racikode.browser.video.VideoExtractorConfigUpdater(this, dnsResolver)
         downloadEngine = AdvancedDownloadEngine(this, preferencesManager, dnsResolver)
         videoSnifferEngine = VideoSnifferEngine(dnsResolver)
         tabManager = TabManager(
@@ -72,9 +76,12 @@ class RacikodeApp : Application() {
             videoSnifferEngine = videoSnifferEngine
         )
 
-        // Automatically sync EasyList, EasyPrivacy, uBlock, AdGuard Mobile, Peter Lowe & ABPindo in background
+        // Auto-sync filter lists & Video Grabber extractor rules in background (every 24h)
         appScope.launch {
             runCatching { filterListUpdater.autoUpdateIfStale() }
+        }
+        appScope.launch {
+            runCatching { videoExtractorConfigUpdater.autoUpdateIfStale() }
         }
     }
 }

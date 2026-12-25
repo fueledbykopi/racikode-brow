@@ -12,6 +12,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -153,6 +154,7 @@ fun TabSwitcherOverlay(
     onDuplicateTab: (String) -> Unit,
     onCloseOtherTabs: (String) -> Unit,
     onCloseAllInGroup: (String) -> Unit,
+    onRestoreClosedTab: (BrowserTab) -> Unit = {},
     onDone: () -> Unit
 ) {
     val theme = LocalBrowserTheme.current
@@ -167,6 +169,19 @@ fun TabSwitcherOverlay(
     var contextTab by remember { mutableStateOf<BrowserTab?>(null) }
     var editingGroup by remember { mutableStateOf<TabGroup?>(null) }
     var showCreateGroupDialog by remember { mutableStateOf(false) }
+    var lastClosedTab by remember { mutableStateOf<BrowserTab?>(null) }
+
+    androidx.compose.runtime.LaunchedEffect(lastClosedTab?.id) {
+        if (lastClosedTab != null) {
+            kotlinx.coroutines.delay(4500L)
+            lastClosedTab = null
+        }
+    }
+
+    val closeTabWithUndo: (BrowserTab) -> Unit = { target ->
+        lastClosedTab = target
+        onCloseTab(target.id)
+    }
 
     // Drag-to-Group state
     var draggingTab by remember { mutableStateOf<BrowserTab?>(null) }
@@ -423,31 +438,25 @@ fun TabSwitcherOverlay(
                     }
                 }
 
-                // Live drag-to-group guidance banner
-                if (currentPane == ChromeHubPane.TABS && (draggingTab != null || unifiedNormalItems.size >= 2)) {
-                    val isDragging = draggingTab != null
+                // Live drag-to-group guidance banner (shown ONLY while actively dragging — clean Chrome grid otherwise!)
+                if (currentPane == ChromeHubPane.TABS && draggingTab != null) {
                     val hintText = when {
-                        isDragging && hoverTargetTabId != null ->
+                        hoverTargetTabId != null ->
                             "Lepaskan untuk membuat Tab Group baru!"
-                        isDragging && hoverTargetGroupId != null -> {
+                        hoverTargetGroupId != null -> {
                             val name = customGroups.firstOrNull { it.id == hoverTargetGroupId }?.name ?: "Group"
                             "Lepaskan untuk masukkan ke grup \"$name\""
                         }
-                        isDragging ->
-                            "Seret ke atas tab atau folder grup lain"
                         else ->
-                            "Tahan & seret tab ke tab lain untuk membuat Tab Group"
+                            "Seret ke atas tab atau folder grup lain"
                     }
                     Surface(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 14.dp, vertical = 4.dp),
                         shape = RoundedCornerShape(14.dp),
-                        color = if (isDragging) hubAccent.copy(alpha = 0.2f) else hubSurface.copy(alpha = 0.72f),
-                        border = BorderStroke(
-                            width = if (isDragging) 1.2.dp else 0.6.dp,
-                            color = if (isDragging) hubAccent else theme.glassBorder
-                        )
+                        color = hubAccent.copy(alpha = 0.2f),
+                        border = BorderStroke(width = 1.2.dp, color = hubAccent)
                     ) {
                         Row(
                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
@@ -457,14 +466,14 @@ fun TabSwitcherOverlay(
                             Icon(
                                 imageVector = Icons.Rounded.DragIndicator,
                                 contentDescription = null,
-                                tint = if (isDragging) hubAccent else hubMuted,
+                                tint = hubAccent,
                                 modifier = Modifier.size(16.dp)
                             )
                             Text(
                                 text = hintText,
-                                color = if (isDragging) hubAccent else hubMuted,
+                                color = hubAccent,
                                 fontSize = 11.5.sp,
-                                fontWeight = if (isDragging) FontWeight.SemiBold else FontWeight.Normal,
+                                fontWeight = FontWeight.SemiBold,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -522,7 +531,7 @@ fun TabSwitcherOverlay(
                                                 onSelectTab(tab.id)
                                                 onDone()
                                             },
-                                            onClose = { onCloseTab(tab.id) },
+                                            onClose = { closeTabWithUndo(tab) },
                                             onOpenMenu = { contextTab = tab },
                                             onDragStart = { localOffset ->
                                                 haptics.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -677,7 +686,7 @@ fun TabSwitcherOverlay(
                                             onSelectTab(tab.id)
                                             onDone()
                                         },
-                                        onClose = { onCloseTab(tab.id) },
+                                        onClose = { closeTabWithUndo(tab) },
                                         onOpenMenu = { contextTab = tab },
                                         onDragStart = { contextTab = tab },
                                         onDragMove = {},
@@ -912,6 +921,55 @@ fun TabSwitcherOverlay(
                 }
             }
 
+            // Chrome-style "Tab closed · UNDO" Floating Snackbar
+            AnimatedVisibility(
+                visible = lastClosedTab != null,
+                enter = fadeIn() + scaleIn(initialScale = 0.94f),
+                exit = fadeOut() + scaleOut(targetScale = 0.94f),
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(horizontal = 18.dp, vertical = 74.dp)
+            ) {
+                lastClosedTab?.let { closed ->
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = Color(0xEE222226),
+                        border = BorderStroke(0.75.dp, Color.White.copy(alpha = 0.14f)),
+                        shadowElevation = 14.dp
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = "Closed \"${closed.title.ifBlank { "Tab" }}\"",
+                                color = Color.White,
+                                fontSize = 13.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f).padding(end = 10.dp)
+                            )
+                            Text(
+                                text = "UNDO",
+                                color = theme.primaryAccent,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable {
+                                        onRestoreClosedTab(closed)
+                                        lastClosedTab = null
+                                    }
+                                    .padding(horizontal = 8.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+                }
+            }
+
             // 3. Expanded Chrome Tab Group Overlay Modal (opens when tapping a Tab Group Folder Card!)
             val expandedGroup = expandedGroupId?.let { id -> customGroups.firstOrNull { it.id == id } }
             androidx.compose.animation.AnimatedVisibility(
@@ -1101,6 +1159,14 @@ private fun ChromeTabCard(
     onDragCancel: () -> Unit
 ) {
     val theme = LocalBrowserTheme.current
+    val haptics = LocalHapticFeedback.current
+    var swipeOffsetX by remember(tab.id) { mutableFloatStateOf(0f) }
+    val animatedSwipeX by animateFloatAsState(
+        targetValue = swipeOffsetX,
+        label = "chrome_tab_swipe_x"
+    )
+    val swipeAlpha = (1f - (kotlin.math.abs(animatedSwipeX) / 260f)).coerceIn(0.22f, 1f)
+
     val targetScale by animateFloatAsState(
         targetValue = when {
             isDropTarget -> 1.04f
@@ -1114,14 +1180,31 @@ private fun ChromeTabCard(
     val cardBg = if (isIncognitoStyle) Color(0xFF1D1B29) else theme.surface
     val headerBg = if (isIncognitoStyle) Color(0xFF282538) else theme.surfaceElevated
     val titleColor = if (isIncognitoStyle) Color.White else theme.onSurface
-    val subColor = if (isIncognitoStyle) Color(0xFFB3AEC8) else theme.onSurfaceMuted
+    val subColor = if (isIncognitoStyle) Color(0xFFB6B1CC) else theme.onSurfaceMuted
 
     Surface(
         modifier = Modifier
             .fillMaxWidth()
+            .offset { IntOffset(animatedSwipeX.roundToInt(), 0) }
             .scale(targetScale)
-            .alpha(if (isBeingDragged) 0.3f else 1f)
+            .alpha(if (isBeingDragged) 0.3f else swipeAlpha)
             .onGloballyPositioned { coords -> onBoundsChanged(coords.boundsInRoot()) }
+            .pointerInput(tab.id, isIncognitoStyle) {
+                detectHorizontalDragGestures(
+                    onDragEnd = {
+                        if (kotlin.math.abs(swipeOffsetX) > 115f) {
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onClose()
+                        }
+                        swipeOffsetX = 0f
+                    },
+                    onDragCancel = { swipeOffsetX = 0f },
+                    onHorizontalDrag = { change, dragAmount ->
+                        change.consume()
+                        swipeOffsetX = (swipeOffsetX + dragAmount).coerceIn(-300f, 300f)
+                    }
+                )
+            }
             .pointerInput(tab.id, isIncognitoStyle) {
                 detectDragGesturesAfterLongPress(
                     onDragStart = { offset -> onDragStart(offset) },
@@ -1133,38 +1216,38 @@ private fun ChromeTabCard(
                     onDragCancel = onDragCancel
                 )
             }
-            .clip(RoundedCornerShape(20.dp))
+            .clip(RoundedCornerShape(18.dp))
             .clickable(onClick = onSelect),
-        shape = RoundedCornerShape(20.dp),
+        shape = RoundedCornerShape(18.dp),
         color = cardBg,
         border = BorderStroke(
             width = when {
                 isDropTarget -> 3.dp
                 isSelected -> 2.4.dp
-                else -> 0.9.dp
+                else -> 0.8.dp
             },
             color = when {
                 isDropTarget -> accent
                 isSelected -> accent
-                else -> theme.glassBorder
+                else -> theme.glassBorder.copy(alpha = 0.7f)
             }
         )
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
-            // Chrome Card Header Row
+            // Authentic Latest Google Chrome Card Header: [Favicon] Title [×]
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(headerBg)
-                    .padding(start = 10.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
+                    .padding(start = 10.dp, end = 6.dp, top = 7.dp, bottom = 7.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(7.dp)
             ) {
                 Box(
                     modifier = Modifier
-                        .size(20.dp)
-                        .clip(RoundedCornerShape(6.dp))
-                        .background(accent.copy(alpha = 0.16f)),
+                        .size(18.dp)
+                        .clip(RoundedCornerShape(5.dp))
+                        .background(accent.copy(alpha = 0.14f)),
                     contentAlignment = Alignment.Center
                 ) {
                     val fav = tab.favicon
@@ -1173,7 +1256,7 @@ private fun ChromeTabCard(
                             bitmap = fav.asImageBitmap(),
                             contentDescription = null,
                             modifier = Modifier
-                                .size(15.dp)
+                                .size(14.dp)
                                 .clip(RoundedCornerShape(3.dp))
                         )
                     } else {
@@ -1190,7 +1273,7 @@ private fun ChromeTabCard(
                     text = tab.title.ifBlank { "New Tab" },
                     color = titleColor,
                     fontSize = 12.5.sp,
-                    fontWeight = FontWeight.SemiBold,
+                    fontWeight = FontWeight.Medium,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f)
@@ -1198,32 +1281,16 @@ private fun ChromeTabCard(
 
                 Box(
                     modifier = Modifier
-                        .size(22.dp)
+                        .size(24.dp)
                         .clip(CircleShape)
-                        .clickable { onOpenMenu() },
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.MoreVert,
-                        contentDescription = "Options",
-                        tint = subColor,
-                        modifier = Modifier.size(14.dp)
-                    )
-                }
-
-                Box(
-                    modifier = Modifier
-                        .size(22.dp)
-                        .clip(CircleShape)
-                        .background(titleColor.copy(alpha = 0.08f))
                         .clickable { onClose() },
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Close,
                         contentDescription = "Close tab",
-                        tint = titleColor,
-                        modifier = Modifier.size(13.dp)
+                        tint = titleColor.copy(alpha = 0.85f),
+                        modifier = Modifier.size(15.dp)
                     )
                 }
             }

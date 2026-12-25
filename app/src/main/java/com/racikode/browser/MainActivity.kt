@@ -218,16 +218,54 @@ class MainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         app.tabManager.onAppForegrounded()
+        val prefs = app.preferencesManager.state.value
+        com.racikode.browser.browser.BrowserKeepAliveService.sync(applicationContext, prefs.keepAliveInRam)
+    }
+
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        // Auto-enter Picture-in-Picture when pressing Home during fullscreen video playback!
+        if (fullscreenView != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            enterVideoPipMode()
+        }
+    }
+
+    fun enterVideoPipMode(): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return false
+        return runCatching {
+            val params = android.app.PictureInPictureParams.Builder()
+                .setAspectRatio(android.util.Rational(16, 9))
+                .build()
+            enterPictureInPictureMode(params)
+        }.getOrDefault(false)
+    }
+
+    fun requestIgnoreBatteryOptimizations() {
+        runCatching {
+            val pm = getSystemService(android.os.PowerManager::class.java)
+            if (pm != null && !pm.isIgnoringBatteryOptimizations(packageName)) {
+                val intent = Intent(android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
+                    data = Uri.parse("package:$packageName")
+                }
+                startActivity(intent)
+            } else {
+                Toast.makeText(this, "BrowserGuweh sudah bebas dari pembatasan baterai!", Toast.LENGTH_SHORT).show()
+            }
+        }.onFailure {
+            runCatching {
+                startActivity(Intent(android.provider.Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+            }
+        }
     }
 
     override fun onStop() {
         super.onStop()
         app.tabManager.onAppBackgrounded()
-        // Safely apply deferred launcher icon change only after user leaves the app,
-        // so choosing "Tetap di Browser" NEVER causes Android OS to kill the session!
+        // NEVER switch launcher activity-alias while downloads or media are active (Android evicts Recents on alias toggle!)
         val prefs = app.preferencesManager.state.value
+        val hasActiveDownloads = app.downloadEngine.downloads.value.any { it.isActive }
         val pendingId = prefs.pendingIconThemeId
-        if (prefs.syncAppIconWithTheme && !pendingId.isNullOrBlank()) {
+        if (prefs.syncAppIconWithTheme && !pendingId.isNullOrBlank() && !hasActiveDownloads) {
             val targetTheme = com.racikode.browser.ui.theme.BrowserThemeId.fromId(pendingId)
             app.preferencesManager.setPendingIconTheme(null)
             com.racikode.browser.ui.theme.AppIconManager.applyThemeIcon(applicationContext, targetTheme)

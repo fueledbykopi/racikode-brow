@@ -56,10 +56,34 @@ class FilterListUpdater(
             url = "https://ublockorigin.github.io/uAssets/filters/filters.txt"
         ),
         FilterListSubscription(
+            id = "ublock_privacy",
+            name = "uBlock Privacy",
+            description = "Strict tracking & behavioral telemetry blocker",
+            url = "https://ublockorigin.github.io/uAssets/filters/privacy.txt"
+        ),
+        FilterListSubscription(
+            id = "ublock_badware",
+            name = "uBlock Badware & Redirects",
+            description = "Blocks malicious redirects, clickjack & scam sites",
+            url = "https://ublockorigin.github.io/uAssets/filters/badware.txt"
+        ),
+        FilterListSubscription(
+            id = "adguard_base",
+            name = "AdGuard Base Filter",
+            description = "Comprehensive web & video ad blocking rules",
+            url = "https://filters.adtidy.org/extension/ublock/filters/2.txt"
+        ),
+        FilterListSubscription(
             id = "adguard_mobile",
             name = "AdGuard Mobile Ads",
             description = "Specialized mobile web banners & interstitials",
             url = "https://filters.adtidy.org/extension/ublock/filters/11.txt"
+        ),
+        FilterListSubscription(
+            id = "adguard_annoyances",
+            name = "AdGuard Annoyances",
+            description = "Removes popups, app-open banners & cookie walls",
+            url = "https://filters.adtidy.org/extension/ublock/filters/14.txt"
         ),
         FilterListSubscription(
             id = "peterlowe",
@@ -70,7 +94,7 @@ class FilterListUpdater(
         FilterListSubscription(
             id = "abpindo",
             name = "ABPindo (Indonesia & SEA)",
-            description = "Indonesian & regional publisher ad filters",
+            description = "Indonesian & regional publisher + streaming ad filters",
             url = "https://raw.githubusercontent.com/ABPindo/indonesianadblockrules/master/subscriptions/abpindo.txt"
         ),
         FilterListSubscription(
@@ -90,6 +114,12 @@ class FilterListUpdater(
             name = "AdGuard DNS Superlist",
             description = "Massive global ad, telemetry & malware domain blocklist",
             url = "https://adguardteam.github.io/AdGuardSDNSFilter/Filters/filter.txt"
+        ),
+        FilterListSubscription(
+            id = "hagezi_pro_mini",
+            name = "HaGeZi Multi PRO Mini",
+            description = "Ultra-broad domain shield for ads, trackers & popunders",
+            url = "https://cdn.jsdelivr.net/gh/hagezi/dns-blocklists@latest/adblock/pro.mini.txt"
         )
     )
 

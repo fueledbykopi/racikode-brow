@@ -178,14 +178,23 @@ class RacikodeWebViewClient(
     override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
         val rawUrl = request.url.toString()
         val lower = rawUrl.lowercase()
+        val prefs = preferencesProvider()
 
-        // Block known ad/popunder redirects
-        if (adBlockEngine.isPopupOrAdRedirect(rawUrl, currentPageUrl)) {
+        // 1. Video Click-Hijack & Forced App Redirect Shield (Default ON, Toggleable)
+        if (prefs.shieldsEnabled && prefs.blockVideoClickHijack) {
+            if (adBlockEngine.isHijackOrForcedAppRedirect(rawUrl, currentPageUrl)) {
+                adBlockEngine.recordBlocked(tabId, rawUrl, currentPageUrl, "Video Click-Hijack Blocked")
+                return true
+            }
+        }
+
+        // 2. Block known ad/popunder redirects
+        if (prefs.shieldsEnabled && adBlockEngine.isPopupOrAdRedirect(rawUrl, currentPageUrl)) {
             adBlockEngine.recordBlocked(tabId, rawUrl, currentPageUrl, "Popup Redirect Blocked")
             return true
         }
 
-        // Always intercept intent:// and custom external app schemes and ask user first!
+        // 3. Intercept intent:// and custom external app schemes
         val isNonWebScheme = !lower.startsWith("http://") &&
             !lower.startsWith("https://") &&
             !lower.startsWith("about:") &&
@@ -194,11 +203,15 @@ class RacikodeWebViewClient(
             !lower.startsWith("javascript:")
 
         if (isNonWebScheme) {
+            // If Video Click-Hijack Shield is active and the redirect wasn't from a direct user gesture, block silently
+            if (prefs.shieldsEnabled && prefs.blockVideoClickHijack && !request.hasGesture()) {
+                adBlockEngine.recordBlocked(tabId, rawUrl, currentPageUrl, "Auto External App Blocked")
+                return true
+            }
             handleExternalAppUrl(view, rawUrl)
             return true
         }
 
-        val prefs = preferencesProvider()
         val pageDomain = UrlUtils.extractDomain(rawUrl)
         val siteSettings = database.getSiteShields(pageDomain, prefs)
         var rewritten = rawUrl
@@ -374,6 +387,7 @@ class RacikodeWebViewClient(
             enableAntiAdblock = shieldsOn,
             enableAntiFingerprint = shieldsOn && siteSettings.antiFingerprinting,
             enableYoutubeAdSkip = shieldsOn,
+            enableVideoClickHijack = shieldsOn && prefs.blockVideoClickHijack,
             forceDarkWeb = prefs.forceDarkWeb,
             preferNativeDark = WebViewFactory.shouldPreferNativeDarkWeb(prefs),
             enableBackgroundMedia = prefs.backgroundMediaPlayback,

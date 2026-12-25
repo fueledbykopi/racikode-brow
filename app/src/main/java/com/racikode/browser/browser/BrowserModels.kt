@@ -83,9 +83,10 @@ enum class SafariBarLayout(
     val displayName: String,
     val description: String
 ) {
-    BOTTOM("bottom", "Classic Safari", "Latest iOS Safari pill + 5-icon bottom bar"),
+    SLIM_TOP("slim_top", "Minimalis Atas", "Bar langsing bersih di atas saja, 0% nutupin bawah"),
+    TOP("top", "Top", "Address pill at top, Safari dock at bottom"),
     COMPACT("compact", "Compact", "iOS 26 single floating Liquid Glass row"),
-    TOP("top", "Top", "Address pill at top, Safari dock at bottom");
+    BOTTOM("bottom", "Classic Safari", "Latest iOS Safari pill + 5-icon bottom bar");
 
     companion object {
         fun fromId(id: String?): SafariBarLayout {

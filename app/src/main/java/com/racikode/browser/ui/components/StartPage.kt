@@ -295,7 +295,7 @@ private fun SafariStartBackdrop(
                 )
             )
     ) {
-        if (!isPrivate) {
+        if (!isPrivate && theme.motif != ThemeMotif.MINIMALIST) {
             Canvas(modifier = Modifier.fillMaxSize()) {
                 val glowAlpha = when (theme.motif) {
                     ThemeMotif.AMOLED -> 0.12f

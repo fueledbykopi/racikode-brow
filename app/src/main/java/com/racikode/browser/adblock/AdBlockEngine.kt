@@ -247,6 +247,9 @@ class AdBlockEngine(
         return BlockDecision(false)
     }
 
+    private val lastPersistMs = java.util.concurrent.atomic.AtomicLong(0L)
+    private val pendingPersistBlocks = java.util.concurrent.atomic.AtomicInteger(0)
+
     fun isPopupOrAdRedirect(targetUrl: String, currentPageUrl: String?): Boolean {
         val lower = targetUrl.lowercase()
         val targetHost = extractHost(lower) ?: return false
@@ -259,8 +262,65 @@ class AdBlockEngine(
         }
         if (isKnownAdPopupHost(targetHost) || isAdSubdomain(targetHost)) return true
         if (findMatchingDomain(targetHost, snapshot.blockedDomains) != null) return true
-        if (lower.contains("/popunder") || lower.contains("clickid=") && lower.contains("zoneid=")) return true
+        if (lower.contains("/popunder") ||
+            (lower.contains("clickid=") && lower.contains("zoneid=")) ||
+            lower.contains("utm_medium=pop") ||
+            lower.contains("af_sub") && lower.contains("pid=")
+        ) return true
         return false
+    }
+
+    /**
+     * Detects aggressive streaming-site clickjacking / forced external app / marketplace hijacks
+     * (e.g. tapping a video opens Shopee/Lazada/Tokopedia/Play Store/gambling popunders).
+     */
+    fun isHijackOrForcedAppRedirect(targetUrl: String, currentPageUrl: String?): Boolean {
+        val lower = targetUrl.lowercase().trim()
+        val pageHost = currentPageUrl?.let { extractHost(it.lowercase()) }.orEmpty()
+
+        // 1. Direct marketplace / store / ad-app URI schemes triggered from unrelated sites
+        val hijackSchemes = listOf(
+            "market://", "shopee://", "shopeeid://", "lazada://", "tokopedia://",
+            "bukalapak://", "blibli://", "tiktok://", "snssdk", "kwai://", "snackvideo://",
+            "fb-messenger://", "play.google.com/store/apps"
+        )
+        val isFromSameAppSite = pageHost.contains("shopee.") ||
+            pageHost.contains("lazada.") ||
+            pageHost.contains("tokopedia.") ||
+            pageHost.contains("tiktok.") ||
+            pageHost.contains("play.google.com")
+
+        if (!isFromSameAppSite) {
+            if (hijackSchemes.any { lower.startsWith(it) || lower.contains(it) }) {
+                return true
+            }
+            if (lower.startsWith("intent://")) {
+                val intentHijackHints = listOf(
+                    "com.shopee", "com.lazada", "com.tokopedia", "com.ss.android.ugc.trill",
+                    "com.zhiliaoapp.musically", "com.android.vending", "com.bukalapak",
+                    "blibli", "akula", "kredivo", "dana", "ovo", "gopay", "casino", "slot", "bet"
+                )
+                if (intentHijackHints.any { lower.contains(it) }) return true
+            }
+        }
+
+        // 2. Affiliate / forced-app web redirectors frequently injected as invisible overlays over video players
+        val targetHost = extractHost(lower) ?: return false
+        if (pageHost.isNotEmpty() && isSameSite(targetHost, pageHost)) return false
+
+        val forcedRedirectHosts = listOf(
+            "shope.ee", "s.shopee.co.id", "s.shopee.com", "shp.ee", "invl.io", "invol.co",
+            "c.lazada.co.id", "s.lazada.co.id", "tokopedia.link", "vt.tiktok.com",
+            "go.skimresources.com", "go.redirectingat.com", "app.adjust.com", "app.appsflyer.com",
+            "onelink.me", "sng.link", "t.myvisualiq.net", "click.linksynergy.com",
+            "ad.doubleclick.net", "googleads.g.doubleclick.net", "play.google.com"
+        )
+        if (!isFromSameAppSite && forcedRedirectHosts.any { targetHost == it || targetHost.endsWith(".$it") }) {
+            if (targetHost == "play.google.com" && !lower.contains("/store/apps")) return false
+            return true
+        }
+
+        return isPopupOrAdRedirect(targetUrl, currentPageUrl)
     }
 
     fun getCosmeticCss(pageHostRaw: String?): String {
@@ -298,6 +358,10 @@ class AdBlockEngine(
             else -> 22_000L
         }
 
+        var persistTotal = -1L
+        var persistBytes = -1L
+        var persistUpgrades = -1L
+
         _stats.update { current ->
             val newTabCounts = current.tabBlockedCounts.toMutableMap()
             newTabCounts[tabId] = (newTabCounts[tabId] ?: 0) + 1
@@ -312,7 +376,15 @@ class AdBlockEngine(
 
             val newTotal = current.totalBlockedCount + 1
             val newBytes = current.estimatedBytesSaved + estimatedBytes
-            onStatsPersisted?.invoke(newTotal, newBytes, current.httpsUpgradesCount)
+            val now = System.currentTimeMillis()
+            val count = pendingPersistBlocks.incrementAndGet()
+            if (count >= 15 || now - lastPersistMs.get() >= 4_000L) {
+                pendingPersistBlocks.set(0)
+                lastPersistMs.set(now)
+                persistTotal = newTotal
+                persistBytes = newBytes
+                persistUpgrades = current.httpsUpgradesCount
+            }
 
             current.copy(
                 sessionBlockedCount = current.sessionBlockedCount + 1,
@@ -321,6 +393,9 @@ class AdBlockEngine(
                 tabBlockedCounts = newTabCounts,
                 recentBlockedByDomain = newRecentMap
             )
+        }
+        if (persistTotal >= 0L) {
+            onStatsPersisted?.invoke(persistTotal, persistBytes, persistUpgrades)
         }
     }
 
@@ -395,11 +470,11 @@ class AdBlockEngine(
                     !selector.contains(":style(")
                 ) {
                     if (domainsPart.isEmpty()) {
-                        if (globalCosmetics.size < 1200) globalCosmetics.add(selector)
+                        if (globalCosmetics.size < 2200) globalCosmetics.add(selector)
                     } else {
                         domainsPart.split(',').map { normalizeHost(it) }.filter { it.isNotEmpty() }.forEach { dom ->
                             val list = domainCosmetics.getOrPut(dom) { ArrayList() }
-                            if (list.size < 250) list.add(selector)
+                            if (list.size < 350) list.add(selector)
                         }
                     }
                     count++
@@ -435,7 +510,7 @@ class AdBlockEngine(
                 }
             }
 
-            if (patternPart.length >= 4 && urlRules.size < 14000) {
+            if (patternPart.length >= 4 && urlRules.size < 24000) {
                 val cleanPattern = patternPart
                     .removePrefix("||")
                     .removePrefix("|")
