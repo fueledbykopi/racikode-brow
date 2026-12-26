@@ -474,14 +474,18 @@ object WebScripts {
               const videoRects = videos.map(v => v.getBoundingClientRect()).filter(r => r.width >= 150 && r.height >= 100);
               if (videoRects.length === 0) return;
 
-              document.querySelectorAll('a[href], div, span, section').forEach(el => {
+              // Narrow candidate selector avoids forcing synchronous layout reflow across every div/span/section in the DOM
+              const candidates = document.querySelectorAll('a[target="_blank"], a[onclick], div[onclick], [style*="z-index"], [style*="position:fixed"], [style*="position: fixed"], [style*="position:absolute"], [style*="position: absolute"]');
+              const limit = Math.min(candidates.length, 50);
+              for (let i = 0; i < limit; i++) {
                 try {
+                  const el = candidates[i];
                   if (isTransparentOverlay(el, videoRects)) {
                     el.style.setProperty('pointer-events', 'none', 'important');
                     el.style.setProperty('display', 'none', 'important');
                   }
                 } catch (_) {}
-              });
+              }
             };
 
             // Capture-phase click guard: if user taps near/on a <video>, strip any hijack overlay and stop bubbling to popunder scripts
@@ -513,15 +517,10 @@ object WebScripts {
             document.addEventListener('touchstart', guardTap, true);
             document.addEventListener('click', guardTap, true);
 
-            const runInitial = () => {
-              stripVideoOverlays();
-              setTimeout(stripVideoOverlays, 900);
-              setTimeout(stripVideoOverlays, 2500);
-            };
             if (document.readyState === 'loading') {
-              document.addEventListener('DOMContentLoaded', runInitial, { once: true });
+              document.addEventListener('DOMContentLoaded', stripVideoOverlays, { once: true });
             } else {
-              runInitial();
+              stripVideoOverlays();
             }
           }
         } catch (_) {}
@@ -628,9 +627,12 @@ object WebScripts {
                   el.remove();
                 }
               });
-              // Remove invisible full-screen click-hijack popunder overlays & adblock scroll locks
-              document.querySelectorAll('body > div, body > a, body > section').forEach(el => {
+              // Remove invisible full-screen click-hijack popunder overlays & adblock scroll locks (capped to 30 direct body children)
+              const bodyKids = document.querySelectorAll('body > div, body > a, body > section');
+              const kidLimit = Math.min(bodyKids.length, 30);
+              for (let i = 0; i < kidLimit; i++) {
                 try {
+                  const el = bodyKids[i];
                   const st = getComputedStyle(el);
                   const z = parseInt(st.zIndex, 10);
                   if (st.position === 'fixed' && z > 9999) {
@@ -646,7 +648,7 @@ object WebScripts {
                     }
                   }
                 } catch (_) {}
-              });
+              }
             };
             sweepAds();
             const startObserver = () => {
@@ -660,7 +662,7 @@ object WebScripts {
                 }
                 if (!added) return;
                 scheduled = true;
-                setTimeout(() => { scheduled = false; sweepAds(); }, 850);
+                setTimeout(() => { scheduled = false; sweepAds(); }, 1200);
               });
               obs.observe(document.body, { childList: true, subtree: true });
             };

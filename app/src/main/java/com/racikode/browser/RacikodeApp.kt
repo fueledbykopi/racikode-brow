@@ -60,7 +60,8 @@ class RacikodeApp : Application() {
                 preferencesManager.persistAdBlockStats(total, bytes, upgrades)
             }
         )
-        adBlockEngine.initializeFromContext(this)
+        // Load lightweight built-in core shields synchronously (<5ms) so cold startup is instantaneous
+        adBlockEngine.initializeCoreAssetsOnly(this)
 
         filterListUpdater = FilterListUpdater(this, adBlockEngine, dnsResolver)
         videoExtractorConfigUpdater = com.racikode.browser.video.VideoExtractorConfigUpdater(this, dnsResolver)
@@ -76,8 +77,12 @@ class RacikodeApp : Application() {
             videoSnifferEngine = videoSnifferEngine
         )
 
-        // Auto-sync filter lists & Video Grabber extractor rules in background (every 24h)
+        // Load full cached filter lists off Main Thread, then auto-sync stale lists & extractor rules (every 24h)
         appScope.launch {
+            runCatching {
+                filterListUpdater.pruneDisabledCacheFiles()
+                adBlockEngine.initializeFromContext(this@RacikodeApp)
+            }
             runCatching { filterListUpdater.autoUpdateIfStale() }
         }
         appScope.launch {

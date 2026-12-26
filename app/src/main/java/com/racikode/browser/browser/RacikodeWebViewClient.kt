@@ -56,6 +56,9 @@ class RacikodeWebViewClient(
     @Volatile
     var currentUserAgent: String = WebViewFactory.MOBILE_USER_AGENT
 
+    @Volatile
+    private var lastCosmeticInjectedUrl: String = ""
+
     private val httpsFallbackHosts = ConcurrentHashMap.newKeySet<String>()
     private val dohTunnelHosts = ConcurrentHashMap.newKeySet<String>()
 
@@ -239,14 +242,17 @@ class RacikodeWebViewClient(
     override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
         super.onPageStarted(view, url, favicon)
         currentPageUrl = url
+        lastCosmeticInjectedUrl = ""
         videoSnifferEngine.onPageNavigated(tabId, url)
         onPageStartedCallback(url)
-        injectShields(view, url)
     }
 
     override fun onPageCommitVisible(view: WebView, url: String) {
         super.onPageCommitVisible(view, url)
-        injectShields(view, url)
+        if (lastCosmeticInjectedUrl != url) {
+            lastCosmeticInjectedUrl = url
+            injectShields(view, url)
+        }
     }
 
     override fun onPageFinished(view: WebView, url: String) {
@@ -256,7 +262,10 @@ class RacikodeWebViewClient(
         if (!title.isNullOrBlank()) {
             currentPageTitle = title
         }
-        injectShields(view, url)
+        if (lastCosmeticInjectedUrl != url) {
+            lastCosmeticInjectedUrl = url
+            injectShields(view, url)
+        }
         if (!isPrivate && url.startsWith("http")) {
             database.recordHistory(title.orEmpty().ifBlank { url }, url)
         }

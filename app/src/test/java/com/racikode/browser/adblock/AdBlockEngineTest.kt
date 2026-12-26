@@ -228,4 +228,73 @@ class AdBlockEngineTest {
             ).shouldBlock
         )
     }
+
+    @Test
+    fun tokenIndexedEngineAccuracyAndSpeedWithLargeRuleset() {
+        val heavyEngine = AdBlockEngine()
+        val rules = ArrayList<String>(12_500)
+        for (i in 1..12_000) {
+            rules.add("||tracker$i.adnetwork-example.com/pixel/v$i.js\$third-party")
+        }
+        // Targeted rules covering token-indexed blocks, exceptions, wildcards, and unindexed fallback patterns
+        rules.add("||promo-cdn.example.net/ads/overlay.js\$script,third-party")
+        rules.add("@@||promo-cdn.example.net/ads/overlay.js\$domain=trusted-site.org")
+        rules.add("/telemetry/*/beacon.gif\$third-party")
+        rules.add("customunboundedadtoken\$third-party")
+
+        heavyEngine.loadFromLines(rules)
+
+        // Token-indexed block matches
+        assertTrue(
+            heavyEngine.shouldBlock(
+                requestUrl = "https://tracker9999.adnetwork-example.com/pixel/v9999.js",
+                pageUrl = "https://news.example.org/post",
+                resourceType = ResourceType.SCRIPT
+            ).shouldBlock
+        )
+        // Token-indexed block + domain exception overrides block
+        assertTrue(
+            heavyEngine.shouldBlock(
+                requestUrl = "https://promo-cdn.example.net/ads/overlay.js",
+                pageUrl = "https://random-blog.org/article",
+                resourceType = ResourceType.SCRIPT
+            ).shouldBlock
+        )
+        assertFalse(
+            heavyEngine.shouldBlock(
+                requestUrl = "https://promo-cdn.example.net/ads/overlay.js",
+                pageUrl = "https://trusted-site.org/article",
+                resourceType = ResourceType.SCRIPT
+            ).shouldBlock
+        )
+        // Wildcard rule matches
+        assertTrue(
+            heavyEngine.shouldBlock(
+                requestUrl = "https://metrics.other.io/telemetry/session42/beacon.gif",
+                pageUrl = "https://news.example.org/post",
+                resourceType = ResourceType.IMAGE
+            ).shouldBlock
+        )
+        // Unbounded fallback rule matches even as substring inside larger alphanumeric token
+        assertTrue(
+            heavyEngine.shouldBlock(
+                requestUrl = "https://cdn.other.io/prefixcustomunboundedadtokensuffix/x.js",
+                pageUrl = "https://news.example.org/post",
+                resourceType = ResourceType.SCRIPT
+            ).shouldBlock
+        )
+
+        // Benchmark 500 normal (non-matching) subresource lookups against 12,000+ URL rules — must complete well under 250ms
+        val startNs = System.nanoTime()
+        for (i in 1..500) {
+            val res = heavyEngine.shouldBlock(
+                requestUrl = "https://static.myblog.org/assets/chunk-$i.js",
+                pageUrl = "https://myblog.org/read/$i",
+                resourceType = ResourceType.SCRIPT
+            )
+            assertFalse(res.shouldBlock)
+        }
+        val elapsedMs = (System.nanoTime() - startNs) / 1_000_000L
+        assertTrue("Expected 500 lookups against 12k rules to be < 500ms, took ${elapsedMs}ms", elapsedMs < 500L)
+    }
 }

@@ -51,7 +51,10 @@ data class UrlFilterRule(
 data class FilterSnapshot(
     val blockedDomains: Set<String> = emptySet(),
     val exceptionDomains: Set<String> = emptySet(),
-    val urlRules: List<UrlFilterRule> = emptyList(),
+    val exceptionByToken: Map<String, List<UrlFilterRule>> = emptyMap(),
+    val fallbackExceptions: List<UrlFilterRule> = emptyList(),
+    val blockByToken: Map<String, List<UrlFilterRule>> = emptyMap(),
+    val fallbackBlocks: List<UrlFilterRule> = emptyList(),
     val globalCosmeticSelectors: List<String> = emptyList(),
     val domainCosmeticSelectors: Map<String, List<String>> = emptyMap(),
     val domainCosmeticExceptions: Map<String, Set<String>> = emptyMap(),
