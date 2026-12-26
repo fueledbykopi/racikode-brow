@@ -587,6 +587,9 @@ object WebScripts {
                     const clone = resp.clone();
                     const data = await clone.json();
                     pruneObj(data);
+                    if (url.includes('/youtubei/v1/player') && data && data.streamingData) {
+                      window.__bgLastYtPlayerResponse = data;
+                    }
                     return new Response(JSON.stringify(data), {
                       status: resp.status,
                       statusText: resp.statusText,
@@ -620,6 +623,7 @@ object WebScripts {
             window.__bgDomSweeper = true;
             const adSrcRe = /(doubleclick|googlesyndication|adnxs|taboola|outbrain|mgid|adsterra|propeller|exoclick|exdynsrv|popads|popcash|a-ads|hilltopads|clickadu|monetag|dable\.io|innity|adbro\.me|revcontent|adskeeper|bidgear|criteo|pubmatic|rubiconproject|openx)/i;
             const sweepAds = () => {
+              if (window.__bgAppInBackground) return;
               document.querySelectorAll('iframe, ins.adsbygoogle, amp-ad, amp-sticky-ad, [id^="div-gpt-ad"], [data-google-query-id], [data-ad-slot], .sticky-ad, .sticky-ads, .floating-ad, .floating-ads, .iklan-sticky, .iklan-floating').forEach(el => {
                 const src = (el.getAttribute('src') || el.getAttribute('data-src') || '').toLowerCase();
                 const id = (el.id || '').toLowerCase();
@@ -638,7 +642,7 @@ object WebScripts {
                   if (st.position === 'fixed' && z > 9999) {
                     const rect = el.getBoundingClientRect();
                     const coversScreen = rect.width >= window.innerWidth * 0.82 && rect.height >= window.innerHeight * 0.82;
-                    const txt = (el.innerText || '').trim();
+                    const txt = (el.textContent || '').trim();
                     if (coversScreen && txt.length === 0 && !el.querySelector('video, input, button, form')) {
                       el.remove();
                     } else if (coversScreen && /(disable adblock|turn off adblock|matikan adblock|nonaktifkan adblock|adblocker detected)/i.test(txt)) {
@@ -655,7 +659,7 @@ object WebScripts {
               if (!document.body) return;
               let scheduled = false;
               const obs = new MutationObserver((mutations) => {
-                if (scheduled) return;
+                if (scheduled || window.__bgAppInBackground) return;
                 let added = false;
                 for (let i = 0; i < mutations.length; i++) {
                   if (mutations[i].addedNodes && mutations[i].addedNodes.length > 0) { added = true; break; }
@@ -704,6 +708,8 @@ object WebScripts {
             window.__bgYtSkip = true;
             let wasAd = false;
             const skipYtAds = () => {
+              // Stay completely idle while playing in background so Chromium audio pipeline gets 100% CPU without stutters
+              if (window.__bgAppInBackground) return;
               const player = document.querySelector('.html5-video-player');
               const video = document.querySelector('video.html5-main-video, video');
               const adShowing = !!(player && (player.classList.contains('ad-showing') || player.classList.contains('ad-interrupting')));
@@ -719,21 +725,23 @@ object WebScripts {
                 if (video.playbackRate > 4) video.playbackRate = 1;
                 if (video.muted) video.muted = false;
               }
-              document.querySelectorAll('.ytp-ad-skip-button, .ytp-ad-skip-button-modern, .ytp-skip-ad-button, .ytp-ad-skip-button-slot button, button[aria-label*="Skip"], .ytp-ad-overlay-close-button')
-                .forEach(btn => btn.click());
-              // Dismiss YouTube anti-adblock enforcement dialogs if they appear
+              if (adShowing) {
+                document.querySelectorAll('.ytp-ad-skip-button, .ytp-ad-skip-button-modern, .ytp-skip-ad-button, .ytp-ad-skip-button-slot button, button[aria-label*="Skip"], .ytp-ad-overlay-close-button')
+                  .forEach(btn => btn.click());
+              }
+              // Use textContent (zero layout reflow) instead of innerText
               document.querySelectorAll('ytd-enforcement-message-view-model, tp-yt-paper-dialog').forEach(dlg => {
-                const txt = (dlg.innerText || '').toLowerCase();
+                const txt = (dlg.textContent || '').toLowerCase();
                 if (txt.includes('ad blocker') || txt.includes('pemblokir iklan')) {
                   dlg.remove();
                   if (video && video.paused) video.play().catch(() => {});
                 }
               });
               document.querySelectorAll('ytm-promoted-sparkles-web-renderer, ytm-promoted-video-renderer, ytd-ad-slot-renderer, ad-slot-renderer, .ytp-ad-overlay-container, ytm-companion-slot, ytd-banner-promo-renderer, ytm-statement-banner-renderer, ytm-mealbar-promo-renderer')
-                .forEach(el => { el.style.display = 'none'; });
+                .forEach(el => { if (el.style.display !== 'none') el.style.display = 'none'; });
             };
             skipYtAds();
-            setInterval(skipYtAds, 800);
+            setInterval(skipYtAds, 1500);
           }
         } catch (_) {}
     """
@@ -783,7 +791,7 @@ object WebScripts {
 
             const getPrimaryMedia = () => {
               const els = Array.from(document.querySelectorAll('video, audio'));
-              return els.find(m => !m.paused && !m.ended && m.readyState >= 1)
+              return els.find(m => !m.paused && !m.ended)
                 || els.find(m => isFinite(m.duration) && m.duration > 0)
                 || els[0]
                 || null;
@@ -810,7 +818,8 @@ object WebScripts {
               const els = document.querySelectorAll('video, audio');
               for (let i = 0; i < els.length; i++) {
                 const m = els[i];
-                if (!m.paused && !m.ended && m.readyState >= 2) return true;
+                // Do NOT require readyState >= 2: brief network buffering dips readyState to 1 while still playing!
+                if (!m.paused && !m.ended) return true;
               }
               return false;
             };
@@ -838,24 +847,24 @@ object WebScripts {
             }, true);
             origDocAdd.call(document, 'pause', (e) => {
               if (e && e.target && (e.target.tagName === 'VIDEO' || e.target.tagName === 'AUDIO')) {
-                setTimeout(() => notifyMediaState(anyActiveMedia(), false), 220);
+                setTimeout(() => notifyMediaState(anyActiveMedia(), false), 350);
               }
             }, true);
             origDocAdd.call(document, 'ended', () => {
-              setTimeout(() => notifyMediaState(anyActiveMedia(), false), 150);
+              setTimeout(() => notifyMediaState(anyActiveMedia(), false), 200);
             }, true);
 
-            // Gentle watchdog (every 10s) ONLY to auto-dismiss YouTube "Continue watching?" idle dialogs
-            setInterval(() => {
-              if (location.hostname.includes('youtube.com')) {
+            // Gentle watchdog (every 15s, YouTube only) to auto-dismiss "Continue watching?" idle dialogs
+            if (location.hostname.includes('youtube.com')) {
+              setInterval(() => {
                 document.querySelectorAll('yt-confirm-dialog-renderer #confirm-button, ytm-confirm-dialog-renderer button, tp-yt-paper-dialog #confirm-button').forEach(btn => {
-                  const txt = (btn.innerText || '').toLowerCase();
+                  const txt = (btn.textContent || '').toLowerCase();
                   if (txt.includes('yes') || txt.includes('continue') || txt.includes('ya') || txt.includes('lanjut')) {
                     btn.click();
                   }
                 });
-              }
-            }, 10000);
+              }, 15000);
+            }
           }
         } catch (_) {}
     """
@@ -1194,10 +1203,19 @@ object WebScripts {
                 }
               }
 
-              // YouTube live player response extraction (ytInitialPlayerResponse + movie_player.getPlayerResponse)
+              // YouTube live player response extraction (intercepted /youtubei/v1/player + movie_player + ytInitialPlayerResponse)
               try {
+                const curVidMatch = location.href.match(/(?:[?&]v=|\/shorts\/|\/live\/)([A-Za-z0-9_-]{11})/);
+                const curVidId = curVidMatch ? curVidMatch[1] : '';
                 const mp = document.getElementById('movie_player');
-                const ytResp = (mp && typeof mp.getPlayerResponse === 'function' ? mp.getPlayerResponse() : null) || window.ytInitialPlayerResponse;
+                const candidates = [
+                  window.__bgLastYtPlayerResponse,
+                  mp && typeof mp.getPlayerResponse === 'function' ? mp.getPlayerResponse() : null,
+                  window.ytInitialPlayerResponse
+                ].filter(r => r && r.streamingData);
+                const ytResp = (curVidId
+                  ? candidates.find(r => r.videoDetails && r.videoDetails.videoId === curVidId)
+                  : null) || candidates[0] || null;
                 const sd = ytResp && ytResp.streamingData;
                 const ytTitle = (ytResp && ytResp.videoDetails && ytResp.videoDetails.title) || pageTitle;
                 const ytDur = parseInt((ytResp && ytResp.videoDetails && ytResp.videoDetails.lengthSeconds) || '0', 10) || 0;
@@ -1395,7 +1413,7 @@ object WebScripts {
               setTimeout(() => window.__bgRunVideoDeepScan(false), 600);
               setTimeout(() => window.__bgRunVideoDeepScan(false), 2200);
             };
-            // Detect YouTube / SPA route changes so clicking another video immediately extracts its streams
+            // Event-driven YouTube SPA route hook (zero setInterval polling!)
             if (location.hostname.includes('youtube.com')) {
               let lastHref = location.href;
               const checkYtHref = () => {
@@ -1408,7 +1426,18 @@ object WebScripts {
               };
               window.addEventListener('yt-navigate-finish', checkYtHref);
               window.addEventListener('popstate', checkYtHref);
-              setInterval(checkYtHref, 1500);
+              const origPushState = history.pushState;
+              history.pushState = function() {
+                const res = origPushState.apply(this, arguments);
+                setTimeout(checkYtHref, 150);
+                return res;
+              };
+              const origReplaceState = history.replaceState;
+              history.replaceState = function() {
+                const res = origReplaceState.apply(this, arguments);
+                setTimeout(checkYtHref, 150);
+                return res;
+              };
             }
             if (document.readyState === 'loading') {
               document.addEventListener('DOMContentLoaded', scheduleScan, { once: true });

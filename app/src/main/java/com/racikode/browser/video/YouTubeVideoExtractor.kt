@@ -422,29 +422,8 @@ object YouTubeVideoExtractor {
         referer: String,
         httpClient: OkHttpClient
     ): Long? {
-        var resolvedSize = knownSizeBytes
-        if (resolvedSize <= 0L) {
-            resolvedSize = probeContentLength(url, userAgent, referer, httpClient) ?: return null
-        }
-
-        if (resolvedSize > 2048L) {
-            val tailStart = resolvedSize - 1024L
-            val tailEnd = resolvedSize - 1L
-            val tailOk = runCatching {
-                val req = Request.Builder()
-                    .url(url)
-                    .header("User-Agent", userAgent)
-                    .apply { if (referer.isNotBlank()) header("Referer", referer) }
-                    .header("Range", "bytes=$tailStart-$tailEnd")
-                    .build()
-                httpClient.newCall(req).execute().use { resp ->
-                    resp.isSuccessful || resp.code == 206
-                }
-            }.getOrDefault(false)
-            return if (tailOk) resolvedSize else null
-        }
-
-        return runCatching {
+        // Fast lightweight head-range probe (bytes=0-511): avoids slow/flaky tail-byte 403/416 rejections on 2026 CDNs
+        val probed = runCatching {
             val req = Request.Builder()
                 .url(url)
                 .header("User-Agent", userAgent)
@@ -453,32 +432,32 @@ object YouTubeVideoExtractor {
                 .build()
             httpClient.newCall(req).execute().use { resp ->
                 if (resp.isSuccessful || resp.code == 206) {
-                    resp.header("Content-Range")?.substringAfterLast('/')?.toLongOrNull()
-                        ?: resp.header("Content-Length")?.toLongOrNull()
-                        ?: resolvedSize
-                } else null
+                    val contentRange = resp.header("Content-Range")
+                    contentRange?.substringAfterLast('/')?.toLongOrNull()
+                        ?: resp.header("Content-Length")?.toLongOrNull()?.takeIf { it > 1024L }
+                        ?: knownSizeBytes.takeIf { it > 0L }
+                        ?: -1L
+                } else if (resp.code == 403 || resp.code == 404 || resp.code == 410) {
+                    null
+                } else {
+                    knownSizeBytes.takeIf { it > 0L } ?: -1L
+                }
             }
         }.getOrNull()
-    }
 
-    private fun probeContentLength(
-        url: String,
-        userAgent: String,
-        referer: String,
-        httpClient: OkHttpClient
-    ): Long? {
+        if (probed != null) return probed
+
+        // Second chance: retry with ?range=0-511 query style (used by YouTube mobile/VR clients)
+        val rangeSep = if (url.contains('?')) "&" else "?"
         return runCatching {
             val req = Request.Builder()
-                .url(url)
+                .url("${url}${rangeSep}range=0-511")
                 .header("User-Agent", userAgent)
                 .apply { if (referer.isNotBlank()) header("Referer", referer) }
-                .header("Range", "bytes=0-0")
                 .build()
             httpClient.newCall(req).execute().use { resp ->
                 if (resp.isSuccessful || resp.code == 206) {
-                    resp.header("Content-Range")?.substringAfterLast('/')?.toLongOrNull()
-                        ?: resp.header("Content-Length")?.toLongOrNull()
-                        ?: -1L
+                    knownSizeBytes.takeIf { it > 0L } ?: -1L
                 } else null
             }
         }.getOrNull()

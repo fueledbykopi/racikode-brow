@@ -41,6 +41,7 @@ class RacikodeWebViewClient(
     private val isPrivate: Boolean,
     private val onPageStartedCallback: (url: String) -> Unit,
     private val onPageFinishedCallback: (url: String, title: String?, canGoBack: Boolean, canGoForward: Boolean) -> Unit,
+    private val onUrlChangedCallback: (url: String, canGoBack: Boolean, canGoForward: Boolean) -> Unit = { _, _, _ -> },
     private val onSslErrorDialog: (WebDialogRequest.SslWarning) -> Unit,
     private val onExternalAppDialog: (WebDialogRequest.ExternalAppPrompt) -> Unit
 ) : WebViewClient() {
@@ -252,6 +253,17 @@ class RacikodeWebViewClient(
         if (lastCosmeticInjectedUrl != url) {
             lastCosmeticInjectedUrl = url
             injectShields(view, url)
+        }
+    }
+
+    override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) {
+        super.doUpdateVisitedHistory(view, url, isReload)
+        if (url.startsWith("http://", ignoreCase = true) || url.startsWith("https://", ignoreCase = true)) {
+            if (currentPageUrl != url) {
+                currentPageUrl = url
+                videoSnifferEngine.onPageNavigated(tabId, url)
+            }
+            onUrlChangedCallback(url, view.canGoBack(), view.canGoForward())
         }
     }
 

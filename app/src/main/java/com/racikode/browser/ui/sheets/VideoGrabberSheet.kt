@@ -436,7 +436,7 @@ fun VideoGrabberSheet(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "Disimpan di Downloads/BrowserGuweh",
+                    text = "Disimpan di folder Downloads",
                     color = theme.onSurfaceMuted,
                     fontSize = 11.5.sp
                 )

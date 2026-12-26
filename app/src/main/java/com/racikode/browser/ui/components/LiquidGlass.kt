@@ -76,9 +76,24 @@ fun LiquidGlassContainer(
         return
     }
 
+    val liveBlur = LocalLiveBarBlur.current
+    val effectiveBlurMode = liveBlur.blurMode
+
+    // Ultra-fast solid path when user picks "Tanpa Blur" on ANY theme (zero shadows, zero bitmaps, zero alpha overdraw!)
+    if (effectiveBlurMode == com.racikode.browser.data.BlurMode.NONE) {
+        Surface(
+            modifier = modifier,
+            shape = shape,
+            color = tintOverride ?: if (isPrivate) theme.privatePill else theme.surface,
+            border = BorderStroke(width = 0.8.dp, color = theme.glassBorder)
+        ) {
+            Box(content = content)
+        }
+        return
+    }
+
     val isMinimalist = theme.motif == com.racikode.browser.ui.theme.ThemeMotif.MINIMALIST
     val isCakepbet = theme.isCakepbet
-    val liveBlur = LocalLiveBarBlur.current
 
     val rimBrush = if (darkGlass) {
         if (isMinimalist || isCakepbet) {
@@ -122,7 +137,7 @@ fun LiquidGlassContainer(
         )
     }
 
-    // When sitting inside FrostedWebBarBackdrop, stay crystal-translucent so the blurred top/bottom bar shines cleanly through!
+    // When sitting inside FrostedWebBarBackdrop, stay crystal-translucent so the blurred/frosted top/bottom bar shines cleanly through!
     if (insideFrostedBar) {
         val capsuleFill = tintOverride ?: if (darkGlass) {
             Color.White.copy(alpha = 0.10f)
@@ -147,7 +162,7 @@ fun LiquidGlassContainer(
 
     Surface(
         modifier = modifier.shadow(
-            elevation = elevation,
+            elevation = if (effectiveBlurMode == com.racikode.browser.data.BlurMode.FAKE) (elevation * 0.55f) else elevation,
             shape = shape,
             ambientColor = if (darkGlass) Color.Black.copy(alpha = 0.72f) else Color(0x280B192C),
             spotColor = if (darkGlass) Color.Black.copy(alpha = 0.78f) else Color(0x330B192C)
@@ -161,19 +176,25 @@ fun LiquidGlassContainer(
                 .clip(shape)
                 .drawBehind {
                     val intensity = liveBlur.intensity.coerceIn(0f, 1f)
-                    val stripBmp = if (liveBlur.enabled && intensity > 0.02f && blurRegion != BarBlurRegion.NONE) {
+                    val stripBmp = if (effectiveBlurMode == com.racikode.browser.data.BlurMode.REAL &&
+                        liveBlur.enabled && intensity > 0.02f && blurRegion != BarBlurRegion.NONE
+                    ) {
                         if (blurRegion == BarBlurRegion.TOP) liveBlur.topBarBlur else liveBlur.bottomBarBlur
                     } else null
-                    val veilAlpha = if (stripBmp != null) {
-                        (0.68f - intensity * 0.24f).coerceIn(0.42f, 0.72f)
-                    } else 0.84f
+
+                    val veilAlpha = when {
+                        stripBmp != null -> (0.68f - intensity * 0.24f).coerceIn(0.42f, 0.72f)
+                        effectiveBlurMode == com.racikode.browser.data.BlurMode.FAKE ->
+                            (0.92f - intensity * 0.24f).coerceIn(0.66f, 0.93f)
+                        else -> 0.88f
+                    }
 
                     val baseFill = tintOverride ?: when {
                         isPrivate -> Color(0xFF181722).copy(alpha = veilAlpha)
                         isCakepbet -> Color(0xFF14151B).copy(alpha = veilAlpha)
                         isMinimalist -> Color(0xFF1C1B1A).copy(alpha = veilAlpha)
                         theme.isDark -> theme.glassPill.copy(alpha = veilAlpha)
-                        else -> Color(0xFFF7F9FC).copy(alpha = (veilAlpha + 0.14f).coerceAtMost(0.92f))
+                        else -> Color(0xFFF7F9FC).copy(alpha = (veilAlpha + 0.10f).coerceAtMost(0.94f))
                     }
 
                     if (stripBmp != null) {

@@ -11,6 +11,17 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 
+enum class BlurMode(val id: String, val displayName: String, val subtitle: String) {
+    REAL("real", "Real Blur", "Blur kaca live dari konten web (GPU)"),
+    FAKE("fake", "Fake Blur", "Efek kaca transparan hemat RAM (0 MB)"),
+    NONE("none", "Tanpa Blur", "Solid polos — paling cepat & irit RAM");
+
+    companion object {
+        fun fromId(raw: String?): BlurMode =
+            entries.firstOrNull { it.id == raw } ?: FAKE
+    }
+}
+
 data class BrowserPreferences(
     val selectedTheme: BrowserThemeId = BrowserThemeId.CAKEPBET,
     val syncAppIconWithTheme: Boolean = false,
@@ -34,6 +45,7 @@ data class BrowserPreferences(
     val widevineDrmEnabled: Boolean = true,
     val askBeforeOpeningApps: Boolean = true,
     val keepAliveInRam: Boolean = true,
+    val blurMode: BlurMode = BlurMode.FAKE,
     val frostedBlurEnabled: Boolean = true,
     val blurIntensity: Float = 0.65f,
     val eyeCareEnabled: Boolean = false,
@@ -44,7 +56,7 @@ data class BrowserPreferences(
     val customDnsAddress: String = "",
     val dohWebViewFallback: Boolean = true,
     val dnsPrefetchEnabled: Boolean = true,
-    val offscreenPreRaster: Boolean = true,
+    val offscreenPreRaster: Boolean = false,
     val downloadThreads: Int = 8,
     val maxConcurrentDownloads: Int = 3,
     val askBeforeDownload: Boolean = true,
@@ -64,6 +76,15 @@ class PreferencesManager(context: Context) {
     val state: StateFlow<BrowserPreferences> = _state.asStateFlow()
 
     private fun load(): BrowserPreferences {
+        val legacyBlurEnabled = prefs.getBoolean("frosted_blur_enabled", true)
+        val savedBlurMode = prefs.getString("blur_mode_v1", null)
+        val resolvedBlurMode = if (savedBlurMode != null) {
+            BlurMode.fromId(savedBlurMode)
+        } else if (!legacyBlurEnabled) {
+            BlurMode.NONE
+        } else {
+            BlurMode.FAKE
+        }
         return BrowserPreferences(
             selectedTheme = BrowserThemeId.fromId(prefs.getString("selected_theme_v2", BrowserThemeId.CAKEPBET.id)),
             syncAppIconWithTheme = prefs.getBoolean("sync_app_icon_with_theme_v2", false),
@@ -87,7 +108,8 @@ class PreferencesManager(context: Context) {
             widevineDrmEnabled = prefs.getBoolean("widevine_drm_enabled", true),
             askBeforeOpeningApps = prefs.getBoolean("ask_before_opening_apps", true),
             keepAliveInRam = prefs.getBoolean("keep_alive_in_ram", true),
-            frostedBlurEnabled = prefs.getBoolean("frosted_blur_enabled", true),
+            blurMode = resolvedBlurMode,
+            frostedBlurEnabled = resolvedBlurMode != BlurMode.NONE,
             blurIntensity = prefs.getFloat("blur_intensity", 0.65f).coerceIn(0f, 1f),
             eyeCareEnabled = prefs.getBoolean("eye_care_enabled", false),
             eyeCareWarmth = prefs.getFloat("eye_care_warmth", 0.35f).coerceIn(0f, 0.85f),
@@ -97,7 +119,7 @@ class PreferencesManager(context: Context) {
             customDnsAddress = prefs.getString("custom_dns_address", "").orEmpty(),
             dohWebViewFallback = prefs.getBoolean("doh_webview_fallback", true),
             dnsPrefetchEnabled = prefs.getBoolean("dns_prefetch_enabled", true),
-            offscreenPreRaster = prefs.getBoolean("offscreen_pre_raster", true),
+            offscreenPreRaster = prefs.getBoolean("offscreen_pre_raster_v2", false),
             downloadThreads = prefs.getInt("download_threads", 8).coerceIn(1, 16),
             maxConcurrentDownloads = prefs.getInt("max_concurrent_downloads", 3).coerceIn(1, 5),
             askBeforeDownload = prefs.getBoolean("ask_before_download", true),
@@ -130,9 +152,17 @@ class PreferencesManager(context: Context) {
         _state.update { it.copy(keepAliveInRam = enabled) }
     }
 
+    fun setBlurMode(mode: BlurMode) {
+        val enabled = mode != BlurMode.NONE
+        prefs.edit()
+            .putString("blur_mode_v1", mode.id)
+            .putBoolean("frosted_blur_enabled", enabled)
+            .apply()
+        _state.update { it.copy(blurMode = mode, frostedBlurEnabled = enabled) }
+    }
+
     fun setFrostedBlurEnabled(enabled: Boolean) {
-        prefs.edit().putBoolean("frosted_blur_enabled", enabled).apply()
-        _state.update { it.copy(frostedBlurEnabled = enabled) }
+        setBlurMode(if (enabled) BlurMode.REAL else BlurMode.NONE)
     }
 
     fun setBlurIntensity(intensity: Float) {

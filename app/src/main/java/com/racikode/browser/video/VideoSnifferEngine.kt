@@ -42,6 +42,7 @@ class VideoSnifferEngine(
     private val tabVideos = ConcurrentHashMap<String, ConcurrentHashMap<String, DetectedVideo>>()
     private val tabPageBaseUrls = ConcurrentHashMap<String, String>()
     private val tabYoutubeVideoIds = ConcurrentHashMap<String, String>()
+    private val tabYoutubeAudioFallbacks = ConcurrentHashMap<String, String>()
     private val probedKeys = ConcurrentHashMap<String, MutableSet<String>>()
     private val expandedMasterPlaylists = ConcurrentHashMap<String, MutableSet<String>>()
 
@@ -54,13 +55,17 @@ class VideoSnifferEngine(
     private val httpClient: OkHttpClient by lazy {
         OkHttpClient.Builder()
             .protocols(listOf(Protocol.HTTP_2, Protocol.HTTP_1_1))
-            .connectionPool(ConnectionPool(8, 3, TimeUnit.MINUTES))
+            .connectionPool(ConnectionPool(6, 2, TimeUnit.MINUTES))
             .dns(dns)
             .connectTimeout(10, TimeUnit.SECONDS)
             .readTimeout(12, TimeUnit.SECONDS)
             .followRedirects(true)
             .followSslRedirects(true)
             .build()
+    }
+
+    fun trimMemory() {
+        runCatching { httpClient.connectionPool.evictAll() }
     }
 
     fun getVideosForTab(tabId: String): List<DetectedVideo> {
@@ -81,10 +86,11 @@ class VideoSnifferEngine(
         triggerYouTubeExtractionIfApplicable(tabId, newUrl)
     }
 
-    fun triggerYouTubeExtractionIfApplicable(tabId: String, pageUrl: String) {
+    fun triggerYouTubeExtractionIfApplicable(tabId: String, pageUrl: String, forceRefresh: Boolean = false) {
         val ytId = YouTubeVideoExtractor.extractVideoId(pageUrl) ?: return
         val prevYtId = tabYoutubeVideoIds[tabId]
-        if (prevYtId == ytId && !tabVideos[tabId].isNullOrEmpty()) return
+        val hasInnerTubeStreams = tabVideos[tabId]?.keys?.any { it.startsWith("yt_${ytId}_") } == true
+        if (!forceRefresh && prevYtId == ytId && hasInnerTubeStreams) return
         if (prevYtId != null && prevYtId != ytId) {
             clearTab(tabId)
             tabPageBaseUrls[tabId] = normalizePageBase(pageUrl)
@@ -96,7 +102,8 @@ class VideoSnifferEngine(
                 val streams = YouTubeVideoExtractor.extractStreams(tabId, pageUrl, httpClient)
                 if (streams.isNotEmpty() && tabYoutubeVideoIds[tabId] == ytId) {
                     val map = tabVideos.computeIfAbsent(tabId) { ConcurrentHashMap() }
-                    map.clear()
+                    // Replace lower-reliability sniffed fallbacks with verified InnerTube streams
+                    map.keys.removeIf { !it.startsWith("yt_${ytId}_") }
                     streams.forEach { map[it.dedupeKey] = it }
                     publishTab(tabId)
                 }
@@ -109,6 +116,7 @@ class VideoSnifferEngine(
         tabVideos.remove(tabId)
         tabPageBaseUrls.remove(tabId)
         tabYoutubeVideoIds.remove(tabId)
+        tabYoutubeAudioFallbacks.remove(tabId)
         probedKeys.remove(tabId)
         expandedMasterPlaylists.remove(tabId)
         _scanningTabs.update { it - tabId }
@@ -132,13 +140,31 @@ class VideoSnifferEngine(
     ) {
         if (YouTubeVideoExtractor.isYouTubeDomain(pageUrl)) {
             triggerYouTubeExtractionIfApplicable(tabId, pageUrl)
-            // Keep non-SABR/non-UMP googlevideo streams only as fallback if InnerTube hasn't found streams yet
-            val existingCount = tabVideos[tabId]?.size ?: 0
             val lowerReq = requestUrl.lowercase()
-            if (existingCount > 0 || !lowerReq.contains("googlevideo.com/videoplayback")) {
+            if (!lowerReq.contains("googlevideo.com/videoplayback")) {
                 return
             }
-            if (lowerReq.contains("ump=1") || lowerReq.contains("sabr=1") || lowerReq.contains("mime=audio") || lowerReq.contains("mime%3daudio")) {
+            if (lowerReq.contains("ump=1") || lowerReq.contains("sabr=1")) {
+                return
+            }
+            val cleaned = VideoUrlAnalyzer.cleanDownloadUrl(requestUrl)
+            // Capture YouTube adaptive audio track to pair automatically with live WebView video stream fallback
+            if (lowerReq.contains("mime=audio") || lowerReq.contains("mime%3daudio")) {
+                if (lowerReq.contains("audio/mp4") || lowerReq.contains("audio%2fmp4") || !tabYoutubeAudioFallbacks.containsKey(tabId)) {
+                    tabYoutubeAudioFallbacks[tabId] = cleaned
+                    tabVideos[tabId]?.values?.forEach { existing ->
+                        if (existing.audioUrl.isBlank() && existing.source == VideoSourceType.NETWORK_SNIFF &&
+                            existing.url.contains("googlevideo.com", ignoreCase = true)
+                        ) {
+                            updateCandidate(tabId, existing.dedupeKey) { it.copy(audioUrl = cleaned) }
+                        }
+                    }
+                }
+                return
+            }
+            val ytId = YouTubeVideoExtractor.extractVideoId(pageUrl)
+            val hasInnerTube = ytId != null && tabVideos[tabId]?.keys?.any { it.startsWith("yt_${ytId}_") } == true
+            if (hasInnerTube) {
                 return
             }
         }
@@ -159,6 +185,9 @@ class VideoSnifferEngine(
             format = format,
             url = cleanedUrl
         )
+        val pairedYtAudio = if (cleanedUrl.contains("googlevideo.com", ignoreCase = true)) {
+            tabYoutubeAudioFallbacks[tabId].orEmpty()
+        } else ""
 
         val candidate = DetectedVideo(
             id = UUID.randomUUID().toString(),
@@ -166,6 +195,7 @@ class VideoSnifferEngine(
             tabId = tabId,
             pageUrl = pageUrl,
             url = cleanedUrl,
+            audioUrl = pairedYtAudio,
             title = cleanTitle,
             fileName = fileName,
             mimeType = format.defaultMimeType,
@@ -380,7 +410,7 @@ class VideoSnifferEngine(
     private fun probeHlsPlaylist(tabId: String, candidate: DetectedVideo) {
         executeWithFallback(candidate.url, candidate.referer, candidate.userAgent).use { resp ->
             if (resp == null || !resp.isSuccessful) {
-                if (resp != null && (resp.code == 403 || resp.code == 404 || resp.code == 410)) {
+                if (resp != null && (resp.code == 404 || resp.code == 410)) {
                     removeCandidate(tabId, candidate.dedupeKey)
                 } else {
                     updateCandidate(tabId, candidate.dedupeKey) { it.copy(isProbed = true) }
@@ -551,9 +581,13 @@ class VideoSnifferEngine(
             }
         }
 
-        // Remove dead/forbidden/not-found URLs so user never clicks unplayable entries
-        if (httpCode == 401 || httpCode == 403 || httpCode == 404 || httpCode == 410 || httpCode >= 500) {
+        // Only delete confirmed 404/410 dead links; keep live WebView videos even if background probe got 403/405
+        if (httpCode == 404 || httpCode == 410) {
             removeCandidate(tabId, candidate.dedupeKey)
+            return
+        }
+        if (httpCode !in 200..299 && httpCode != 206) {
+            updateCandidate(tabId, candidate.dedupeKey) { it.copy(isProbed = true) }
             return
         }
 
@@ -650,22 +684,27 @@ class VideoSnifferEngine(
         if (userAgent.isNotBlank()) {
             builder.header("User-Agent", userAgent)
         }
-        if (referer.isNotBlank()) {
-            builder.header("Referer", referer)
-            if (includeOrigin) {
-                val origin = VideoUrlAnalyzer.extractOrigin(referer)
-                if (origin.isNotBlank()) {
-                    builder.header("Origin", origin)
+        val isGoogleVideo = url.contains("googlevideo.com", ignoreCase = true)
+        if (!isGoogleVideo) {
+            builder.header("Sec-Fetch-Dest", "video")
+            builder.header("Sec-Fetch-Mode", "no-cors")
+            if (referer.isNotBlank()) {
+                builder.header("Referer", referer)
+                if (includeOrigin) {
+                    val origin = VideoUrlAnalyzer.extractOrigin(referer)
+                    if (origin.isNotBlank()) {
+                        builder.header("Origin", origin)
+                    }
                 }
             }
-        }
-        val cookie = runCatching {
-            val cm = CookieManager.getInstance()
-            cm.getCookie(url)?.takeIf { it.isNotBlank() }
-                ?: referer.takeIf { it.isNotBlank() }?.let { cm.getCookie(it) }
-        }.getOrNull()
-        if (!cookie.isNullOrBlank()) {
-            builder.header("Cookie", cookie)
+            val cookie = runCatching {
+                val cm = CookieManager.getInstance()
+                cm.getCookie(url)?.takeIf { it.isNotBlank() }
+                    ?: referer.takeIf { it.isNotBlank() }?.let { cm.getCookie(it) }
+            }.getOrNull()
+            if (!cookie.isNullOrBlank()) {
+                builder.header("Cookie", cookie)
+            }
         }
         return builder
     }
