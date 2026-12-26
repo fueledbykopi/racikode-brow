@@ -978,23 +978,33 @@ class AdvancedDownloadEngine(
         // YouTube googlevideo streams authenticate purely via signed query params + client UA;
         // sending web Referer/Origin/Cookies triggers HTTP 403 Forbidden.
         val isGoogleVideo = item.url.contains("googlevideo.com", ignoreCase = true)
-        if (!isGoogleVideo && item.referer.isNotBlank()) {
-            builder.header("Referer", item.referer)
-            if (includeOrigin) {
-                val origin = VideoUrlAnalyzer.extractOrigin(item.referer)
-                if (origin.isNotBlank()) {
-                    builder.header("Origin", origin)
+        if (!isGoogleVideo) {
+            if (item.mimeType.startsWith("video/", ignoreCase = true)) {
+                builder.header("Sec-Fetch-Dest", "video")
+                builder.header("Sec-Fetch-Mode", "no-cors")
+            }
+            if (item.referer.isNotBlank()) {
+                builder.header("Referer", item.referer)
+                if (includeOrigin) {
+                    val origin = VideoUrlAnalyzer.extractOrigin(item.referer)
+                    if (origin.isNotBlank()) {
+                        builder.header("Origin", origin)
+                    }
+                }
+                val cookies = runCatching {
+                    val cm = CookieManager.getInstance()
+                    cm.getCookie(item.url)?.takeIf { it.isNotBlank() }
+                        ?: cm.getCookie(item.referer)?.takeIf { it.isNotBlank() }
+                }.getOrNull()
+                if (!cookies.isNullOrBlank()) {
+                    builder.header("Cookie", cookies)
                 }
             }
-            val cookies = runCatching {
-                val cm = CookieManager.getInstance()
-                cm.getCookie(item.url)?.takeIf { it.isNotBlank() }
-                    ?: cm.getCookie(item.referer)?.takeIf { it.isNotBlank() }
-            }.getOrNull()
-            if (!cookies.isNullOrBlank()) {
-                builder.header("Cookie", cookies)
-            }
         }
+    }
+
+    fun trimMemory() {
+        runCatching { httpClient.connectionPool.evictAll() }
     }
 
     private fun publishCompletedFile(
@@ -1003,12 +1013,13 @@ class AdvancedDownloadEngine(
         mimeType: String
     ): Pair<String, String> {
         val safeName = ensureUniqueName(fileName)
+        val safeMime = mimeType.ifBlank { "application/octet-stream" }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             val resolver = context.contentResolver
             val values = ContentValues().apply {
                 put(MediaStore.Downloads.DISPLAY_NAME, safeName)
-                put(MediaStore.Downloads.MIME_TYPE, mimeType.ifBlank { "application/octet-stream" })
-                put(MediaStore.Downloads.RELATIVE_PATH, "${Environment.DIRECTORY_DOWNLOADS}/BrowserGuweh")
+                put(MediaStore.Downloads.MIME_TYPE, safeMime)
+                put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS)
                 put(MediaStore.Downloads.IS_PENDING, 1)
             }
             val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
@@ -1031,16 +1042,22 @@ class AdvancedDownloadEngine(
             }
         }
 
-        // Android 9 (API 28) public Downloads fallback or app-scoped external Downloads
-        val publicDir = File(
-            Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
-            "BrowserGuweh"
-        )
+        // Android 9 (API 28) public Downloads root directory (with fallback to app external Downloads)
+        @Suppress("DEPRECATION")
+        val publicDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
         val targetDir = if (publicDir.exists() || publicDir.mkdirs()) publicDir else privateFallbackDir
         val destFile = uniqueDiskFile(targetDir, safeName)
         if (!sourcePartFile.renameTo(destFile)) {
             sourcePartFile.copyTo(destFile, overwrite = true)
             sourcePartFile.delete()
+        }
+        runCatching {
+            android.media.MediaScannerConnection.scanFile(
+                context,
+                arrayOf(destFile.absolutePath),
+                arrayOf(safeMime),
+                null
+            )
         }
         return destFile.absolutePath to ""
     }

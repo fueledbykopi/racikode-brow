@@ -42,7 +42,7 @@ data class ExtractorUpdaterState(
     val customFeedUrl: String = ""
 ) {
     companion object {
-        const val DEFAULT_CONFIG_VERSION = "2026.12.25"
+        const val DEFAULT_CONFIG_VERSION = "2026.12.26"
     }
 }
 
@@ -68,11 +68,20 @@ class VideoExtractorConfigUpdater(
             youtubeClients = listOf(
                 YouTubeClientProfile(
                     clientName = "ANDROID_VR",
-                    clientVersion = "1.62.27",
+                    clientVersion = "1.65.10",
                     clientIdHeader = "28",
-                    userAgent = "com.google.android.apps.youtube.vr.oculus/1.62.27 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip",
+                    userAgent = "com.google.android.apps.youtube.vr.oculus/1.65.10 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip",
                     extraClientJson = """"deviceMake":"Oculus","deviceModel":"Quest 3","androidSdkVersion":32,"osName":"Android","osVersion":"12L",""",
-                    preferHls = false,
+                    preferHls = true,
+                    sendReferer = false
+                ),
+                YouTubeClientProfile(
+                    clientName = "IOS",
+                    clientVersion = "20.42.3",
+                    clientIdHeader = "5",
+                    userAgent = "com.google.ios.youtube/20.42.3 (iPhone16,2; U; CPU iOS 18_7 like Mac OS X;)",
+                    extraClientJson = """"deviceMake":"Apple","deviceModel":"iPhone16,2","osName":"iPhone","osVersion":"18.7.0.22H18",""",
+                    preferHls = true,
                     sendReferer = false
                 ),
                 YouTubeClientProfile(
@@ -85,40 +94,31 @@ class VideoExtractorConfigUpdater(
                     sendReferer = true
                 ),
                 YouTubeClientProfile(
-                    clientName = "IOS",
-                    clientVersion = "20.14.2",
-                    clientIdHeader = "5",
-                    userAgent = "com.google.ios.youtube/20.14.2 (iPhone16,2; U; CPU iOS 18_4 like Mac OS X;)",
-                    extraClientJson = """"deviceMake":"Apple","deviceModel":"iPhone16,2","osName":"iPhone","osVersion":"18.4.0.22E240",""",
-                    preferHls = true,
-                    sendReferer = false
+                    clientName = "TVHTML5",
+                    clientVersion = "7.20260101.16.00",
+                    clientIdHeader = "7",
+                    userAgent = "Mozilla/5.0 (ChromiumStylePlatform) Cobalt/Version",
+                    extraClientJson = """"clientScreen":"WATCH",""",
+                    preferHls = false,
+                    sendReferer = true
                 ),
                 YouTubeClientProfile(
-                    clientName = "ANDROID_TESTSUITE",
-                    clientVersion = "1.9",
-                    clientIdHeader = "30",
-                    userAgent = "com.google.android.youtube/1.9 (Linux; U; Android 15) gzip",
-                    extraClientJson = """"androidSdkVersion":35,""",
+                    clientName = "MWEB",
+                    clientVersion = "2.20260115.01.00",
+                    clientIdHeader = "2",
+                    userAgent = "Mozilla/5.0 (Linux; Android 15; Pixel 9 Pro) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/136.0.0.0 Mobile Safari/537.36",
+                    extraClientJson = """"clientScreen":"WATCH",""",
                     preferHls = false,
-                    sendReferer = false
+                    sendReferer = true
                 ),
                 YouTubeClientProfile(
                     clientName = "ANDROID",
-                    clientVersion = "20.14.43",
+                    clientVersion = "20.42.43",
                     clientIdHeader = "3",
-                    userAgent = "com.google.android.youtube/20.14.43 (Linux; U; Android 15) gzip",
+                    userAgent = "com.google.android.youtube/20.42.43 (Linux; U; Android 15) gzip",
                     extraClientJson = """"androidSdkVersion":35,""",
                     preferHls = false,
                     sendReferer = false
-                ),
-                YouTubeClientProfile(
-                    clientName = "WEB_EMBEDDED_PLAYER",
-                    clientVersion = "1.20250401.01.00",
-                    clientIdHeader = "56",
-                    userAgent = "Mozilla/5.0 (Linux; Android 15; Pixel 9 Pro) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/136.0.0.0 Mobile Safari/537.36",
-                    extraClientJson = """"clientScreen":"EMBED",""",
-                    preferHls = false,
-                    sendReferer = true
                 )
             ),
             extraVideoPathPatterns = listOf(
@@ -126,7 +126,8 @@ class VideoExtractorConfigUpdater(
                 "fbcdn.net/v/",
                 "cdninstagram.com/v/",
                 "bilivideo.com",
-                "akamaized.net/hls/"
+                "akamaized.net/hls/",
+                "cloudfront.net/"
             )
         )
 
@@ -199,7 +200,7 @@ class VideoExtractorConfigUpdater(
         val lastUpdated = prefs.getLong("last_updated_ms", 0L)
         if (cacheFile.exists()) {
             val parsed = runCatching { parseConfigJson(cacheFile.readText(Charsets.UTF_8)) }.getOrNull()
-            if (parsed != null) {
+            if (parsed != null && parsed.version >= DefaultConfig.version) {
                 activeConfigRef.set(parsed)
                 VideoUrlAnalyzer.setDynamicPathPatterns(parsed.extraVideoPathPatterns)
                 return ExtractorUpdaterState(

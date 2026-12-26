@@ -477,10 +477,14 @@ class AdBlockEngine(
             val newRecentMap = current.recentBlockedByDomain.toMutableMap()
             val list = newRecentMap[pageHost].orEmpty().toMutableList()
             list.add(0, BlockedRequestEntry(requestUrl, reqHost, pageHost, reason))
-            if (list.size > 50) {
-                list.subList(50, list.size).clear()
+            if (list.size > 15) {
+                list.subList(15, list.size).clear()
             }
             newRecentMap[pageHost] = list
+            if (newRecentMap.size > 10) {
+                val oldestKey = newRecentMap.keys.firstOrNull { it != pageHost }
+                if (oldestKey != null) newRecentMap.remove(oldestKey)
+            }
 
             val newTotal = current.totalBlockedCount + 1
             val newBytes = current.estimatedBytesSaved + estimatedBytes
@@ -525,6 +529,11 @@ class AdBlockEngine(
 
     fun clearSessionLog() {
         _stats.update { it.copy(recentBlockedByDomain = emptyMap()) }
+    }
+
+    fun trimMemory() {
+        cosmeticCssCache.clear()
+        clearSessionLog()
     }
 
     fun getTabBlockedCount(tabId: String): Int = _stats.value.tabBlockedCounts[tabId] ?: 0

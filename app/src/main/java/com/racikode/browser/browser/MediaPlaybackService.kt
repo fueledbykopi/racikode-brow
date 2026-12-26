@@ -36,6 +36,10 @@ class MediaPlaybackService : Service() {
     private var wakeLock: PowerManager.WakeLock? = null
     private var wifiLock: WifiManager.WifiLock? = null
     private var isForegroundStarted: Boolean = false
+    private val lockHandler = android.os.Handler(android.os.Looper.getMainLooper())
+    private val delayedReleaseLocksRunnable = Runnable {
+        releasePlaybackLocksImmediately()
+    }
 
     private var currentTitle: String = "BrowserGuweh Media"
     private var currentArtist: String = "Playing video"
@@ -58,7 +62,7 @@ class MediaPlaybackService : Service() {
                 if (isPlaying) {
                     isPlaying = false
                     app.tabManager.pauseBackgroundMedia()
-                    releasePlaybackLocks()
+                    scheduleReleasePlaybackLocks()
                 } else {
                     isPlaying = true
                     acquirePlaybackLocks()
@@ -83,7 +87,7 @@ class MediaPlaybackService : Service() {
             }
             ACTION_STOP -> {
                 app.tabManager.stopBackgroundMedia()
-                releasePlaybackLocks()
+                releasePlaybackLocksImmediately()
                 isForegroundStarted = false
                 stopForeground(STOP_FOREGROUND_REMOVE)
                 stopSelf()
@@ -101,7 +105,7 @@ class MediaPlaybackService : Service() {
                 if (isPlaying) {
                     acquirePlaybackLocks()
                 } else {
-                    releasePlaybackLocks()
+                    scheduleReleasePlaybackLocks()
                 }
             }
         }
@@ -134,7 +138,7 @@ class MediaPlaybackService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onDestroy() {
-        releasePlaybackLocks()
+        releasePlaybackLocksImmediately()
         runCatching {
             mediaSession?.isActive = false
             mediaSession?.release()
@@ -166,6 +170,7 @@ class MediaPlaybackService : Service() {
     }
 
     private fun acquirePlaybackLocks() {
+        lockHandler.removeCallbacks(delayedReleaseLocksRunnable)
         runCatching {
             val wl = wakeLock
             if (wl != null && !wl.isHeld) {
@@ -181,7 +186,14 @@ class MediaPlaybackService : Service() {
         }
     }
 
-    private fun releasePlaybackLocks() {
+    private fun scheduleReleasePlaybackLocks() {
+        // Keep CPU & Wi-Fi awake for 12s across transient buffering / track transitions to eliminate choppy audio
+        lockHandler.removeCallbacks(delayedReleaseLocksRunnable)
+        lockHandler.postDelayed(delayedReleaseLocksRunnable, 12_000L)
+    }
+
+    private fun releasePlaybackLocksImmediately() {
+        lockHandler.removeCallbacks(delayedReleaseLocksRunnable)
         runCatching {
             if (wakeLock?.isHeld == true) wakeLock?.release()
         }
@@ -202,7 +214,7 @@ class MediaPlaybackService : Service() {
 
             override fun onPause() {
                 isPlaying = false
-                releasePlaybackLocks()
+                scheduleReleasePlaybackLocks()
                 (application as RacikodeApp).tabManager.pauseBackgroundMedia()
                 updateSessionAndNotification()
             }
@@ -230,7 +242,7 @@ class MediaPlaybackService : Service() {
 
             override fun onStop() {
                 (application as RacikodeApp).tabManager.stopBackgroundMedia()
-                releasePlaybackLocks()
+                releasePlaybackLocksImmediately()
                 isForegroundStarted = false
                 stopForeground(STOP_FOREGROUND_REMOVE)
                 stopSelf()

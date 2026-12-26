@@ -205,14 +205,22 @@ fun BrowserScreen(
     val density = LocalDensity.current
     val activityWindow = remember(context) { (context as? android.app.Activity)?.window }
     val isSpeedMode = theme.isSpeedMode
-    val liveBarBlurEnabled = prefs.frostedBlurEnabled && prefs.blurIntensity > 0.02f && !isSpeedMode && !activeTab.isStartPage
+    val effectiveBlurMode = if (isSpeedMode) com.racikode.browser.data.BlurMode.NONE else prefs.blurMode
+    val liveBarBlurEnabled = effectiveBlurMode == com.racikode.browser.data.BlurMode.REAL &&
+        prefs.blurIntensity > 0.02f &&
+        !activeTab.isStartPage
 
     // Keep stable holder flags synced without triggering BrowserScreen recomposition on bitmap updates
+    blurHolder.blurMode = effectiveBlurMode
     blurHolder.enabled = liveBarBlurEnabled
     blurHolder.intensity = prefs.blurIntensity
 
-    // Speed Mode RAM optimization: immediately discard all blur bitmaps & inactive tab thumbnails!
-    LaunchedEffect(isSpeedMode) {
+    // RAM optimization: immediately discard all blur bitmaps when not in REAL blur mode, and trim thumbnails in Speed/NoBlur!
+    LaunchedEffect(isSpeedMode, effectiveBlurMode) {
+        if (effectiveBlurMode != com.racikode.browser.data.BlurMode.REAL) {
+            blurHolder.clearBitmaps()
+            popoverBackdrop = null
+        }
         if (isSpeedMode) {
             blurHolder.clear()
             popoverBackdrop = null
@@ -220,8 +228,7 @@ fun BrowserScreen(
         }
     }
 
-    // Event-driven ZERO-FLICKER GPU PixelCopy blur sampler (runs ONLY on page load, tab switch,
-    // scroll-settled debounce, or blur intensity slider change — NEVER a polling loop & NEVER WebView.draw!)
+    // Event-driven ZERO-FLICKER GPU PixelCopy blur sampler (runs ONLY in Real Blur mode!)
     LaunchedEffect(
         activeTab.id,
         activeTab.url,
@@ -232,8 +239,7 @@ fun BrowserScreen(
         prefs.blurIntensity
     ) {
         if (!liveBarBlurEnabled) {
-            blurHolder.topBarBlur = null
-            blurHolder.bottomBarBlur = null
+            blurHolder.clearBitmaps()
             return@LaunchedEffect
         }
         val stripPx = with(density) { 74.dp.roundToPx() }
@@ -294,7 +300,7 @@ fun BrowserScreen(
     val openEllipsisMenu = {
         if (!showEllipsisPopover) {
             showEllipsisPopover = true
-            if (prefs.frostedBlurEnabled && prefs.blurIntensity > 0.02f && !isSpeedMode) {
+            if (effectiveBlurMode == com.racikode.browser.data.BlurMode.REAL && prefs.blurIntensity > 0.02f) {
                 BackdropBlurEngine.captureBlurredBackdropAsync(activityWindow, prefs.blurIntensity) { bmp ->
                     popoverBackdrop = bmp
                 }
@@ -969,7 +975,7 @@ fun BrowserScreen(
                     pendingRestartTheme = prefs.selectedTheme
                 }
             },
-            onToggleFrostedBlur = { app.preferencesManager.setFrostedBlurEnabled(it) },
+            onSelectBlurMode = { app.preferencesManager.setBlurMode(it) },
             onBlurIntensityChange = { app.preferencesManager.setBlurIntensity(it) },
             onSelectBarLayout = { layout -> app.preferencesManager.setSafariBarLayout(layout) },
             onOpenToolbarCustomization = { showToolbarCustomization = true },

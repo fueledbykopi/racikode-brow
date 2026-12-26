@@ -37,12 +37,15 @@ class TabManager(
     private val videoSnifferEngine: VideoSnifferEngine
 ) {
     companion object {
-        private const val MAX_LIVE_WEBVIEWS = 5
+        private const val MAX_LIVE_WEBVIEWS = 3
+        private const val MAX_LIVE_WEBVIEWS_LOW_RAM = 2
+        private const val MAX_CACHED_THUMBNAILS = 6
     }
 
     private val webViews = ConcurrentHashMap<String, WebView>()
     private val webClients = ConcurrentHashMap<String, RacikodeWebViewClient>()
     private val webViewLastUsedMs = ConcurrentHashMap<String, Long>()
+    private val savedTabStates = ConcurrentHashMap<String, android.os.Bundle>()
     private val mainHandler = Handler(Looper.getMainLooper())
 
     @Volatile
@@ -72,11 +75,12 @@ class TabManager(
 
     private fun scheduleBlurRefreshAfterScroll() {
         val prefs = preferences.state.value
-        if (!prefs.frostedBlurEnabled || prefs.blurIntensity <= 0.02f ||
+        if (prefs.blurMode != com.racikode.browser.data.BlurMode.REAL ||
+            prefs.blurIntensity <= 0.02f ||
             prefs.selectedTheme == com.racikode.browser.ui.theme.BrowserThemeId.SPEED_MODE
         ) return
         mainHandler.removeCallbacks(scrollSettledRunnable)
-        mainHandler.postDelayed(scrollSettledRunnable, 220L)
+        mainHandler.postDelayed(scrollSettledRunnable, 240L)
     }
 
     @Volatile
@@ -642,10 +646,18 @@ class TabManager(
 
     fun scanActiveTabForVideos() {
         val tab = activeTab ?: return
-        if (tab.isStartPage || tab.url.isBlank()) return
+        if (tab.isStartPage) return
         val wv = webViews[tab.id] ?: return
+        val liveUrl = wv.url?.takeIf { it.startsWith("http://", true) || it.startsWith("https://", true) }
+            ?: webClients[tab.id]?.currentPageUrl?.takeIf { it.isNotBlank() }
+            ?: tab.url
+        if (liveUrl.isBlank()) return
+        if (liveUrl != tab.url) {
+            webClients[tab.id]?.currentPageUrl = liveUrl
+            updateTab(tab.id) { it.copy(url = liveUrl) }
+        }
         videoSnifferEngine.markTabScanning(tab.id, true)
-        videoSnifferEngine.triggerYouTubeExtractionIfApplicable(tab.id, tab.url)
+        videoSnifferEngine.triggerYouTubeExtractionIfApplicable(tab.id, liveUrl, forceRefresh = true)
         videoSnifferEngine.probeTabVideos(tab.id)
         mainHandler.post {
             wv.evaluateJavascript(WebScripts.VIDEO_DEEP_SCAN_JS, null)
@@ -755,6 +767,7 @@ class TabManager(
         activeMediaPlaying = true
         mainHandler.post {
             webViews[targetId]?.let { wv ->
+                wv.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false)
                 wv.onResume()
                 wv.resumeTimers()
                 wv.evaluateJavascript(WebScripts.MEDIA_PLAY_JS, null)
@@ -809,43 +822,59 @@ class TabManager(
 
     fun onAppBackgrounded() {
         val prefs = preferences.state.value
-        if (!prefs.backgroundMediaPlayback || !activeMediaPlaying) {
-            // When video is PAUSED (not actively playing) or background media is disabled,
-            // let WebViews suspend cleanly so Android releases MediaCodec/GPU surfaces properly
-            // (prevents YouTube "An error occurred" when resuming a paused video later!).
-            webViews.values.forEach { it.onPause() }
+        val curActive = activeTab
+        val curLiveUrl = curActive?.id?.let { webClients[it]?.currentPageUrl?.ifBlank { curActive.url } } ?: curActive?.url.orEmpty()
+        val activeIsYoutubeWatch = curActive != null && !curActive.isStartPage &&
+            com.racikode.browser.video.YouTubeVideoExtractor.isYouTubeWatchUrl(curLiveUrl)
+
+        if (!prefs.backgroundMediaPlayback || (!activeMediaPlaying && !activeIsYoutubeWatch)) {
+            // When no media is playing, pause & waive all WebViews cleanly for minimum battery & RAM usage
+            webViews.values.forEach { wv ->
+                wv.evaluateJavascript("window.__bgAppInBackground = true;", null)
+                wv.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_WAIVED, true)
+                wv.onPause()
+            }
             MediaPlaybackService.stop(context)
             return
         }
-        // Keep ONLY the actively playing media tab alive with Foreground Service + full CPU priority
-        val keepTabId = activeMediaTabId ?: activeTab?.id
-        val tab = keepTabId?.let { id -> _tabs.value.firstOrNull { it.id == id } } ?: activeTab
+
+        // Keep ONLY the media tab alive at RENDERER_PRIORITY_IMPORTANT (waivedWhenNotVisible=false)
+        // and silence our non-essential JS polling intervals so Chromium's audio pipeline gets 100% CPU without stutters!
+        val keepTabId = if (activeMediaPlaying) (activeMediaTabId ?: curActive?.id) else curActive?.id
+        val tab = keepTabId?.let { id -> _tabs.value.firstOrNull { it.id == id } } ?: curActive
         webViews.forEach { (id, wv) ->
+            wv.evaluateJavascript("window.__bgAppInBackground = true;", null)
             if (id == keepTabId) {
+                wv.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false)
                 wv.onResume()
                 wv.resumeTimers()
             } else {
+                wv.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_WAIVED, true)
                 wv.onPause()
             }
         }
-        val title = activeMediaTitle.ifBlank { tab?.title ?: "BrowserGuweh Media" }
-        val artist = activeMediaArtist.ifBlank { UrlUtils.formatDisplayHost(tab?.url) }
-        MediaPlaybackService.updatePlayback(
-            context = context,
-            title = title,
-            artist = artist,
-            isPlaying = true,
-            positionMs = activeMediaPositionMs,
-            durationMs = activeMediaDurationMs
-        )
+        if (activeMediaPlaying) {
+            val title = activeMediaTitle.ifBlank { tab?.title ?: "BrowserGuweh Media" }
+            val artist = activeMediaArtist.ifBlank { UrlUtils.formatDisplayHost(tab?.url) }
+            MediaPlaybackService.updatePlayback(
+                context = context,
+                title = title,
+                artist = artist,
+                isPlaying = true,
+                positionMs = activeMediaPositionMs,
+                durationMs = activeMediaDurationMs
+            )
+        }
     }
 
     fun onAppForegrounded() {
         val activeId = _activeTabId.value
         webViews.forEach { (id, wv) ->
             if (id == activeId || (activeMediaPlaying && id == activeMediaTabId)) {
+                wv.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false)
                 wv.onResume()
                 wv.resumeTimers()
+                wv.evaluateJavascript("window.__bgAppInBackground = false;", null)
             }
         }
         if (!activeMediaPlaying) {
@@ -975,6 +1004,12 @@ class TabManager(
                 }
                 persistTabs()
             },
+            onUrlChangedCallback = { url, canBack, canFwd ->
+                updateTab(tabId) {
+                    if (it.url == url && it.canGoBack == canBack && it.canGoForward == canFwd) it
+                    else it.copy(url = url, isStartPage = false, canGoBack = canBack, canGoForward = canFwd)
+                }
+            },
             onSslErrorDialog = { warning ->
                 _activeDialog.value = warning
             },
@@ -1031,7 +1066,11 @@ class TabManager(
             desktopMode = tab.isDesktopMode,
             prefs = preferences.state.value,
             preferencesProvider = { preferences.state.value },
-            isTabActivelyPlaying = { activeMediaPlaying && activeMediaTabId == tabId },
+            isTabActivelyPlaying = {
+                (activeMediaPlaying && activeMediaTabId == tabId) ||
+                    (tabId == _activeTabId.value &&
+                        com.racikode.browser.video.YouTubeVideoExtractor.isYouTubeWatchUrl(client.currentPageUrl))
+            },
             downloadEngine = downloadEngine,
             webViewClient = client,
             webChromeClient = chrome,
@@ -1039,9 +1078,16 @@ class TabManager(
                 onMediaStateReported(id, playing, title, artist, posMs, durMs)
             },
             onVideosDiscovered = { id, pageUrl, pageTitle, jsonPayload, ua ->
+                val resolvedUrl = pageUrl.ifBlank { client.currentPageUrl }
+                if (resolvedUrl.startsWith("http://", true) || resolvedUrl.startsWith("https://", true)) {
+                    if (client.currentPageUrl != resolvedUrl) {
+                        client.currentPageUrl = resolvedUrl
+                        updateTab(id) { if (it.url == resolvedUrl) it else it.copy(url = resolvedUrl) }
+                    }
+                }
                 videoSnifferEngine.onDomVideosDiscovered(
                     tabId = id,
-                    pageUrl = pageUrl.ifBlank { client.currentPageUrl },
+                    pageUrl = resolvedUrl,
                     pageTitle = pageTitle.ifBlank { client.currentPageTitle },
                     jsonPayload = jsonPayload,
                     userAgent = ua
@@ -1100,7 +1146,14 @@ class TabManager(
         }
 
         webViews[tabId] = wv
-        if (!tab.isStartPage && tab.url.isNotBlank()) {
+        val restoredState = savedTabStates.remove(tabId)
+        if (restoredState != null) {
+            client.currentPageUrl = tab.url
+            val restored = runCatching { wv.restoreState(restoredState) != null }.getOrDefault(false)
+            if (!restored && !tab.isStartPage && tab.url.isNotBlank()) {
+                wv.loadUrl(tab.url)
+            }
+        } else if (!tab.isStartPage && tab.url.isNotBlank()) {
             client.currentPageUrl = tab.url
             wv.loadUrl(tab.url)
         }
@@ -1112,16 +1165,30 @@ class TabManager(
     fun trimThumbnailsForSpeedMode() {
         _tabs.update { list -> list.map { if (it.thumbnail != null) it.copy(thumbnail = null) else it } }
         val activeId = _activeTabId.value
-        webViews.forEach { (id, wv) ->
-            if (id != activeId && !isMediaPlayingTab(id)) {
-                wv.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_WAIVED, true)
-                wv.onPause()
+        hibernateIdleWebViews(keepTabId = activeId, maxKeep = MAX_LIVE_WEBVIEWS_LOW_RAM)
+    }
+
+    /**
+     * Responds to Android OS memory pressure by immediately freeing thumbnail bitmaps and
+     * hibernating idle background WebViews (preserving back/forward history in lightweight Bundles).
+     */
+    fun onTrimMemory(level: Int) {
+        mainHandler.post {
+            _tabs.update { list -> list.map { if (it.thumbnail != null) it.copy(thumbnail = null) else it } }
+            val activeId = _activeTabId.value
+            val maxKeep = if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_MODERATE) 1 else MAX_LIVE_WEBVIEWS_LOW_RAM
+            hibernateIdleWebViews(keepTabId = activeId, maxKeep = maxKeep)
+            if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL) {
+                savedTabStates.clear()
             }
         }
     }
 
     fun captureThumbnailForActiveTab() {
-        if (preferences.state.value.selectedTheme == com.racikode.browser.ui.theme.BrowserThemeId.SPEED_MODE) {
+        val prefs = preferences.state.value
+        if (prefs.selectedTheme == com.racikode.browser.ui.theme.BrowserThemeId.SPEED_MODE ||
+            prefs.blurMode == com.racikode.browser.data.BlurMode.NONE
+        ) {
             return
         }
         val tab = activeTab ?: return
@@ -1129,24 +1196,49 @@ class TabManager(
         val wv = webViews[tab.id] ?: return
         if (wv.width <= 0 || wv.height <= 0) return
         runCatching {
-            val scale = 0.22f
-            val bmpWidth = (wv.width * scale).toInt().coerceAtLeast(100)
-            val bmpHeight = (wv.height * scale).toInt().coerceAtLeast(140)
+            val scale = 0.20f
+            val bmpWidth = (wv.width * scale).toInt().coerceAtLeast(96)
+            val bmpHeight = (wv.height * scale).toInt().coerceAtLeast(128)
             val bitmap = Bitmap.createBitmap(bmpWidth, bmpHeight, Bitmap.Config.RGB_565)
             val canvas = Canvas(bitmap)
             canvas.scale(scale, scale)
             wv.draw(canvas)
             updateTab(tab.id) { it.copy(thumbnail = bitmap) }
+            // Keep at most MAX_CACHED_THUMBNAILS bitmaps in RAM across all tabs
+            val tabsWithThumbs = _tabs.value.filter { it.thumbnail != null && it.id != tab.id }
+            if (tabsWithThumbs.size >= MAX_CACHED_THUMBNAILS) {
+                val dropIds = tabsWithThumbs
+                    .sortedBy { webViewLastUsedMs[it.id] ?: 0L }
+                    .take(tabsWithThumbs.size - MAX_CACHED_THUMBNAILS + 1)
+                    .map { it.id }
+                    .toHashSet()
+                _tabs.update { list -> list.map { if (it.id in dropIds) it.copy(thumbnail = null) else it } }
+            }
         }
     }
 
     private fun evictOldestIdleWebViewsIfNeeded(keepTabId: String) {
-        while (webViews.size >= MAX_LIVE_WEBVIEWS) {
+        val prefs = preferences.state.value
+        val limit = if (prefs.selectedTheme == com.racikode.browser.ui.theme.BrowserThemeId.SPEED_MODE ||
+            prefs.blurMode == com.racikode.browser.data.BlurMode.NONE
+        ) MAX_LIVE_WEBVIEWS_LOW_RAM else MAX_LIVE_WEBVIEWS
+        hibernateIdleWebViews(keepTabId = keepTabId, maxKeep = limit)
+    }
+
+    private fun hibernateIdleWebViews(keepTabId: String?, maxKeep: Int) {
+        while (webViews.size >= maxKeep && webViews.size > 1) {
             val victimId = webViews.keys
                 .filter { it != keepTabId && it != _activeTabId.value && !isMediaPlayingTab(it) }
                 .minByOrNull { webViewLastUsedMs[it] ?: 0L }
                 ?: break
-            destroyWebView(victimId, clearVideos = false)
+            webViews[victimId]?.let { victimWv ->
+                runCatching {
+                    val bundle = android.os.Bundle()
+                    victimWv.saveState(bundle)
+                    savedTabStates[victimId] = bundle
+                }
+            }
+            destroyWebView(victimId, clearVideos = false, clearSavedState = false)
         }
     }
 
@@ -1169,9 +1261,12 @@ class TabManager(
         database.saveOpenTabsSnapshot(_tabs.value)
     }
 
-    private fun destroyWebView(tabId: String, clearVideos: Boolean = true) {
+    private fun destroyWebView(tabId: String, clearVideos: Boolean = true, clearSavedState: Boolean = true) {
         if (clearVideos) {
             videoSnifferEngine.clearTab(tabId)
+        }
+        if (clearSavedState) {
+            savedTabStates.remove(tabId)
         }
         if (activeMediaTabId == tabId) {
             activeMediaTabId = null

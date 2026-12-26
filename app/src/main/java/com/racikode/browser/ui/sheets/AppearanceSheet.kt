@@ -61,7 +61,7 @@ fun AppearanceSheet(
     onSelectTheme: (BrowserThemeId) -> Unit,
     onOpenFullThemePicker: () -> Unit,
     onToggleSyncAppIcon: (Boolean) -> Unit,
-    onToggleFrostedBlur: (Boolean) -> Unit = {},
+    onSelectBlurMode: (com.racikode.browser.data.BlurMode) -> Unit = {},
     onBlurIntensityChange: (Float) -> Unit = {},
     onSelectBarLayout: (SafariBarLayout) -> Unit,
     onOpenToolbarCustomization: () -> Unit,
@@ -97,7 +97,7 @@ fun AppearanceSheet(
                     fontWeight = FontWeight.Bold
                 )
                 Text(
-                    text = "Atur tema, intensitas blur kaca, layout bar, ikon toolbar, dan mode gelap",
+                    text = "Atur tema, mode blur (Real / Fake / Tanpa Blur), layout bar & mode gelap",
                     color = theme.onSurfaceMuted,
                     fontSize = 12.5.sp
                 )
@@ -154,20 +154,76 @@ fun AppearanceSheet(
 
                 HorizontalDivider(color = theme.glassBorder.copy(alpha = 0.45f), thickness = 0.5.dp)
 
-                AppearanceSwitchRow(
-                    title = "Frosted Glass Blur (Bar & Menu)",
-                    subtitle = if (theme.isSpeedMode) {
-                        "Dinonaktifkan otomatis di Speed Mode untuk kecepatan & RAM maksimal"
-                    } else {
-                        "Efek blur kaca live dari konten web pada bar atas, bawah & menu"
-                    },
-                    checked = prefs.frostedBlurEnabled && !theme.isSpeedMode,
-                    onCheckedChange = { enabled ->
-                        if (!theme.isSpeedMode) onToggleFrostedBlur(enabled)
+                // 3-Way Blur Mode Picker: Real Blur | Fake Blur (0 MB RAM) | Tanpa Blur
+                val effectiveMode = if (theme.isSpeedMode) com.racikode.browser.data.BlurMode.NONE else prefs.blurMode
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = "Mode Blur Tema",
+                        color = theme.onSurface,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Text(
+                        text = if (theme.isSpeedMode) {
+                            "Speed Mode otomatis memakai Tanpa Blur demi kecepatan & RAM terendah"
+                        } else {
+                            effectiveMode.subtitle
+                        },
+                        color = theme.onSurfaceMuted,
+                        fontSize = 11.5.sp
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(7.dp)
+                    ) {
+                        com.racikode.browser.data.BlurMode.entries.forEach { modeOption ->
+                            val selected = effectiveMode == modeOption
+                            Surface(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable(enabled = !theme.isSpeedMode) {
+                                        onSelectBlurMode(modeOption)
+                                    },
+                                shape = RoundedCornerShape(12.dp),
+                                color = if (selected) theme.primaryAccent.copy(alpha = 0.18f) else theme.surface,
+                                border = BorderStroke(
+                                    width = if (selected) 1.5.dp else 0.75.dp,
+                                    color = if (selected) theme.primaryAccent else theme.glassBorder
+                                )
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(vertical = 9.dp, horizontal = 6.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    Text(
+                                        text = modeOption.displayName,
+                                        color = if (selected) theme.primaryAccent else theme.onSurface,
+                                        fontSize = 12.sp,
+                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                                    )
+                                    Text(
+                                        text = when (modeOption) {
+                                            com.racikode.browser.data.BlurMode.REAL -> "GPU Live"
+                                            com.racikode.browser.data.BlurMode.FAKE -> "0 MB RAM"
+                                            com.racikode.browser.data.BlurMode.NONE -> "Tercepat"
+                                        },
+                                        color = theme.onSurfaceMuted,
+                                        fontSize = 9.5.sp
+                                    )
+                                }
+                            }
+                        }
                     }
-                )
+                }
 
-                if (prefs.frostedBlurEnabled && !theme.isSpeedMode) {
+                if (effectiveMode != com.racikode.browser.data.BlurMode.NONE && !theme.isSpeedMode) {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -179,7 +235,11 @@ fun AppearanceSheet(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                text = "Intensitas Blur",
+                                text = if (effectiveMode == com.racikode.browser.data.BlurMode.FAKE) {
+                                    "Transparansi Fake Blur"
+                                } else {
+                                    "Intensitas Blur"
+                                },
                                 color = theme.onSurface,
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.Medium

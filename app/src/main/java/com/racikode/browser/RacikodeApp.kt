@@ -89,4 +89,21 @@ class RacikodeApp : Application() {
             runCatching { videoExtractorConfigUpdater.autoUpdateIfStale() }
         }
     }
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (::tabManager.isInitialized) {
+            tabManager.onTrimMemory(level)
+        }
+        if (level >= TRIM_MEMORY_RUNNING_MODERATE) {
+            if (::adBlockEngine.isInitialized) adBlockEngine.trimMemory()
+            if (::downloadEngine.isInitialized) downloadEngine.trimMemory()
+            if (::videoSnifferEngine.isInitialized) videoSnifferEngine.trimMemory()
+        }
+    }
+
+    override fun onLowMemory() {
+        super.onLowMemory()
+        onTrimMemory(TRIM_MEMORY_RUNNING_CRITICAL)
+    }
 }

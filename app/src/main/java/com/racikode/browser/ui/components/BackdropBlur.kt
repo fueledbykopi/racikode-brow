@@ -39,6 +39,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import com.racikode.browser.data.BlurMode
 import com.racikode.browser.ui.theme.LocalBrowserTheme
 import kotlin.math.abs
 import kotlin.math.max
@@ -60,13 +61,20 @@ enum class BarBlurRegion {
 class LiveBarBlurHolder {
     var topBarBlur by mutableStateOf<ImageBitmap?>(null)
     var bottomBarBlur by mutableStateOf<ImageBitmap?>(null)
+    var blurMode by mutableStateOf(BlurMode.FAKE)
     var enabled by mutableStateOf(false)
     var intensity by mutableFloatStateOf(0.65f)
+
+    fun clearBitmaps() {
+        topBarBlur = null
+        bottomBarBlur = null
+    }
 
     fun clear() {
         topBarBlur = null
         bottomBarBlur = null
         enabled = false
+        blurMode = BlurMode.NONE
     }
 }
 
@@ -468,12 +476,14 @@ fun FrostedBlurCard(
     content: @Composable BoxScope.() -> Unit
 ) {
     val theme = LocalBrowserTheme.current
-    if (theme.isSpeedMode) {
+    val liveBlur = LocalLiveBarBlur.current
+    val effectiveBlurMode = if (theme.isSpeedMode) BlurMode.NONE else liveBlur.blurMode
+    if (theme.isSpeedMode || effectiveBlurMode == BlurMode.NONE) {
         Surface(
             modifier = modifier,
             shape = shape,
             color = if (isPrivate) theme.privatePill else theme.surface,
-            border = BorderStroke(width = 1.dp, color = theme.glassBorder)
+            border = BorderStroke(width = 0.85.dp, color = theme.glassBorder)
         ) {
             Box(content = content)
         }
@@ -504,24 +514,26 @@ fun FrostedBlurCard(
         )
     }
 
+    val activeBackdrop = if (effectiveBlurMode == BlurMode.REAL) backdropBitmap else null
+
     Surface(
         modifier = modifier
             .shadow(
-                elevation = elevation,
+                elevation = if (effectiveBlurMode == BlurMode.FAKE) (elevation * 0.55f) else elevation,
                 shape = shape,
                 ambientColor = Color.Black.copy(alpha = if (darkGlass) 0.72f else 0.22f),
                 spotColor = Color.Black.copy(alpha = if (darkGlass) 0.78f else 0.28f)
             )
             .onGloballyPositioned { coords -> cardBounds = coords.boundsInRoot() },
         shape = shape,
-        color = if (backdropBitmap != null) Color.Transparent else frostOverlayColor.copy(alpha = 0.94f),
+        color = if (activeBackdrop != null) Color.Transparent else frostOverlayColor.copy(alpha = 0.90f),
         border = BorderStroke(width = 0.9.dp, brush = rimBrush)
     ) {
         Box(
             modifier = Modifier
                 .clip(shape)
                 .drawBehind {
-                    val bmp = backdropBitmap
+                    val bmp = activeBackdrop
                     val bounds = cardBounds
                     if (bmp != null && bounds != null && rootSize.width > 0 && rootSize.height > 0) {
                         val scaleX = bmp.width.toFloat() / rootSize.width.toFloat()
@@ -553,9 +565,10 @@ fun FrostedBlurCard(
 }
 
 /**
- * Full-bleed translucent frosted glass bar container (matching latest iOS Safari & reference photo):
- * paints the live Gaussian-blurred web content strip edge-to-edge behind a smoky translucent veil
- * with a razor-thin glass hairline. In Speed Mode, renders a pure flat solid bar with zero overhead.
+ * Full-bleed bar container supporting all 3 Blur Modes:
+ * - REAL: live GPU PixelCopy Gaussian-blurred web strip + translucent veil
+ * - FAKE: zero-RAM / zero-GPU-copy frosted translucent glass sheen + specular hairline
+ * - NONE (or Speed Mode): pure opaque flat surface with zero alpha overdraw
  */
 @Composable
 fun FrostedWebBarBackdrop(
@@ -565,36 +578,49 @@ fun FrostedWebBarBackdrop(
     content: @Composable BoxScope.() -> Unit
 ) {
     val theme = LocalBrowserTheme.current
-    if (theme.isSpeedMode) {
+    val liveBlur = LocalLiveBarBlur.current
+    val effectiveBlurMode = if (theme.isSpeedMode) BlurMode.NONE else liveBlur.blurMode
+
+    if (effectiveBlurMode == BlurMode.NONE) {
         Box(
-            modifier = modifier.background(if (isPrivate) theme.privatePill else theme.background),
+            modifier = modifier
+                .background(if (isPrivate) theme.privatePill else theme.background)
+                .drawBehind {
+                    val hairlineY = if (isTop) size.height - 0.6.dp.toPx() else 0f
+                    drawLine(
+                        color = theme.glassBorder.copy(alpha = 0.65f),
+                        start = androidx.compose.ui.geometry.Offset(0f, hairlineY),
+                        end = androidx.compose.ui.geometry.Offset(size.width, hairlineY),
+                        strokeWidth = 0.7.dp.toPx()
+                    )
+                },
             content = content
         )
         return
     }
 
-    val liveBlur = LocalLiveBarBlur.current
     val darkGlass = theme.isDark || isPrivate
 
     Box(
         modifier = modifier.drawBehind {
             val intensity = liveBlur.intensity.coerceIn(0f, 1f)
-            val stripBmp = if (liveBlur.enabled && intensity > 0.02f) {
+            val stripBmp = if (effectiveBlurMode == BlurMode.REAL && liveBlur.enabled && intensity > 0.02f) {
                 if (isTop) liveBlur.topBarBlur else liveBlur.bottomBarBlur
             } else null
 
-            // Calibrated translucent glass veil so web page colors visibly glow through BOTH top & bottom bars!
-            val veilAlpha = if (stripBmp != null) {
-                (0.68f - intensity * 0.24f).coerceIn(0.42f, 0.72f)
-            } else {
-                0.94f
+            // Real Blur: translucent veil letting blurred pixels shine through.
+            // Fake Blur: zero-bitmap frosted glass opacity tuned smoothly by intensity slider (0%..100%).
+            val veilAlpha = when {
+                stripBmp != null -> (0.68f - intensity * 0.24f).coerceIn(0.42f, 0.72f)
+                effectiveBlurMode == BlurMode.FAKE -> (0.93f - intensity * 0.22f).coerceIn(0.68f, 0.94f)
+                else -> 0.94f
             }
 
             val tintOverlay = when {
                 isPrivate -> Color(0xFF161420).copy(alpha = veilAlpha)
                 theme.isCakepbet -> Color(0xFF14151B).copy(alpha = veilAlpha)
-                darkGlass -> theme.background.copy(alpha = (veilAlpha + 0.06f).coerceAtMost(0.95f))
-                else -> Color(0xFFF4F7FB).copy(alpha = (veilAlpha + 0.14f).coerceAtMost(0.95f))
+                darkGlass -> theme.background.copy(alpha = (veilAlpha + 0.04f).coerceAtMost(0.96f))
+                else -> Color(0xFFF4F7FB).copy(alpha = (veilAlpha + 0.08f).coerceAtMost(0.96f))
             }
 
             if (stripBmp != null) {
@@ -609,9 +635,10 @@ fun FrostedWebBarBackdrop(
             drawRect(color = tintOverlay)
             drawRect(
                 brush = Brush.verticalGradient(
-                    0.0f to Color.White.copy(alpha = if (darkGlass) 0.07f else 0.28f),
-                    0.40f to Color.Transparent,
-                    1.0f to Color.Black.copy(alpha = if (darkGlass) 0.12f else 0.03f)
+                    0.0f to Color.White.copy(alpha = if (darkGlass) (if (effectiveBlurMode == BlurMode.FAKE) 0.11f else 0.07f) else 0.34f),
+                    0.35f to Color.White.copy(alpha = if (darkGlass) 0.02f else 0.08f),
+                    0.65f to Color.Transparent,
+                    1.0f to Color.Black.copy(alpha = if (darkGlass) 0.14f else 0.03f)
                 )
             )
             // Crisp specular iOS hairline separator on the web-facing edge
