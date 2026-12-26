@@ -29,6 +29,8 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -49,7 +51,7 @@ import com.racikode.browser.ui.theme.LocalBrowserTheme
 import kotlin.math.roundToInt
 
 /**
- * Unified Appearance Hub combining Themes & App Icon, Tabs/Bar Layout,
+ * Unified Appearance Hub combining Themes & App Icon, Frosted Blur Intensity, Tabs/Bar Layout,
  * Custom Toolbar Icons, Eye Care, and Website Dark Mode in one clean sheet.
  */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -59,6 +61,8 @@ fun AppearanceSheet(
     onSelectTheme: (BrowserThemeId) -> Unit,
     onOpenFullThemePicker: () -> Unit,
     onToggleSyncAppIcon: (Boolean) -> Unit,
+    onToggleFrostedBlur: (Boolean) -> Unit = {},
+    onBlurIntensityChange: (Float) -> Unit = {},
     onSelectBarLayout: (SafariBarLayout) -> Unit,
     onOpenToolbarCustomization: () -> Unit,
     onOpenEyeCare: () -> Unit,
@@ -93,7 +97,7 @@ fun AppearanceSheet(
                     fontWeight = FontWeight.Bold
                 )
                 Text(
-                    text = "Atur tema, layout tab & address bar, ikon toolbar, dan mode gelap",
+                    text = "Atur tema, intensitas blur kaca, layout bar, ikon toolbar, dan mode gelap",
                     color = theme.onSurfaceMuted,
                     fontSize = 12.5.sp
                 )
@@ -145,6 +149,57 @@ fun AppearanceSheet(
                                 )
                             }
                         }
+                    }
+                }
+
+                HorizontalDivider(color = theme.glassBorder.copy(alpha = 0.45f), thickness = 0.5.dp)
+
+                AppearanceSwitchRow(
+                    title = "Frosted Glass Blur (Bar & Menu)",
+                    subtitle = if (theme.isSpeedMode) {
+                        "Dinonaktifkan otomatis di Speed Mode untuk kecepatan & RAM maksimal"
+                    } else {
+                        "Efek blur kaca live dari konten web pada bar atas, bawah & menu"
+                    },
+                    checked = prefs.frostedBlurEnabled && !theme.isSpeedMode,
+                    onCheckedChange = { enabled ->
+                        if (!theme.isSpeedMode) onToggleFrostedBlur(enabled)
+                    }
+                )
+
+                if (prefs.frostedBlurEnabled && !theme.isSpeedMode) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 2.dp, bottom = 8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Intensitas Blur",
+                                color = theme.onSurface,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Medium
+                            )
+                            Text(
+                                text = "${(prefs.blurIntensity * 100f).roundToInt()}%",
+                                color = theme.primaryAccent,
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                        Slider(
+                            value = prefs.blurIntensity,
+                            onValueChange = onBlurIntensityChange,
+                            valueRange = 0f..1f,
+                            colors = SliderDefaults.colors(
+                                thumbColor = theme.primaryAccent,
+                                activeTrackColor = theme.primaryAccent
+                            )
+                        )
                     }
                 }
 
