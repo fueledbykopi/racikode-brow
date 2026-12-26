@@ -57,6 +57,7 @@ fun LiquidGlassContainer(
     tintOverride: Color? = null,
     elevation: Dp = 16.dp,
     blurRegion: BarBlurRegion = BarBlurRegion.BOTTOM,
+    insideFrostedBar: Boolean = false,
     content: @Composable BoxScope.() -> Unit
 ) {
     val theme = LocalBrowserTheme.current
@@ -78,28 +79,13 @@ fun LiquidGlassContainer(
     val isMinimalist = theme.motif == com.racikode.browser.ui.theme.ThemeMotif.MINIMALIST
     val isCakepbet = theme.isCakepbet
     val liveBlur = LocalLiveBarBlur.current
-    val stripBmp = if (liveBlur.enabled && blurRegion != BarBlurRegion.NONE) {
-        if (blurRegion == BarBlurRegion.TOP) liveBlur.topBarBlur else liveBlur.bottomBarBlur
-    } else null
-
-    val baseFill = tintOverride ?: when {
-        isPrivate -> Color(0xA8181722)
-        isCakepbet && stripBmp != null -> Color(0x8814151B)
-        isCakepbet -> Color(0xCC181920)
-        isMinimalist && stripBmp != null -> Color(0x901C1B1A)
-        isMinimalist -> Color(0xC41D1C1B)
-        theme.isDark && stripBmp != null -> theme.glassPill.copy(alpha = 0.64f)
-        theme.isDark -> theme.glassPill.copy(alpha = 0.78f)
-        stripBmp != null -> Color(0xB4F7F9FC)
-        else -> Color(0xD2FAFBFD)
-    }
 
     val rimBrush = if (darkGlass) {
         if (isMinimalist || isCakepbet) {
             Brush.verticalGradient(
-                0.0f to Color.White.copy(alpha = if (isCakepbet) 0.30f else 0.24f),
-                0.45f to Color.White.copy(alpha = 0.10f),
-                1.0f to Color.White.copy(alpha = 0.15f)
+                0.0f to Color.White.copy(alpha = if (isCakepbet) 0.28f else 0.22f),
+                0.45f to Color.White.copy(alpha = 0.09f),
+                1.0f to Color.White.copy(alpha = 0.14f)
             )
         } else {
             Brush.verticalGradient(
@@ -122,10 +108,10 @@ fun LiquidGlassContainer(
 
     val innerLensSheen = if (darkGlass) {
         Brush.verticalGradient(
-            0.0f to Color.White.copy(alpha = if (isCakepbet) 0.12f else if (isMinimalist) 0.09f else 0.13f),
+            0.0f to Color.White.copy(alpha = if (isCakepbet) 0.11f else if (isMinimalist) 0.08f else 0.12f),
             0.38f to Color.White.copy(alpha = 0.02f),
             0.65f to Color.Transparent,
-            1.0f to if (isMinimalist || isCakepbet) Color.Black.copy(alpha = 0.10f) else theme.primaryAccent.copy(alpha = 0.08f)
+            1.0f to if (isMinimalist || isCakepbet) Color.Black.copy(alpha = 0.08f) else theme.primaryAccent.copy(alpha = 0.08f)
         )
     } else {
         Brush.verticalGradient(
@@ -136,6 +122,29 @@ fun LiquidGlassContainer(
         )
     }
 
+    // When sitting inside FrostedWebBarBackdrop, stay crystal-translucent so the blurred top/bottom bar shines cleanly through!
+    if (insideFrostedBar) {
+        val capsuleFill = tintOverride ?: if (darkGlass) {
+            Color.White.copy(alpha = 0.10f)
+        } else {
+            Color.Black.copy(alpha = 0.06f)
+        }
+        Surface(
+            modifier = modifier,
+            shape = shape,
+            color = capsuleFill,
+            border = BorderStroke(width = 0.8.dp, brush = rimBrush)
+        ) {
+            Box(
+                modifier = Modifier
+                    .clip(shape)
+                    .background(innerLensSheen),
+                content = content
+            )
+        }
+        return
+    }
+
     Surface(
         modifier = modifier.shadow(
             elevation = elevation,
@@ -144,29 +153,41 @@ fun LiquidGlassContainer(
             spotColor = if (darkGlass) Color.Black.copy(alpha = 0.78f) else Color(0x330B192C)
         ),
         shape = shape,
-        color = if (stripBmp != null) Color.Transparent else baseFill,
+        color = Color.Transparent,
         border = BorderStroke(width = if (isCakepbet) 0.9.dp else 1.1.dp, brush = rimBrush)
     ) {
         Box(
             modifier = Modifier
                 .clip(shape)
-                .then(
-                    if (stripBmp != null) {
-                        Modifier.drawBehind {
-                            drawImage(
-                                image = stripBmp,
-                                dstSize = androidx.compose.ui.unit.IntSize(
-                                    size.width.toInt().coerceAtLeast(1),
-                                    size.height.toInt().coerceAtLeast(1)
-                                )
-                            )
-                            drawRect(color = baseFill)
-                            drawRect(brush = innerLensSheen)
-                        }
-                    } else {
-                        Modifier.background(innerLensSheen)
+                .drawBehind {
+                    val intensity = liveBlur.intensity.coerceIn(0f, 1f)
+                    val stripBmp = if (liveBlur.enabled && intensity > 0.02f && blurRegion != BarBlurRegion.NONE) {
+                        if (blurRegion == BarBlurRegion.TOP) liveBlur.topBarBlur else liveBlur.bottomBarBlur
+                    } else null
+                    val veilAlpha = if (stripBmp != null) {
+                        (0.68f - intensity * 0.24f).coerceIn(0.42f, 0.72f)
+                    } else 0.84f
+
+                    val baseFill = tintOverride ?: when {
+                        isPrivate -> Color(0xFF181722).copy(alpha = veilAlpha)
+                        isCakepbet -> Color(0xFF14151B).copy(alpha = veilAlpha)
+                        isMinimalist -> Color(0xFF1C1B1A).copy(alpha = veilAlpha)
+                        theme.isDark -> theme.glassPill.copy(alpha = veilAlpha)
+                        else -> Color(0xFFF7F9FC).copy(alpha = (veilAlpha + 0.14f).coerceAtMost(0.92f))
                     }
-                ),
+
+                    if (stripBmp != null) {
+                        drawImage(
+                            image = stripBmp,
+                            dstSize = androidx.compose.ui.unit.IntSize(
+                                size.width.toInt().coerceAtLeast(1),
+                                size.height.toInt().coerceAtLeast(1)
+                            )
+                        )
+                    }
+                    drawRect(color = baseFill)
+                    drawRect(brush = innerLensSheen)
+                },
             content = content
         )
     }

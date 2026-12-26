@@ -71,6 +71,19 @@ fun StartPage(
     modifier: Modifier = Modifier
 ) {
     val theme = LocalBrowserTheme.current
+    if (theme.isSpeedMode) {
+        SpeedModeBarebonesStartPage(
+            isPrivate = isPrivate,
+            favorites = favorites,
+            adBlockStats = adBlockStats,
+            hasTopAddressBar = hasTopAddressBar,
+            onOpenUrl = onOpenUrl,
+            onAddFavoriteTap = onAddFavoriteTap,
+            onOpenShields = onOpenShields,
+            modifier = modifier
+        )
+        return
+    }
     val scrollState = rememberScrollState()
 
     Box(modifier = modifier.fillMaxSize()) {
@@ -422,5 +435,119 @@ private fun SafariAddFavoriteTile(
             fontSize = 11.sp,
             maxLines = 1
         )
+    }
+}
+
+/**
+ * Barebones ultra-fast Start Page for Speed Mode:
+ * Zero gradients, zero blur, zero shadows, zero fancy animations — plain flat links only.
+ */
+@Composable
+private fun SpeedModeBarebonesStartPage(
+    isPrivate: Boolean,
+    favorites: List<BookmarkItem>,
+    adBlockStats: AdBlockStats,
+    hasTopAddressBar: Boolean,
+    onOpenUrl: (String) -> Unit,
+    onAddFavoriteTap: () -> Unit,
+    onOpenShields: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val bgColor = if (isPrivate) Color(0xFF14101C) else Color(0xFF0D0E11)
+    val rowBg = if (isPrivate) Color(0xFF1D1728) else Color(0xFF15171D)
+    val borderColor = Color(0xFF262A34)
+
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .background(bgColor)
+            .then(if (!hasTopAddressBar) Modifier.statusBarsPadding() else Modifier)
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 14.dp, vertical = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = if (isPrivate) "SPEED MODE • PRIVATE" else "SPEED MODE",
+                color = Color(0xFF9CA3AF),
+                fontSize = 11.5.sp,
+                fontWeight = FontWeight.Bold
+            )
+            Text(
+                text = "${adBlockStats.totalBlockedCount} iklan diblokir",
+                color = Color(0xFF38BDF8),
+                fontSize = 11.5.sp,
+                modifier = Modifier.clickable { onOpenShields() }
+            )
+        }
+
+        if (favorites.isNotEmpty()) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(rowBg, RoundedCornerShape(4.dp))
+                    .border(1.dp, borderColor, RoundedCornerShape(4.dp))
+            ) {
+                favorites.forEachIndexed { idx, item ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onOpenUrl(item.url) }
+                            .padding(horizontal = 10.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = item.title.ifBlank { UrlUtils.formatDisplayHost(item.url) },
+                            color = Color(0xFFF3F4F6),
+                            fontSize = 13.5.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Text(
+                            text = UrlUtils.formatDisplayHost(item.url),
+                            color = Color(0xFF9CA3AF),
+                            fontSize = 11.sp,
+                            maxLines = 1
+                        )
+                    }
+                    if (idx < favorites.lastIndex) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(1.dp)
+                                .background(borderColor)
+                        )
+                    }
+                }
+            }
+        }
+
+        Row(
+            modifier = Modifier
+                .background(rowBg, RoundedCornerShape(4.dp))
+                .border(1.dp, borderColor, RoundedCornerShape(4.dp))
+                .clickable { onAddFavoriteTap() }
+                .padding(horizontal = 10.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Add,
+                contentDescription = "Tambah",
+                tint = Color(0xFF9CA3AF),
+                modifier = Modifier.size(16.dp)
+            )
+            Text(
+                text = "Tambah Bookmark",
+                color = Color(0xFFD1D5DB),
+                fontSize = 12.5.sp
+            )
+        }
     }
 }

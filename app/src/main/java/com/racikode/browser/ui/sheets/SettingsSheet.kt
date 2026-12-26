@@ -163,7 +163,11 @@ fun SettingsSheet(
                                     icon = Icons.Rounded.Palette,
                                     iconTint = theme.primaryAccent,
                                     title = "Appearance & Layout",
-                                    subtitle = "${prefs.selectedTheme.displayName} • ${prefs.safariBarLayout.displayName}",
+                                    subtitle = if (theme.isSpeedMode) {
+                                        "Speed Mode (Ultra Minimal • Tanpa Blur)"
+                                    } else {
+                                        "${prefs.selectedTheme.displayName} • Blur ${(prefs.blurIntensity * 100f).toInt()}%"
+                                    },
                                     onClick = { onDismiss(); onOpenAppearance() }
                                 )
                                 SettingsDivider()

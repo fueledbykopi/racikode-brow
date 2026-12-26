@@ -376,8 +376,9 @@ fun SlimMinimalTopBar(
                         .height(38.dp),
                     shape = RoundedCornerShape(50),
                     isPrivate = tab.isPrivate,
-                    elevation = 4.dp,
-                    blurRegion = BarBlurRegion.TOP
+                    elevation = 0.dp,
+                    blurRegion = BarBlurRegion.TOP,
+                    insideFrostedBar = true
                 ) {
                     Box(modifier = Modifier.fillMaxWidth()) {
                         Row(
@@ -580,8 +581,154 @@ fun SafariTopAddressPill(
                 onSwipeUpTabs = onTabsTap,
                 onSwipeTabDelta = onSwipeTabDelta,
                 blurRegion = BarBlurRegion.TOP,
+                insideFrostedBar = true,
                 modifier = Modifier.fillMaxWidth()
             )
+        }
+    }
+}
+
+/**
+ * Barebones Classic Ultra-Fast Top Bar for Speed Mode:
+ * Zero animations, zero blur, zero shadows, zero rounded glass — pure flat rectangular chrome
+ * built strictly for minimum RAM footprint and instantaneous tap response.
+ */
+@Composable
+fun SpeedModeClassicBar(
+    tab: BrowserTab,
+    tabCount: Int,
+    onBackTap: () -> Unit,
+    onAddressTap: () -> Unit,
+    onReloadOrStopTap: () -> Unit,
+    onTabsTap: () -> Unit,
+    onMoreMenuTap: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val theme = LocalBrowserTheme.current
+    val bgColor = if (tab.isPrivate) Color(0xFF181322) else Color(0xFF111317)
+    val urlBoxColor = if (tab.isPrivate) Color(0xFF231C30) else Color(0xFF1B1E25)
+    val textColor = Color(0xFFF3F4F6)
+    val mutedColor = Color(0xFF9CA3AF)
+    val displayText = if (tab.isStartPage) {
+        if (tab.isPrivate) "Private • Cari atau ketik URL" else "Cari atau ketik URL..."
+    } else {
+        UrlUtils.formatDisplayHost(tab.url)
+    }
+
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .background(bgColor)
+            .statusBarsPadding()
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(44.dp)
+                .padding(horizontal = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            // Back
+            Box(
+                modifier = Modifier
+                    .size(34.dp)
+                    .clickable(enabled = tab.canGoBack) { onBackTap() },
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.ArrowBackIosNew,
+                    contentDescription = "Back",
+                    tint = if (tab.canGoBack) textColor else mutedColor.copy(alpha = 0.35f),
+                    modifier = Modifier.size(16.dp)
+                )
+            }
+
+            // Plain flat rectangular URL field (classic barebones style)
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .height(32.dp)
+                    .background(urlBoxColor, RoundedCornerShape(4.dp))
+                    .clickable { onAddressTap() }
+                    .padding(horizontal = 8.dp),
+                contentAlignment = Alignment.CenterStart
+            ) {
+                Text(
+                    text = displayText,
+                    color = if (tab.isStartPage) mutedColor else textColor,
+                    fontSize = 13.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            // Reload / Stop
+            if (!tab.isStartPage) {
+                Box(
+                    modifier = Modifier
+                        .size(32.dp)
+                        .clickable { onReloadOrStopTap() },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = if (tab.isLoading) Icons.Rounded.Close else Icons.Rounded.Refresh,
+                        contentDescription = "Reload",
+                        tint = textColor,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+
+            // Plain rectangular Tab Counter
+            Box(
+                modifier = Modifier
+                    .size(32.dp)
+                    .clickable { onTabsTap() },
+                contentAlignment = Alignment.Center
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(3.dp),
+                    color = Color.Transparent,
+                    border = androidx.compose.foundation.BorderStroke(1.3.dp, textColor),
+                    modifier = Modifier.size(20.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Text(
+                            text = if (tabCount >= 100) "99" else tabCount.coerceAtLeast(1).toString(),
+                            color = textColor,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+            }
+
+            // Plain Menu
+            Box(
+                modifier = Modifier
+                    .size(32.dp)
+                    .clickable { onMoreMenuTap() },
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.MoreHoriz,
+                    contentDescription = "Menu",
+                    tint = textColor,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+        }
+
+        if (tab.isLoading && tab.progress in 1..99) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth(tab.progress / 100f)
+                    .height(2.dp)
+                    .background(theme.primaryAccent)
+            )
+        } else {
+            HorizontalDivider(color = Color(0xFF262A34), thickness = 1.dp)
         }
     }
 }
@@ -1007,6 +1154,7 @@ private fun BottomClassicSafariBar(
                 onReloadOrStopTap = onReloadOrStopTap,
                 onSwipeUpTabs = onTabsTap,
                 onSwipeTabDelta = onSwipeTabDelta,
+                insideFrostedBar = true,
                 modifier = Modifier.fillMaxWidth()
             )
 
@@ -1219,6 +1367,7 @@ private fun InteractiveSafariAddressPill(
     onSwipeUpTabs: () -> Unit,
     onSwipeTabDelta: (Int) -> Unit,
     blurRegion: BarBlurRegion = BarBlurRegion.BOTTOM,
+    insideFrostedBar: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val theme = LocalBrowserTheme.current
@@ -1290,8 +1439,9 @@ private fun InteractiveSafariAddressPill(
             ),
         shape = RoundedCornerShape(50),
         isPrivate = tab.isPrivate,
-        elevation = if (isCollapsed) 10.dp else 16.dp,
-        blurRegion = blurRegion
+        elevation = if (insideFrostedBar) 0.dp else if (isCollapsed) 10.dp else 16.dp,
+        blurRegion = blurRegion,
+        insideFrostedBar = insideFrostedBar
     ) {
         Box(modifier = Modifier.fillMaxWidth()) {
             Row(

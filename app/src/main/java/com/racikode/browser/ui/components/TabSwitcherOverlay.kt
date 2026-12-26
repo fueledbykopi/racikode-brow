@@ -158,6 +158,18 @@ fun TabSwitcherOverlay(
     onDone: () -> Unit
 ) {
     val theme = LocalBrowserTheme.current
+    if (theme.isSpeedMode) {
+        SpeedModeTabListOverlay(
+            allTabs = allTabs,
+            activeTabId = activeTabId,
+            activeGroup = activeGroup,
+            onSelectTab = onSelectTab,
+            onCloseTab = onCloseTab,
+            onCreateTab = onCreateTab,
+            onDone = onDone
+        )
+        return
+    }
     val haptics = LocalHapticFeedback.current
     val clipboard = LocalClipboardManager.current
 
@@ -2078,5 +2090,141 @@ private fun TabContextAction(
             fontSize = 14.sp,
             fontWeight = FontWeight.Medium
         )
+    }
+}
+
+/**
+ * Barebones Classic Flat Tab List for Speed Mode:
+ * Zero thumbnail bitmaps, zero 2-column grid cards, zero animations, zero shadows —
+ * instant 1-tap switching & lowest possible RAM usage.
+ */
+@Composable
+private fun SpeedModeTabListOverlay(
+    allTabs: List<BrowserTab>,
+    activeTabId: String?,
+    activeGroup: TabGroup,
+    onSelectTab: (String) -> Unit,
+    onCloseTab: (String) -> Unit,
+    onCreateTab: (groupId: String, isPrivate: Boolean) -> Unit,
+    onDone: () -> Unit
+) {
+    val bgColor = Color(0xFF0D0E11)
+    val rowBg = Color(0xFF15171D)
+    val borderColor = Color(0xFF262A34)
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(bgColor)
+            .statusBarsPadding()
+            .navigationBarsPadding()
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(Color(0xFF111317))
+                .padding(horizontal = 10.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text(
+                text = "Tabs (${allTabs.size})",
+                color = Color(0xFFF3F4F6),
+                fontSize = 15.sp,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.weight(1f)
+            )
+            Box(
+                modifier = Modifier
+                    .background(Color(0xFF1E222B), RoundedCornerShape(4.dp))
+                    .border(1.dp, borderColor, RoundedCornerShape(4.dp))
+                    .clickable {
+                        onCreateTab(if (activeGroup.isPrivate) TabGroup.DEFAULT_GROUP_ID else activeGroup.id, false)
+                        onDone()
+                    }
+                    .padding(horizontal = 10.dp, vertical = 6.dp)
+            ) {
+                Text("+ Tab", color = Color(0xFF38BDF8), fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+            }
+            Box(
+                modifier = Modifier
+                    .background(Color(0xFF1E222B), RoundedCornerShape(4.dp))
+                    .border(1.dp, borderColor, RoundedCornerShape(4.dp))
+                    .clickable {
+                        onCreateTab(TabGroup.PRIVATE_GROUP_ID, true)
+                        onDone()
+                    }
+                    .padding(horizontal = 10.dp, vertical = 6.dp)
+            ) {
+                Text("+ Private", color = Color(0xFFC4B5FD), fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+            }
+            Box(
+                modifier = Modifier
+                    .clickable { onDone() }
+                    .padding(horizontal = 6.dp, vertical = 6.dp)
+            ) {
+                Icon(Icons.Rounded.Close, contentDescription = "Tutup", tint = Color(0xFFD1D5DB), modifier = Modifier.size(20.dp))
+            }
+        }
+
+        HorizontalDivider(color = borderColor, thickness = 1.dp)
+
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(10.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            items(allTabs, key = { it.id }) { tab ->
+                val selected = tab.id == activeTabId
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(if (selected) Color(0xFF1C2330) else rowBg, RoundedCornerShape(4.dp))
+                        .border(
+                            1.dp,
+                            if (selected) Color(0xFF38BDF8) else borderColor,
+                            RoundedCornerShape(4.dp)
+                        )
+                        .clickable {
+                            onSelectTab(tab.id)
+                            onDone()
+                        }
+                        .padding(horizontal = 10.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = (if (tab.isPrivate) "[Private] " else "") + tab.title.ifBlank { "New Tab" },
+                            color = Color(0xFFF3F4F6),
+                            fontSize = 13.5.sp,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = if (tab.isStartPage) "Start Page" else UrlUtils.formatDisplayHost(tab.url),
+                            color = Color(0xFF9CA3AF),
+                            fontSize = 11.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .size(30.dp)
+                            .clickable { onCloseTab(tab.id) },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = "Tutup tab",
+                            tint = Color(0xFF9CA3AF),
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                }
+            }
+        }
     }
 }

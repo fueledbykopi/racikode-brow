@@ -63,6 +63,22 @@ class TabManager(
     @Volatile
     private var activeMediaArtist: String = ""
 
+    private val _webScrollSettledVersion = MutableStateFlow(0L)
+    val webScrollSettledVersion: StateFlow<Long> = _webScrollSettledVersion.asStateFlow()
+
+    private val scrollSettledRunnable = Runnable {
+        _webScrollSettledVersion.value = _webScrollSettledVersion.value + 1L
+    }
+
+    private fun scheduleBlurRefreshAfterScroll() {
+        val prefs = preferences.state.value
+        if (!prefs.frostedBlurEnabled || prefs.blurIntensity <= 0.02f ||
+            prefs.selectedTheme == com.racikode.browser.ui.theme.BrowserThemeId.SPEED_MODE
+        ) return
+        mainHandler.removeCallbacks(scrollSettledRunnable)
+        mainHandler.postDelayed(scrollSettledRunnable, 220L)
+    }
+
     @Volatile
     private var activeMediaPositionMs: Long = 0L
 
@@ -1045,6 +1061,9 @@ class TabManager(
                 }
             },
             onScrollChanged = { deltaY, scrollY, atBottom ->
+                if (tabId == _activeTabId.value) {
+                    scheduleBlurRefreshAfterScroll()
+                }
                 if (!preferences.state.value.autoHideBottomBar) return@createWebView
                 val now = System.currentTimeMillis()
                 // Debounce rapid flips and ignore bounce deltas at the very bottom of the document

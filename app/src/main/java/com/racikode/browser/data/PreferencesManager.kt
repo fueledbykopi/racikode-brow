@@ -35,6 +35,7 @@ data class BrowserPreferences(
     val askBeforeOpeningApps: Boolean = true,
     val keepAliveInRam: Boolean = true,
     val frostedBlurEnabled: Boolean = true,
+    val blurIntensity: Float = 0.65f,
     val eyeCareEnabled: Boolean = false,
     val eyeCareWarmth: Float = 0.35f,
     val screenDimmerLevel: Float = 0.0f,
@@ -87,6 +88,7 @@ class PreferencesManager(context: Context) {
             askBeforeOpeningApps = prefs.getBoolean("ask_before_opening_apps", true),
             keepAliveInRam = prefs.getBoolean("keep_alive_in_ram", true),
             frostedBlurEnabled = prefs.getBoolean("frosted_blur_enabled", true),
+            blurIntensity = prefs.getFloat("blur_intensity", 0.65f).coerceIn(0f, 1f),
             eyeCareEnabled = prefs.getBoolean("eye_care_enabled", false),
             eyeCareWarmth = prefs.getFloat("eye_care_warmth", 0.35f).coerceIn(0f, 0.85f),
             screenDimmerLevel = prefs.getFloat("screen_dimmer_level", 0.0f).coerceIn(0f, 0.75f),
@@ -101,7 +103,7 @@ class PreferencesManager(context: Context) {
             askBeforeDownload = prefs.getBoolean("ask_before_download", true),
             autoHideBottomBar = prefs.getBoolean("auto_hide_bottom_bar", true),
             swipeTabsEnabled = prefs.getBoolean("swipe_tabs_enabled", true),
-            textZoom = prefs.getInt("text_zoom", 100).coerceIn(50, 200),
+            textZoom = prefs.getInt("text_zoom", 100).coerceIn(75, 160),
             totalBlockedCount = prefs.getLong("total_blocked_count", 0L),
             totalBytesSaved = prefs.getLong("total_bytes_saved", 0L),
             httpsUpgradesCount = prefs.getLong("https_upgrades_count", 0L)
@@ -131,6 +133,12 @@ class PreferencesManager(context: Context) {
     fun setFrostedBlurEnabled(enabled: Boolean) {
         prefs.edit().putBoolean("frosted_blur_enabled", enabled).apply()
         _state.update { it.copy(frostedBlurEnabled = enabled) }
+    }
+
+    fun setBlurIntensity(intensity: Float) {
+        val clamped = intensity.coerceIn(0f, 1f)
+        prefs.edit().putFloat("blur_intensity", clamped).apply()
+        _state.update { it.copy(blurIntensity = clamped) }
     }
 
     fun setPendingIconTheme(theme: BrowserThemeId?) {

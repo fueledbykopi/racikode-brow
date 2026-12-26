@@ -85,12 +85,13 @@ import com.racikode.browser.browser.UrlUtils
 import com.racikode.browser.ui.components.AddBookmarkDialog
 import com.racikode.browser.ui.components.BackdropBlurEngine
 import com.racikode.browser.ui.components.EyeCareOverlay
-import com.racikode.browser.ui.components.LiveBarBlurState
+import com.racikode.browser.ui.components.LiveBarBlurHolder
 import com.racikode.browser.ui.components.LocalLiveBarBlur
 import com.racikode.browser.ui.components.SafariAddressBar
 import com.racikode.browser.ui.components.SafariEllipsisMenu
 import com.racikode.browser.ui.components.SafariTopAddressPill
 import com.racikode.browser.ui.components.SlimMinimalTopBar
+import com.racikode.browser.ui.components.SpeedModeClassicBar
 import com.racikode.browser.ui.components.StartPage
 import com.racikode.browser.ui.components.TabSwitcherOverlay
 import com.racikode.browser.ui.components.UrlSearchOverlay
@@ -180,8 +181,8 @@ fun BrowserScreen(
     var showTabGroupsSheet by remember { mutableStateOf(false) }
     var showEllipsisPopover by remember { mutableStateOf(false) }
     var popoverBackdrop by remember { mutableStateOf<ImageBitmap?>(null) }
-    var topBarBlur by remember { mutableStateOf<ImageBitmap?>(null) }
-    var bottomBarBlur by remember { mutableStateOf<ImageBitmap?>(null) }
+    val blurHolder = remember { LiveBarBlurHolder() }
+    val scrollSettledVersion by app.tabManager.webScrollSettledVersion.collectAsState()
     var rootSize by remember { mutableStateOf(IntSize.Zero) }
     var showShieldsSheet by remember { mutableStateOf(false) }
     var showPageMenu by remember { mutableStateOf(false) }
@@ -202,35 +203,67 @@ fun BrowserScreen(
     var pendingRestartTheme by remember { mutableStateOf<BrowserThemeId?>(null) }
 
     val density = LocalDensity.current
+    val activityWindow = remember(context) { (context as? android.app.Activity)?.window }
     val isSpeedMode = theme.isSpeedMode
-    val liveBarBlurEnabled = prefs.frostedBlurEnabled && !isSpeedMode && !activeTab.isStartPage
+    val liveBarBlurEnabled = prefs.frostedBlurEnabled && prefs.blurIntensity > 0.02f && !isSpeedMode && !activeTab.isStartPage
+
+    // Keep stable holder flags synced without triggering BrowserScreen recomposition on bitmap updates
+    blurHolder.enabled = liveBarBlurEnabled
+    blurHolder.intensity = prefs.blurIntensity
 
     // Speed Mode RAM optimization: immediately discard all blur bitmaps & inactive tab thumbnails!
     LaunchedEffect(isSpeedMode) {
         if (isSpeedMode) {
-            topBarBlur = null
-            bottomBarBlur = null
+            blurHolder.clear()
             popoverBackdrop = null
             app.tabManager.trimThumbnailsForSpeedMode()
         }
     }
 
-    // Live Frosted Backdrop Blur sampler for top & bottom browser bars (samples tiny 16KB strips from active WebView)
-    LaunchedEffect(activeTab.id, activeTab.url, activeTab.isStartPage, activeTab.isLoading, liveBarBlurEnabled) {
+    // Event-driven ZERO-FLICKER GPU PixelCopy blur sampler (runs ONLY on page load, tab switch,
+    // scroll-settled debounce, or blur intensity slider change — NEVER a polling loop & NEVER WebView.draw!)
+    LaunchedEffect(
+        activeTab.id,
+        activeTab.url,
+        activeTab.isStartPage,
+        activeTab.isLoading,
+        scrollSettledVersion,
+        liveBarBlurEnabled,
+        prefs.blurIntensity
+    ) {
         if (!liveBarBlurEnabled) {
-            topBarBlur = null
-            bottomBarBlur = null
+            blurHolder.topBarBlur = null
+            blurHolder.bottomBarBlur = null
             return@LaunchedEffect
         }
-        val stripPx = with(density) { 68.dp.roundToPx() }
-        // Quick initial sample + smooth periodic refresh while browsing so web page colors bleed through bars live
-        while (liveBarBlurEnabled) {
+        val stripPx = with(density) { 74.dp.roundToPx() }
+        val sampleOnce = {
             val wv = app.tabManager.getActiveWebViewIfCreated()
-            if (wv != null && wv.width > 0 && wv.height > 0 && !showTabSwitcher && !showUrlSearch) {
-                topBarBlur = BackdropBlurEngine.captureEdgeBlurStrip(wv, isTop = true, stripHeightPx = stripPx, blurRadius = 18)
-                bottomBarBlur = BackdropBlurEngine.captureEdgeBlurStrip(wv, isTop = false, stripHeightPx = stripPx, blurRadius = 18)
+            if (wv != null && wv.isAttachedToWindow && wv.width > 0 && wv.height > 0 && !showTabSwitcher && !showUrlSearch) {
+                BackdropBlurEngine.captureEdgeBlurStripAsync(
+                    window = activityWindow,
+                    sourceView = wv,
+                    isTop = true,
+                    stripHeightPx = stripPx,
+                    intensity = prefs.blurIntensity
+                ) { img ->
+                    if (blurHolder.enabled) blurHolder.topBarBlur = img
+                }
+                BackdropBlurEngine.captureEdgeBlurStripAsync(
+                    window = activityWindow,
+                    sourceView = wv,
+                    isTop = false,
+                    stripHeightPx = stripPx,
+                    intensity = prefs.blurIntensity
+                ) { img ->
+                    if (blurHolder.enabled) blurHolder.bottomBarBlur = img
+                }
             }
-            kotlinx.coroutines.delay(if (activeTab.isLoading) 420L else 850L)
+        }
+        sampleOnce()
+        if (!activeTab.isLoading) {
+            delay(280L)
+            sampleOnce()
         }
     }
 
@@ -238,7 +271,7 @@ fun BrowserScreen(
 
     // Exact WebView bottom clearance matching the real height of every bottom bar layout so the bottom
     // pill/dock NEVER covers website navigation bars (especially YouTube's bottom navigation bar!).
-    val targetBottomClearance = if (isImeVisible) {
+    val targetBottomClearance = if (isImeVisible || isSpeedMode) {
         0.dp
     } else {
         when (prefs.safariBarLayout) {
@@ -248,18 +281,26 @@ fun BrowserScreen(
             SafariBarLayout.BOTTOM -> if (isBarCollapsed) 46.dp else 112.dp
         }
     }
-    val webViewBottomClearance by animateDpAsState(
-        targetValue = targetBottomClearance,
-        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
-        label = "webview_bottom_clearance"
-    )
+    val webViewBottomClearance = if (isSpeedMode) {
+        0.dp
+    } else {
+        animateDpAsState(
+            targetValue = targetBottomClearance,
+            animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+            label = "webview_bottom_clearance"
+        ).value
+    }
 
     val openEllipsisMenu = {
         if (!showEllipsisPopover) {
-            popoverBackdrop = if (prefs.frostedBlurEnabled && !isSpeedMode) {
-                BackdropBlurEngine.captureBlurredBackdrop(localView, blurRadius = 15)
-            } else null
             showEllipsisPopover = true
+            if (prefs.frostedBlurEnabled && prefs.blurIntensity > 0.02f && !isSpeedMode) {
+                BackdropBlurEngine.captureBlurredBackdropAsync(activityWindow, prefs.blurIntensity) { bmp ->
+                    popoverBackdrop = bmp
+                }
+            } else {
+                popoverBackdrop = null
+            }
         } else {
             showEllipsisPopover = false
         }
@@ -280,7 +321,7 @@ fun BrowserScreen(
         showVideoGrabber = true
     }
 
-    val hasTopChrome = prefs.safariBarLayout == SafariBarLayout.TOP || prefs.safariBarLayout == SafariBarLayout.SLIM_TOP
+    val hasTopChrome = isSpeedMode || prefs.safariBarLayout == SafariBarLayout.TOP || prefs.safariBarLayout == SafariBarLayout.SLIM_TOP
 
     // Back gesture handling
     BackHandler(
@@ -308,11 +349,7 @@ fun BrowserScreen(
     }
 
     androidx.compose.runtime.CompositionLocalProvider(
-        LocalLiveBarBlur provides LiveBarBlurState(
-            topBarBlur = topBarBlur,
-            bottomBarBlur = bottomBarBlur,
-            enabled = liveBarBlurEnabled
-        )
+        LocalLiveBarBlur provides blurHolder
     ) {
     Box(
         modifier = Modifier
@@ -320,9 +357,19 @@ fun BrowserScreen(
             .background(theme.background)
             .onSizeChanged { rootSize = it }
     ) {
-        // 1. Main Content Column (Top Address Bar if TOP or SLIM_TOP layout + WebView / Start Page)
+        // 1. Main Content Column (Top Address Bar if Speed Mode, TOP, or SLIM_TOP + WebView / Start Page)
         Column(modifier = Modifier.fillMaxSize()) {
-            if (prefs.safariBarLayout == SafariBarLayout.SLIM_TOP) {
+            if (isSpeedMode) {
+                SpeedModeClassicBar(
+                    tab = activeTab,
+                    tabCount = if (activeTab.isPrivate) tabs.count { it.isPrivate } else tabs.count { !it.isPrivate },
+                    onBackTap = { app.tabManager.goBack() },
+                    onAddressTap = { showUrlSearch = true },
+                    onReloadOrStopTap = { app.tabManager.reloadOrStop() },
+                    onTabsTap = { showTabSwitcher = true },
+                    onMoreMenuTap = { openEllipsisMenu() }
+                )
+            } else if (prefs.safariBarLayout == SafariBarLayout.SLIM_TOP) {
                 SlimMinimalTopBar(
                     tab = activeTab,
                     activeGroup = activeGroup,
@@ -401,29 +448,35 @@ fun BrowserScreen(
                             )
                         }
 
-                        // Keep all attached tabs visible-to-Chromium (offscreen + alpha=0f) so audio/video never pauses
+                        // Guard every mutation so unchanged views NEVER trigger redundant invalidations or flicker!
                         for (i in 0 until container.childCount) {
                             val child = container.getChildAt(i)
                             if (child === activeWv) {
-                                child.visibility = View.VISIBLE
-                                child.alpha = 1f
-                                child.translationX = 0f
-                                child.isFocusable = true
-                                child.isFocusableInTouchMode = true
-                                child.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
+                                if (child.visibility != View.VISIBLE) child.visibility = View.VISIBLE
+                                if (child.alpha != 1f) child.alpha = 1f
+                                if (child.translationX != 0f) child.translationX = 0f
+                                if (!child.isFocusable) child.isFocusable = true
+                                if (!child.isFocusableInTouchMode) child.isFocusableInTouchMode = true
+                                if (child.importantForAccessibility != View.IMPORTANT_FOR_ACCESSIBILITY_AUTO) {
+                                    child.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
+                                }
                             } else {
-                                child.visibility = View.VISIBLE
-                                child.alpha = 0f
-                                child.translationX = 20000f
-                                child.isFocusable = false
-                                child.isFocusableInTouchMode = false
-                                child.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+                                if (child.visibility != View.VISIBLE) child.visibility = View.VISIBLE
+                                if (child.alpha != 0f) child.alpha = 0f
+                                if (child.translationX != 20000f) child.translationX = 20000f
+                                if (child.isFocusable) child.isFocusable = false
+                                if (child.isFocusableInTouchMode) child.isFocusableInTouchMode = false
+                                if (child.importantForAccessibility != View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS) {
+                                    child.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+                                }
                             }
                         }
-                        activeWv?.bringToFront()
+                        if (activeWv != null && container.childCount > 1 && container.getChildAt(container.childCount - 1) !== activeWv) {
+                            activeWv.bringToFront()
+                        }
 
-                        // Cap attached idle non-media WebViews tightly in Speed Mode to minimize RAM usage
-                        val maxAttachedWebViews = if (isSpeedMode) 2 else 6
+                        // Cap attached idle non-media WebViews tightly in Speed Mode (1 active) to minimize RAM usage
+                        val maxAttachedWebViews = if (isSpeedMode) 1 else 6
                         if (container.childCount > maxAttachedWebViews) {
                             for (i in 0 until container.childCount) {
                                 val candidate = container.getChildAt(i)
@@ -564,8 +617,8 @@ fun BrowserScreen(
             )
         }
 
-        // 3. Authentic Latest iOS Safari Floating Bottom Bar (hides cleanly while keyboard is open or SLIM_TOP is selected)
-        if (!isImeVisible) {
+        // 3. Authentic Latest iOS Safari Floating Bottom Bar (hides cleanly while keyboard is open, SLIM_TOP, or Speed Mode is active)
+        if (!isImeVisible && !isSpeedMode) {
             SafariAddressBar(
                 layout = prefs.safariBarLayout,
                 toolbarActions = prefs.toolbarActions,
@@ -916,6 +969,8 @@ fun BrowserScreen(
                     pendingRestartTheme = prefs.selectedTheme
                 }
             },
+            onToggleFrostedBlur = { app.preferencesManager.setFrostedBlurEnabled(it) },
+            onBlurIntensityChange = { app.preferencesManager.setBlurIntensity(it) },
             onSelectBarLayout = { layout -> app.preferencesManager.setSafariBarLayout(layout) },
             onOpenToolbarCustomization = { showToolbarCustomization = true },
             onOpenEyeCare = { showEyeCareSheet = true },
