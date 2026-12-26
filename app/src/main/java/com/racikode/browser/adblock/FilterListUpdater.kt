@@ -36,90 +36,116 @@ class FilterListUpdater(
         .followRedirects(true)
         .build()
 
+    private val curatedDefaultEnabledIds = setOf(
+        "easylist",
+        "easyprivacy",
+        "ublock_filters",
+        "ublock_quick_fixes",
+        "ublock_badware",
+        "adguard_mobile",
+        "peterlowe",
+        "abpindo"
+    )
+
     private val defaultLists = listOf(
         FilterListSubscription(
             id = "easylist",
             name = "EasyList Global",
             description = "Primary global ad-blocking filter list",
-            url = "https://easylist.to/easylist/easylist.txt"
+            url = "https://easylist.to/easylist/easylist.txt",
+            enabled = true
         ),
         FilterListSubscription(
             id = "easyprivacy",
             name = "EasyPrivacy",
             description = "Blocks web analytics, pixels & trackers",
-            url = "https://easylist.to/easylist/easyprivacy.txt"
+            url = "https://easylist.to/easylist/easyprivacy.txt",
+            enabled = true
         ),
         FilterListSubscription(
             id = "ublock_filters",
             name = "uBlock Origin Filters",
             description = "Anti-adblock, popunders & modern web ads",
-            url = "https://ublockorigin.github.io/uAssets/filters/filters.txt"
-        ),
-        FilterListSubscription(
-            id = "ublock_privacy",
-            name = "uBlock Privacy",
-            description = "Strict tracking & behavioral telemetry blocker",
-            url = "https://ublockorigin.github.io/uAssets/filters/privacy.txt"
-        ),
-        FilterListSubscription(
-            id = "ublock_badware",
-            name = "uBlock Badware & Redirects",
-            description = "Blocks malicious redirects, clickjack & scam sites",
-            url = "https://ublockorigin.github.io/uAssets/filters/badware.txt"
-        ),
-        FilterListSubscription(
-            id = "adguard_base",
-            name = "AdGuard Base Filter",
-            description = "Comprehensive web & video ad blocking rules",
-            url = "https://filters.adtidy.org/extension/ublock/filters/2.txt"
-        ),
-        FilterListSubscription(
-            id = "adguard_mobile",
-            name = "AdGuard Mobile Ads",
-            description = "Specialized mobile web banners & interstitials",
-            url = "https://filters.adtidy.org/extension/ublock/filters/11.txt"
-        ),
-        FilterListSubscription(
-            id = "adguard_annoyances",
-            name = "AdGuard Annoyances",
-            description = "Removes popups, app-open banners & cookie walls",
-            url = "https://filters.adtidy.org/extension/ublock/filters/14.txt"
-        ),
-        FilterListSubscription(
-            id = "peterlowe",
-            name = "Peter Lowe's Ad & Tracking List",
-            description = "Curated high-precision ad & tracker hosts",
-            url = "https://pgl.yoyo.org/adservers/serverlist.php?hostformat=adblockplus&showintro=0&mimetype=plaintext"
-        ),
-        FilterListSubscription(
-            id = "abpindo",
-            name = "ABPindo (Indonesia & SEA)",
-            description = "Indonesian & regional publisher + streaming ad filters",
-            url = "https://raw.githubusercontent.com/ABPindo/indonesianadblockrules/master/subscriptions/abpindo.txt"
+            url = "https://ublockorigin.github.io/uAssets/filters/filters.txt",
+            enabled = true
         ),
         FilterListSubscription(
             id = "ublock_quick_fixes",
             name = "uBlock Quick Fixes",
             description = "Fast YouTube, streaming & anti-adblock fixes",
-            url = "https://ublockorigin.github.io/uAssets/filters/quick-fixes.txt"
+            url = "https://ublockorigin.github.io/uAssets/filters/quick-fixes.txt",
+            enabled = true
+        ),
+        FilterListSubscription(
+            id = "ublock_badware",
+            name = "uBlock Badware & Redirects",
+            description = "Blocks malicious redirects, clickjack & scam sites",
+            url = "https://ublockorigin.github.io/uAssets/filters/badware.txt",
+            enabled = true
+        ),
+        FilterListSubscription(
+            id = "adguard_mobile",
+            name = "AdGuard Mobile Ads",
+            description = "Specialized mobile web banners & interstitials",
+            url = "https://filters.adtidy.org/extension/ublock/filters/11.txt",
+            enabled = true
+        ),
+        FilterListSubscription(
+            id = "peterlowe",
+            name = "Peter Lowe's Ad & Tracking List",
+            description = "Curated high-precision ad & tracker hosts",
+            url = "https://pgl.yoyo.org/adservers/serverlist.php?hostformat=adblockplus&showintro=0&mimetype=plaintext",
+            enabled = true
+        ),
+        FilterListSubscription(
+            id = "abpindo",
+            name = "ABPindo (Indonesia & SEA)",
+            description = "Indonesian & regional publisher + streaming ad filters",
+            url = "https://raw.githubusercontent.com/ABPindo/indonesianadblockrules/master/subscriptions/abpindo.txt",
+            enabled = true
+        ),
+        // Optional extra lists (OFF by default to keep RAM low & browsing ultra-fast; user can toggle ON anytime)
+        FilterListSubscription(
+            id = "ublock_privacy",
+            name = "uBlock Privacy (Extra)",
+            description = "Optional extra tracking & telemetry blocker",
+            url = "https://ublockorigin.github.io/uAssets/filters/privacy.txt",
+            enabled = false
+        ),
+        FilterListSubscription(
+            id = "adguard_base",
+            name = "AdGuard Base Filter (Extra)",
+            description = "Optional heavy web & video ad rules (overlaps EasyList)",
+            url = "https://filters.adtidy.org/extension/ublock/filters/2.txt",
+            enabled = false
+        ),
+        FilterListSubscription(
+            id = "adguard_annoyances",
+            name = "AdGuard Annoyances (Extra)",
+            description = "Optional cookie walls, popups & app-open banners",
+            url = "https://filters.adtidy.org/extension/ublock/filters/14.txt",
+            enabled = false
         ),
         FilterListSubscription(
             id = "ublock_annoyances",
-            name = "uBlock Annoyances & Popups",
-            description = "Blocks cookie banners, app-open nags & overlays",
-            url = "https://ublockorigin.github.io/uAssets/filters/annoyances-others.txt"
+            name = "uBlock Annoyances & Popups (Extra)",
+            description = "Optional extra cookie banners & overlay filters",
+            url = "https://ublockorigin.github.io/uAssets/filters/annoyances-others.txt",
+            enabled = false
         ),
         FilterListSubscription(
             id = "adguard_dns",
-            name = "AdGuard DNS Superlist",
-            description = "Massive global ad, telemetry & malware domain blocklist",
-            url = "https://adguardteam.github.io/AdGuardSDNSFilter/Filters/filter.txt"
+            name = "AdGuard DNS Superlist (Heavy)",
+            description = "Optional large DNS domain blocklist (higher RAM usage)",
+            url = "https://adguardteam.github.io/AdGuardSDNSFilter/Filters/filter.txt",
+            enabled = false
         ),
         FilterListSubscription(
             id = "hagezi_pro_mini",
-            name = "HaGeZi Multi PRO Mini",
-            description = "Ultra-broad domain shield for ads, trackers & popunders",
-            url = "https://cdn.jsdelivr.net/gh/hagezi/dns-blocklists@latest/adblock/pro.mini.txt"
+            name = "HaGeZi Multi PRO Mini (Heavy)",
+            description = "Optional ultra-broad domain blocklist (higher RAM usage)",
+            url = "https://cdn.jsdelivr.net/gh/hagezi/dns-blocklists@latest/adblock/pro.mini.txt",
+            enabled = false
         )
     )
 
@@ -128,6 +154,19 @@ class FilterListUpdater(
 
     private val _isUpdatingAll = MutableStateFlow(false)
     val isUpdatingAll: StateFlow<Boolean> = _isUpdatingAll.asStateFlow()
+
+    /**
+     * Deletes cached .txt files for any disabled or removed filter lists so they are never loaded into RAM.
+     */
+    fun pruneDisabledCacheFiles() {
+        val enabledIds = _subscriptions.value.filter { it.enabled }.map { it.id }.toHashSet()
+        cacheDir.listFiles { file -> file.isFile && file.name.endsWith(".txt") }?.forEach { file ->
+            val id = file.name.removeSuffix(".txt")
+            if (id !in enabledIds) {
+                runCatching { file.delete() }
+            }
+        }
+    }
 
     fun toggleSubscription(id: String, enabled: Boolean) {
         prefs.edit().putBoolean("enabled_$id", enabled).apply()
@@ -142,7 +181,7 @@ class FilterListUpdater(
     }
 
     /**
-     * Automatically syncs full remote filter lists in background on first launch or every 48 hours.
+     * Automatically syncs full remote filter lists in background on first launch or every 24 hours.
      */
     suspend fun autoUpdateIfStale() {
         val lastGlobalSync = prefs.getLong("last_global_sync_ms", 0L)
@@ -161,6 +200,7 @@ class FilterListUpdater(
         _isUpdatingAll.value = true
         var updatedCount = 0
         try {
+            pruneDisabledCacheFiles()
             val current = _subscriptions.value
             for (sub in current) {
                 if (!sub.enabled) continue
@@ -197,7 +237,7 @@ class FilterListUpdater(
     private fun fetchAndSave(sub: FilterListSubscription): Result<Int> = runCatching {
         val request = Request.Builder()
             .url(sub.url)
-            .header("User-Agent", "BrowserGuweh/1.0")
+            .header("User-Agent", "BrowserGuweh/2.2")
             .build()
 
         httpClient.newCall(request).execute().use { response ->
@@ -208,7 +248,7 @@ class FilterListUpdater(
             val lines = body.lineSequence()
                 .map { it.trim() }
                 .filter { it.isNotEmpty() && !it.startsWith("!") && !it.startsWith("[") }
-                .take(45_000)
+                .take(25_000)
                 .toList()
 
             val target = File(cacheDir, "${sub.id}.txt")
@@ -239,9 +279,19 @@ class FilterListUpdater(
     }
 
     private fun loadSavedSubscriptions(): List<FilterListSubscription> {
+        if (!prefs.getBoolean("migrated_curated_defaults_v22", false)) {
+            val editor = prefs.edit()
+            for (sub in defaultLists) {
+                if (sub.id !in curatedDefaultEnabledIds) {
+                    editor.putBoolean("enabled_${sub.id}", false)
+                }
+            }
+            editor.putBoolean("migrated_curated_defaults_v22", true).apply()
+        }
         return defaultLists.map { sub ->
+            val defaultOn = sub.id in curatedDefaultEnabledIds
             sub.copy(
-                enabled = prefs.getBoolean("enabled_${sub.id}", true),
+                enabled = prefs.getBoolean("enabled_${sub.id}", defaultOn),
                 lastUpdatedMs = prefs.getLong("updated_${sub.id}", 0L),
                 ruleCount = prefs.getInt("count_${sub.id}", 0)
             )
