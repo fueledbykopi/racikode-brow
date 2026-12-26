@@ -12,7 +12,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 
 data class BrowserPreferences(
-    val selectedTheme: BrowserThemeId = BrowserThemeId.DARK_AMOLED,
+    val selectedTheme: BrowserThemeId = BrowserThemeId.CAKEPBET,
     val syncAppIconWithTheme: Boolean = false,
     val pendingIconThemeId: String? = null,
     val safariBarLayout: SafariBarLayout = SafariBarLayout.TOP,
@@ -64,7 +64,7 @@ class PreferencesManager(context: Context) {
 
     private fun load(): BrowserPreferences {
         return BrowserPreferences(
-            selectedTheme = BrowserThemeId.fromId(prefs.getString("selected_theme", BrowserThemeId.DARK_AMOLED.id)),
+            selectedTheme = BrowserThemeId.fromId(prefs.getString("selected_theme_v2", BrowserThemeId.CAKEPBET.id)),
             syncAppIconWithTheme = prefs.getBoolean("sync_app_icon_with_theme_v2", false),
             pendingIconThemeId = prefs.getString("pending_icon_theme_id", null),
             safariBarLayout = SafariBarLayout.fromId(prefs.getString("safari_bar_layout_v2", SafariBarLayout.TOP.id)),
@@ -109,7 +109,7 @@ class PreferencesManager(context: Context) {
     }
 
     fun setTheme(theme: BrowserThemeId) {
-        prefs.edit().putString("selected_theme", theme.id).apply()
+        prefs.edit().putString("selected_theme_v2", theme.id).apply()
         _state.update { it.copy(selectedTheme = theme) }
     }
 

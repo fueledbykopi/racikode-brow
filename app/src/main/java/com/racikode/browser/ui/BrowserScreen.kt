@@ -85,6 +85,8 @@ import com.racikode.browser.browser.UrlUtils
 import com.racikode.browser.ui.components.AddBookmarkDialog
 import com.racikode.browser.ui.components.BackdropBlurEngine
 import com.racikode.browser.ui.components.EyeCareOverlay
+import com.racikode.browser.ui.components.LiveBarBlurState
+import com.racikode.browser.ui.components.LocalLiveBarBlur
 import com.racikode.browser.ui.components.SafariAddressBar
 import com.racikode.browser.ui.components.SafariEllipsisMenu
 import com.racikode.browser.ui.components.SafariTopAddressPill
@@ -178,6 +180,8 @@ fun BrowserScreen(
     var showTabGroupsSheet by remember { mutableStateOf(false) }
     var showEllipsisPopover by remember { mutableStateOf(false) }
     var popoverBackdrop by remember { mutableStateOf<ImageBitmap?>(null) }
+    var topBarBlur by remember { mutableStateOf<ImageBitmap?>(null) }
+    var bottomBarBlur by remember { mutableStateOf<ImageBitmap?>(null) }
     var rootSize by remember { mutableStateOf(IntSize.Zero) }
     var showShieldsSheet by remember { mutableStateOf(false) }
     var showPageMenu by remember { mutableStateOf(false) }
@@ -198,6 +202,38 @@ fun BrowserScreen(
     var pendingRestartTheme by remember { mutableStateOf<BrowserThemeId?>(null) }
 
     val density = LocalDensity.current
+    val isSpeedMode = theme.isSpeedMode
+    val liveBarBlurEnabled = prefs.frostedBlurEnabled && !isSpeedMode && !activeTab.isStartPage
+
+    // Speed Mode RAM optimization: immediately discard all blur bitmaps & inactive tab thumbnails!
+    LaunchedEffect(isSpeedMode) {
+        if (isSpeedMode) {
+            topBarBlur = null
+            bottomBarBlur = null
+            popoverBackdrop = null
+            app.tabManager.trimThumbnailsForSpeedMode()
+        }
+    }
+
+    // Live Frosted Backdrop Blur sampler for top & bottom browser bars (samples tiny 16KB strips from active WebView)
+    LaunchedEffect(activeTab.id, activeTab.url, activeTab.isStartPage, activeTab.isLoading, liveBarBlurEnabled) {
+        if (!liveBarBlurEnabled) {
+            topBarBlur = null
+            bottomBarBlur = null
+            return@LaunchedEffect
+        }
+        val stripPx = with(density) { 68.dp.roundToPx() }
+        // Quick initial sample + smooth periodic refresh while browsing so web page colors bleed through bars live
+        while (liveBarBlurEnabled) {
+            val wv = app.tabManager.getActiveWebViewIfCreated()
+            if (wv != null && wv.width > 0 && wv.height > 0 && !showTabSwitcher && !showUrlSearch) {
+                topBarBlur = BackdropBlurEngine.captureEdgeBlurStrip(wv, isTop = true, stripHeightPx = stripPx, blurRadius = 18)
+                bottomBarBlur = BackdropBlurEngine.captureEdgeBlurStrip(wv, isTop = false, stripHeightPx = stripPx, blurRadius = 18)
+            }
+            kotlinx.coroutines.delay(if (activeTab.isLoading) 420L else 850L)
+        }
+    }
+
     val isImeVisible = WindowInsets.ime.getBottom(density) > 0
 
     // Exact WebView bottom clearance matching the real height of every bottom bar layout so the bottom
@@ -207,7 +243,7 @@ fun BrowserScreen(
     } else {
         when (prefs.safariBarLayout) {
             SafariBarLayout.SLIM_TOP -> 0.dp
-            SafariBarLayout.TOP -> if (isBarCollapsed) 0.dp else 66.dp
+            SafariBarLayout.TOP -> if (isBarCollapsed) 0.dp else if (theme.isCakepbet) 56.dp else 66.dp
             SafariBarLayout.COMPACT -> if (isBarCollapsed) 46.dp else 68.dp
             SafariBarLayout.BOTTOM -> if (isBarCollapsed) 46.dp else 112.dp
         }
@@ -220,7 +256,7 @@ fun BrowserScreen(
 
     val openEllipsisMenu = {
         if (!showEllipsisPopover) {
-            popoverBackdrop = if (prefs.frostedBlurEnabled) {
+            popoverBackdrop = if (prefs.frostedBlurEnabled && !isSpeedMode) {
                 BackdropBlurEngine.captureBlurredBackdrop(localView, blurRadius = 15)
             } else null
             showEllipsisPopover = true
@@ -271,6 +307,13 @@ fun BrowserScreen(
         }
     }
 
+    androidx.compose.runtime.CompositionLocalProvider(
+        LocalLiveBarBlur provides LiveBarBlurState(
+            topBarBlur = topBarBlur,
+            bottomBarBlur = bottomBarBlur,
+            enabled = liveBarBlurEnabled
+        )
+    ) {
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -379,8 +422,9 @@ fun BrowserScreen(
                         }
                         activeWv?.bringToFront()
 
-                        // Cap attached idle non-media WebViews to keep memory lean without touching playing media tabs
-                        if (container.childCount > 6) {
+                        // Cap attached idle non-media WebViews tightly in Speed Mode to minimize RAM usage
+                        val maxAttachedWebViews = if (isSpeedMode) 2 else 6
+                        if (container.childCount > maxAttachedWebViews) {
                             for (i in 0 until container.childCount) {
                                 val candidate = container.getChildAt(i)
                                 if (candidate !== activeWv && !app.tabManager.isWebViewProtectedFromDetach(candidate)) {
@@ -990,7 +1034,10 @@ fun BrowserScreen(
                         }
                         AppIconManager.restartApp(context)
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = theme.primaryAccent),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = theme.primaryAccent,
+                        contentColor = theme.onPrimaryAccent
+                    ),
                     shape = RoundedCornerShape(14.dp)
                 ) {
                     Text("Mulai Ulang Browser")
@@ -1248,5 +1295,6 @@ fun BrowserScreen(
             onRequestAndroidPermissions = onRequestAndroidPermissions,
             onDismiss = { app.tabManager.dismissDialog() }
         )
+    }
     }
 }

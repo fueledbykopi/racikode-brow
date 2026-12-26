@@ -1389,6 +1389,7 @@ private fun ChromeTabCard(
 
                 // Active Pill Badge
                 if (isSelected) {
+                    val onAccent = com.racikode.browser.ui.theme.contrastColorOn(accent)
                     Surface(
                         modifier = Modifier
                             .align(Alignment.BottomStart)
@@ -1398,7 +1399,7 @@ private fun ChromeTabCard(
                     ) {
                         Text(
                             text = "Aktif",
-                            color = Color.White,
+                            color = onAccent,
                             fontSize = 9.sp,
                             fontWeight = FontWeight.Bold,
                             modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
@@ -1413,6 +1414,7 @@ private fun ChromeTabCard(
                     exit = fadeOut(),
                     modifier = Modifier.fillMaxSize()
                 ) {
+                    val onAccent = com.racikode.browser.ui.theme.contrastColorOn(accent)
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
@@ -1433,12 +1435,12 @@ private fun ChromeTabCard(
                                 Icon(
                                     imageVector = Icons.Rounded.Layers,
                                     contentDescription = null,
-                                    tint = Color.White,
+                                    tint = onAccent,
                                     modifier = Modifier.size(14.dp)
                                 )
                                 Text(
                                     text = "+ Tab Group",
-                                    color = Color.White,
+                                    color = onAccent,
                                     fontSize = 11.5.sp,
                                     fontWeight = FontWeight.Bold
                                 )
@@ -1593,7 +1595,7 @@ private fun ChromeTabGroupFolderCard(
                         ) {
                             Text(
                                 text = "+ Add to Group",
-                                color = Color.White,
+                                color = com.racikode.browser.ui.theme.contrastColorOn(groupColor),
                                 fontSize = 11.5.sp,
                                 fontWeight = FontWeight.Bold,
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
@@ -2030,11 +2032,13 @@ private fun ChromeGroupEditorDialog(
             }
         },
         confirmButton = {
+            val btnColor = Color(selectedColor)
+            val btnFg = com.racikode.browser.ui.theme.contrastColorOn(btnColor)
             Button(
                 onClick = { onSave(name.trim().ifBlank { "New Group" }, selectedColor) },
-                colors = ButtonDefaults.buttonColors(containerColor = Color(selectedColor))
+                colors = ButtonDefaults.buttonColors(containerColor = btnColor, contentColor = btnFg)
             ) {
-                Text("Simpan", color = Color.White)
+                Text("Simpan", color = btnFg)
             }
         },
         dismissButton = {

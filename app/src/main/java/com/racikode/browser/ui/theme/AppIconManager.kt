@@ -14,6 +14,8 @@ object AppIconManager {
     private const val NAMESPACE = "com.racikode.browser"
 
     private val aliasMap: Map<BrowserThemeId, String> = mapOf(
+        BrowserThemeId.CAKEPBET to "$NAMESPACE.LauncherCakepbet",
+        BrowserThemeId.SPEED_MODE to "$NAMESPACE.LauncherSpeedMode",
         BrowserThemeId.MINIMALIST to "$NAMESPACE.LauncherMinimalist",
         BrowserThemeId.IOS_LIGHT to "$NAMESPACE.LauncherIosLight",
         BrowserThemeId.DARK_AMOLED to "$NAMESPACE.LauncherDarkAmoled",
@@ -25,7 +27,7 @@ object AppIconManager {
     )
 
     fun aliasNameFor(themeId: BrowserThemeId): String {
-        return aliasMap[themeId] ?: "$NAMESPACE.LauncherDarkAmoled"
+        return aliasMap[themeId] ?: "$NAMESPACE.LauncherCakepbet"
     }
 
     fun restartApp(context: Context) {

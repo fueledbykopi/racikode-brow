@@ -306,13 +306,16 @@ fun SettingsSheet(
                                         enabled = !isUpdatingExtractorRules,
                                         modifier = Modifier.fillMaxWidth(),
                                         shape = RoundedCornerShape(12.dp),
-                                        colors = ButtonDefaults.buttonColors(containerColor = theme.primaryAccent)
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = theme.primaryAccent,
+                                            contentColor = theme.onPrimaryAccent
+                                        )
                                     ) {
                                         if (isUpdatingExtractorRules) {
                                             CircularProgressIndicator(
                                                 modifier = Modifier.size(16.dp),
                                                 strokeWidth = 2.dp,
-                                                color = Color.White
+                                                color = theme.onPrimaryAccent
                                             )
                                         } else {
                                             Icon(Icons.Rounded.Update, null, modifier = Modifier.size(16.dp))
@@ -477,7 +480,10 @@ fun SettingsSheet(
                                             onClick = onImportHistory,
                                             modifier = Modifier.weight(1.1f),
                                             shape = RoundedCornerShape(12.dp),
-                                            colors = ButtonDefaults.buttonColors(containerColor = theme.primaryAccent)
+                                            colors = ButtonDefaults.buttonColors(
+                                                containerColor = theme.primaryAccent,
+                                                contentColor = theme.onPrimaryAccent
+                                            )
                                         ) {
                                             Text("Import", fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
                                         }

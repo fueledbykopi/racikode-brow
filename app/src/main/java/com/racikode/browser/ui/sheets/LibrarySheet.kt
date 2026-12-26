@@ -214,22 +214,26 @@ fun LibrarySheet(
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
+                        val bookmarkBtnBg = if (isCurrentPageBookmarked) theme.shieldGreen else theme.primaryAccent
+                        val bookmarkBtnFg = if (isCurrentPageBookmarked) theme.onShieldGreen else theme.onPrimaryAccent
                         Button(
                             onClick = onBookmarkCurrentPage,
                             colors = ButtonDefaults.buttonColors(
-                                containerColor = if (isCurrentPageBookmarked) theme.shieldGreen else theme.primaryAccent,
-                                contentColor = Color.White
+                                containerColor = bookmarkBtnBg,
+                                contentColor = bookmarkBtnFg
                             ),
                             shape = RoundedCornerShape(12.dp)
                         ) {
                             Icon(
                                 imageVector = if (isCurrentPageBookmarked) Icons.Rounded.BookmarkAdded else Icons.Rounded.BookmarkAdd,
                                 contentDescription = null,
+                                tint = bookmarkBtnFg,
                                 modifier = Modifier.size(16.dp)
                             )
                             Spacer(modifier = Modifier.width(5.dp))
                             Text(
                                 text = if (isCurrentPageBookmarked) "Tersimpan" else "Bookmark",
+                                color = bookmarkBtnFg,
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.Bold
                             )

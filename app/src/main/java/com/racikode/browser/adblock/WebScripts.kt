@@ -424,11 +424,14 @@ object WebScripts {
               return !(a.right < b.left || a.left > b.right || a.bottom < b.top || a.top > b.bottom);
             };
 
+            const trustedVideoHostRe = /(^|\.)(youtube\.com|youtu\.be|vimeo\.com|twitch\.tv|netflix\.com|disneyplus\.com|primevideo\.com|tiktok\.com|instagram\.com|facebook\.com|fb\.watch|x\.com|twitter\.com|bilibili\.com|bilibili\.tv|vidio\.com)$/i;
+
             const isTransparentOverlay = (el, videoRects) => {
               if (!el || el === document.body || el === document.documentElement) return false;
               const tag = (el.tagName || '').toUpperCase();
-              if (tag === 'VIDEO' || tag === 'BUTTON' || tag === 'INPUT' || tag === 'SOURCE') return false;
-              if (el.querySelector && el.querySelector('video')) return false;
+              if (tag === 'VIDEO' || tag === 'BUTTON' || tag === 'INPUT' || tag === 'SOURCE' || tag === 'IMG' || tag === 'PICTURE') return false;
+              if (el.querySelector && el.querySelector('video, img, picture, canvas')) return false;
+              if (el.closest && el.closest('.ytp-chrome-bottom, .ytp-chrome-top, .player-controls-content, .vjs-control-bar, .plyr__controls, .jw-controls')) return false;
               const st = getComputedStyle(el);
               if (st.pointerEvents === 'none' || st.display === 'none' || st.visibility === 'hidden') return false;
               const pos = st.position;
@@ -465,6 +468,7 @@ object WebScripts {
 
             const stripVideoOverlays = () => {
               if (!window.__bgVideoHijackShield) return;
+              if (trustedVideoHostRe.test(location.hostname)) return;
               const videos = Array.from(document.querySelectorAll('video, iframe[src*="player"], iframe[src*="embed"], .jwplayer, .video-js, .plyr, .dplayer'));
               if (videos.length === 0) return;
               const videoRects = videos.map(v => v.getBoundingClientRect()).filter(r => r.width >= 150 && r.height >= 100);
@@ -578,7 +582,8 @@ object WebScripts {
                   return new Response('', { status: 204 });
                 }
                 const resp = await origFetch.apply(this, arguments);
-                if (url.includes('/youtubei/v1/player') || url.includes('/youtubei/v1/next') || url.includes('/youtubei/v1/browse')) {
+                const ct = (resp && resp.headers && resp.headers.get('content-type') || '').toLowerCase();
+                if (ct.includes('json') && (url.includes('/youtubei/v1/player') || url.includes('/youtubei/v1/next') || url.includes('/youtubei/v1/browse'))) {
                   try {
                     const clone = resp.clone();
                     const data = await clone.json();

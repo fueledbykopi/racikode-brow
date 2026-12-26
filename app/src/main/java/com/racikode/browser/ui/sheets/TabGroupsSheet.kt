@@ -419,7 +419,10 @@ private fun CreateTabGroupDialog(
         confirmButton = {
             Button(
                 onClick = { onConfirm(name.trim().ifBlank { "New Group" }, selectedColor) },
-                colors = ButtonDefaults.buttonColors(containerColor = theme.primaryAccent)
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = theme.primaryAccent,
+                    contentColor = theme.onPrimaryAccent
+                )
             ) {
                 Text("Save")
             }

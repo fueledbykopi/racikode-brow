@@ -140,7 +140,7 @@ fun WebDialogHost(
                 confirmButton = {
                     Button(
                         onClick = { request.handler.cancel(); onDismiss() },
-                        colors = ButtonDefaults.buttonColors(containerColor = theme.primaryAccent)
+                        colors = ButtonDefaults.buttonColors(containerColor = theme.primaryAccent, contentColor = theme.onPrimaryAccent)
                     ) {
                         Text("Back to Safety")
                     }
@@ -337,7 +337,7 @@ fun WebDialogHost(
                             onDismiss()
                             request.onAllow()
                         },
-                        colors = ButtonDefaults.buttonColors(containerColor = theme.primaryAccent)
+                        colors = ButtonDefaults.buttonColors(containerColor = theme.primaryAccent, contentColor = theme.onPrimaryAccent)
                     ) {
                         Text("Buka Aplikasi")
                     }

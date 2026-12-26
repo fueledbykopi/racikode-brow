@@ -374,7 +374,10 @@ fun ShieldsSheet(
                                 onClick = onUpdateAllLists,
                                 enabled = !isUpdatingLists,
                                 modifier = Modifier.fillMaxWidth(),
-                                colors = ButtonDefaults.buttonColors(containerColor = theme.primaryAccent)
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = theme.primaryAccent,
+                                    contentColor = theme.onPrimaryAccent
+                                )
                             ) {
                                 if (isUpdatingLists) {
                                     CircularProgressIndicator(

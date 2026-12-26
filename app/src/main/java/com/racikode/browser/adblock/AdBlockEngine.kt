@@ -85,8 +85,40 @@ class AdBlockEngine(
         "widevine.com", "license.widevine.com", "proxy.uat.widevine.com",
         "nflxvideo.net", "nflxso.net", "nflxext.com", "nflximg.net",
         "scdn.co", "spotify.com", "audio-ak-spotify-com.akamaized.net",
-        "ytimg.com", "ggpht.com", "googlevideo.com"
+        "ytimg.com", "ggpht.com", "googlevideo.com", "googleusercontent.com",
+        "yt3.ggpht.com", "i.ytimg.com", "s.ytimg.com"
     )
+
+    private fun isProtectedYouTubePlaybackRequest(reqHost: String, lowerUrl: String): Boolean {
+        if (reqHost != "youtube.com" && !reqHost.endsWith(".youtube.com") && reqHost != "youtu.be") {
+            return false
+        }
+        // Explicitly allow YouTube ad endpoints to be blocked normally
+        if (lowerUrl.contains("/pagead/") ||
+            lowerUrl.contains("/ptracking") ||
+            lowerUrl.contains("/pcs/activeview") ||
+            lowerUrl.contains("/api/stats/ads") ||
+            lowerUrl.contains("/get_midroll_") ||
+            lowerUrl.contains("/youtubei/v1/ad_") ||
+            lowerUrl.contains("/youtubei/v1/log_event") ||
+            lowerUrl.contains("adformat=")
+        ) {
+            return false
+        }
+        return lowerUrl.contains("/youtubei/v1/player") ||
+            lowerUrl.contains("/youtubei/v1/next") ||
+            lowerUrl.contains("/youtubei/v1/browse") ||
+            lowerUrl.contains("/youtubei/v1/search") ||
+            lowerUrl.contains("/youtubei/v1/guide") ||
+            lowerUrl.contains("/youtubei/v1/reel/") ||
+            lowerUrl.contains("/s/player/") ||
+            lowerUrl.contains("/s/desktop/") ||
+            lowerUrl.contains("/s/m/") ||
+            lowerUrl.contains("/s/kids/") ||
+            lowerUrl.contains("/api/timedtext") ||
+            lowerUrl.contains("/watch") ||
+            lowerUrl.contains("/shorts/")
+    }
 
     fun initializeFromContext(context: Context) {
         val assetFiles = listOf(
@@ -176,8 +208,13 @@ class AdBlockEngine(
             return BlockDecision(false)
         }
 
-        // Protect essential Auth / CDN / Payment / CAPTCHA hosts from accidental breakage
+        // Protect essential Auth / CDN / Payment / CAPTCHA / YouTube media hosts from accidental breakage
         if (matchesDomainSet(reqHost, safeCoreDomains)) {
+            return BlockDecision(false)
+        }
+
+        // Never allow broken filter rules to block YouTube's core player/feed/script endpoints
+        if (isProtectedYouTubePlaybackRequest(reqHost, lowerUrl)) {
             return BlockDecision(false)
         }
 
@@ -212,7 +249,7 @@ class AdBlockEngine(
         // 2. Check exception URL rules first
         for (rule in snapshot.urlRules) {
             if (!rule.isException) continue
-            if (matchesUrlRule(rule, lowerUrl, pageHost, isThirdParty, resourceType)) {
+            if (matchesUrlRule(rule, lowerUrl, reqHost, pageHost, isThirdParty, resourceType)) {
                 return BlockDecision(false)
             }
         }
@@ -220,7 +257,13 @@ class AdBlockEngine(
         // 3. Compiled URL pattern rules
         for (rule in snapshot.urlRules) {
             if (rule.isException) continue
-            if (matchesUrlRule(rule, lowerUrl, pageHost, isThirdParty, resourceType)) {
+            if (matchesUrlRule(rule, lowerUrl, reqHost, pageHost, isThirdParty, resourceType)) {
+                // Never break first-party website photos/videos via generic non-domain-scoped rules
+                if (!isThirdParty && (resourceType == ResourceType.IMAGE || resourceType == ResourceType.MEDIA) &&
+                    rule.includedDomains.isEmpty() && !isAdSubdomain(reqHost)
+                ) {
+                    continue
+                }
                 return BlockDecision(true, "Filter Pattern", rule.pattern)
             }
         }
@@ -345,8 +388,10 @@ class AdBlockEngine(
         }
 
         if (selectors.isEmpty()) return ""
-        return selectors.joinToString(separator = ",") +
-            "{display:none!important;visibility:hidden!important;height:0!important;max-height:0!important;min-height:0!important;opacity:0!important;pointer-events:none!important;overflow:hidden!important;}"
+        val propBlock = "{display:none!important;visibility:hidden!important;height:0!important;max-height:0!important;min-height:0!important;opacity:0!important;pointer-events:none!important;overflow:hidden!important;}"
+        return selectors.chunked(35).joinToString(separator = "\n") { group ->
+            group.joinToString(separator = ",") + propBlock
+        }
     }
 
     fun recordBlocked(tabId: String, requestUrl: String, pageUrl: String?, reason: String) {
@@ -431,6 +476,46 @@ class AdBlockEngine(
         }
     }
 
+    private fun isSafeStandardCosmeticSelector(selector: String, isGlobal: Boolean): Boolean {
+        if (selector.isEmpty() || selector.length > 180) return false
+        if (selector.startsWith("+js(") ||
+            selector.startsWith("^") ||
+            selector.contains(":has-text(") ||
+            selector.contains(":xpath(") ||
+            selector.contains(":upward(") ||
+            selector.contains(":style(") ||
+            selector.contains(":contains(") ||
+            selector.contains(":matches-") ||
+            selector.contains(":remove(") ||
+            selector.contains(":remove-attr(") ||
+            selector.contains(":remove-class(") ||
+            selector.contains(":min-text-length(") ||
+            selector.contains(":watch-attr(") ||
+            selector.contains(":others(") ||
+            selector.contains(":nth-ancestor(") ||
+            selector.contains(":-abp-") ||
+            selector.contains(":is(") ||
+            selector.contains(":has(") ||
+            selector.contains('{') ||
+            selector.contains('}')
+        ) {
+            return false
+        }
+        if (isGlobal) {
+            val lower = selector.lowercase()
+            // Never allow generic global selectors that could hide real photos, thumbnails, or video players
+            if (lower == "img" || lower == "video" || lower == "picture" || lower == "figure" ||
+                lower.startsWith("img[") || lower.startsWith("video[") || lower.startsWith("picture[")
+            ) {
+                val hasExplicitAdToken = lower.contains("adserver") || lower.contains("doubleclick") ||
+                    lower.contains("googlesyndication") || lower.contains("adsbygoogle") ||
+                    lower.contains("taboola") || lower.contains("outbrain") || lower.contains("mgid")
+                if (!hasExplicitAdToken) return false
+            }
+        }
+        return true
+    }
+
     private fun compileLines(rawLines: List<String>) {
         val blockedDomains = HashSet<String>(16384)
         val exceptionDomains = HashSet<String>(512)
@@ -442,14 +527,29 @@ class AdBlockEngine(
 
         for (raw in rawLines) {
             val line = raw.trim()
-            if (line.isEmpty() || line.startsWith("!") || line.startsWith("[")) continue
+            if (line.isEmpty() || line.startsWith("!") || line.startsWith("[") ||
+                (line.startsWith("#") && !line.startsWith("##") && !line.startsWith("#@#"))
+            ) continue
+
+            // Skip AdGuard / uBlock extended CSS, scriptlet & HTML filtering rules completely so they NEVER leak into URL rules
+            if (line.contains("#?#") ||
+                line.contains("#$#") ||
+                line.contains("#%#") ||
+                line.contains("#@$#") ||
+                line.contains("#@?#") ||
+                line.contains("#@%#") ||
+                line.contains("$$") ||
+                line.contains("$@$")
+            ) {
+                continue
+            }
 
             val cosmeticExceptionIdx = line.indexOf("#@#")
             if (cosmeticExceptionIdx >= 0) {
                 val domainsPart = line.substring(0, cosmeticExceptionIdx)
                 val selector = line.substring(cosmeticExceptionIdx + 3).trim()
                 if (selector.isNotEmpty() && domainsPart.isNotEmpty()) {
-                    domainsPart.split(',').map { normalizeHost(it) }.filter { it.isNotEmpty() }.forEach { dom ->
+                    domainsPart.split(',').map { normalizeHost(it) }.filter { it.isNotEmpty() && !it.startsWith("~") }.forEach { dom ->
                         domainCosmeticExceptions.getOrPut(dom) { HashSet() }.add(selector)
                     }
                     count++
@@ -461,23 +561,21 @@ class AdBlockEngine(
             if (cosmeticIdx >= 0) {
                 val domainsPart = line.substring(0, cosmeticIdx)
                 val selector = line.substring(cosmeticIdx + 2).trim()
-                if (selector.isNotEmpty() &&
-                    !selector.startsWith("+js(") &&
-                    !selector.startsWith("^") &&
-                    !selector.contains(":has-text(") &&
-                    !selector.contains(":xpath(") &&
-                    !selector.contains(":upward(") &&
-                    !selector.contains(":style(")
-                ) {
-                    if (domainsPart.isEmpty()) {
-                        if (globalCosmetics.size < 2200) globalCosmetics.add(selector)
+                val isGlobal = domainsPart.isEmpty()
+                if (isSafeStandardCosmeticSelector(selector, isGlobal)) {
+                    if (isGlobal) {
+                        if (globalCosmetics.size < 1400) globalCosmetics.add(selector)
+                        count++
                     } else {
-                        domainsPart.split(',').map { normalizeHost(it) }.filter { it.isNotEmpty() }.forEach { dom ->
+                        val domainTokens = domainsPart.split(',').map { it.trim() }.filter { it.isNotEmpty() }
+                        // Skip negated cosmetic scopes (e.g. ~youtube.com##...) so we never accidentally hide elements on excluded sites
+                        if (domainTokens.any { it.startsWith("~") }) continue
+                        domainTokens.map { normalizeHost(it) }.filter { it.isNotEmpty() }.forEach { dom ->
                             val list = domainCosmetics.getOrPut(dom) { ArrayList() }
-                            if (list.size < 350) list.add(selector)
+                            if (list.size < 200) list.add(selector)
                         }
+                        count++
                     }
-                    count++
                 }
                 continue
             }
@@ -510,24 +608,32 @@ class AdBlockEngine(
                 }
             }
 
-            if (patternPart.length >= 4 && urlRules.size < 24000) {
+            if (patternPart.length >= 4 && urlRules.size < 18000) {
+                val isDomainAnchored = patternPart.startsWith("||")
                 val cleanPattern = patternPart
                     .removePrefix("||")
                     .removePrefix("|")
                     .removeSuffix("^")
+                    .removeSuffix("|")
                     .lowercase()
-                if (cleanPattern.length >= 4 && !cleanPattern.startsWith("/\\") && !(cleanPattern.startsWith("/") && cleanPattern.endsWith("/") && cleanPattern.length > 6)) {
+                if (cleanPattern.length >= 4 &&
+                    cleanPattern != "http://" &&
+                    cleanPattern != "https://" &&
+                    !cleanPattern.startsWith("/\\") &&
+                    !(cleanPattern.startsWith("/") && cleanPattern.endsWith("/") && cleanPattern.length > 6)
+                ) {
                     val wildcardParts = if (cleanPattern.contains('*')) {
                         cleanPattern.split('*').filter { it.isNotEmpty() }
                     } else {
                         emptyList()
                     }
-                    if (cleanPattern.contains('*') && (wildcardParts.isEmpty() || wildcardParts.sumOf { it.length } < 4)) {
+                    if (cleanPattern.contains('*') && (wildcardParts.isEmpty() || wildcardParts.sumOf { it.length } < 5)) {
                         continue
                     }
-                    val options = if (optionsPart.isEmpty()) emptyList() else optionsPart.lowercase().split(',')
+                    val options = if (optionsPart.isEmpty()) emptyList() else optionsPart.lowercase().split(',').map { it.trim() }.filter { it.isNotEmpty() }
                     var thirdPartyOnly = false
                     var firstPartyOnly = false
+                    var hasUnsupportedOption = false
                     val included = HashSet<String>()
                     val excluded = HashSet<String>()
                     val resTypes = HashSet<ResourceType>()
@@ -541,6 +647,7 @@ class AdBlockEngine(
                             opt == "xmlhttprequest" || opt == "xhr" || opt == "fetch" -> resTypes.add(ResourceType.XHR)
                             opt == "subdocument" || opt == "frame" -> resTypes.add(ResourceType.SUB_FRAME)
                             opt == "media" -> resTypes.add(ResourceType.MEDIA)
+                            opt == "important" || opt == "match-case" -> Unit
                             opt.startsWith("domain=") -> {
                                 opt.removePrefix("domain=").split('|').forEach { d ->
                                     if (d.startsWith("~")) {
@@ -552,13 +659,30 @@ class AdBlockEngine(
                                     }
                                 }
                             }
+                            else -> {
+                                // CRITICAL: Reject rules containing modifiers we don't execute
+                                // (e.g. $removeparam, $jsonprune, $replace, $csp, $redirect, $badfilter,
+                                // $popup, $document, $generichide, $elemhide, $denyallow, $header, ~image, etc.)
+                                // Otherwise stripping those modifiers turns safe parameter/JSON rules into
+                                // destructive full-URL blocks (breaking YouTube player & website images!).
+                                hasUnsupportedOption = true
+                                break
+                            }
                         }
                     }
+                    if (hasUnsupportedOption) continue
+
+                    // Prevent overly broad domain-only wildcard rules without path from accidentally matching everywhere
+                    if (isDomainAnchored && !cleanPattern.contains('/') && !cleanPattern.contains('.') && !cleanPattern.contains('*')) {
+                        continue
+                    }
+
                     urlRules.add(
                         UrlFilterRule(
                             pattern = cleanPattern,
                             wildcardParts = wildcardParts,
                             isException = isException,
+                            isDomainAnchored = isDomainAnchored,
                             thirdPartyOnly = thirdPartyOnly,
                             firstPartyOnly = firstPartyOnly,
                             includedDomains = included,
@@ -587,6 +711,7 @@ class AdBlockEngine(
     private fun matchesUrlRule(
         rule: UrlFilterRule,
         lowerUrl: String,
+        reqHost: String,
         pageHost: String,
         isThirdParty: Boolean,
         resourceType: ResourceType
@@ -596,6 +721,14 @@ class AdBlockEngine(
         if (rule.resourceTypes.isNotEmpty() && !rule.resourceTypes.contains(resourceType)) return false
         if (rule.includedDomains.isNotEmpty() && !matchesDomainSet(pageHost, rule.includedDomains)) return false
         if (rule.excludedDomains.isNotEmpty() && matchesDomainSet(pageHost, rule.excludedDomains)) return false
+
+        if (rule.isDomainAnchored && rule.wildcardParts.isEmpty()) {
+            val hostPart = rule.pattern.substringBefore('/')
+            if (hostPart.contains('.') && !(reqHost == hostPart || reqHost.endsWith(".$hostPart"))) {
+                return false
+            }
+        }
+
         if (rule.wildcardParts.isEmpty()) {
             return lowerUrl.contains(rule.pattern)
         }

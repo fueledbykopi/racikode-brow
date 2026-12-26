@@ -15,6 +15,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
@@ -37,11 +38,59 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 
+enum class BarBlurRegion {
+    NONE,
+    TOP,
+    BOTTOM
+}
+
+data class LiveBarBlurState(
+    val topBarBlur: ImageBitmap? = null,
+    val bottomBarBlur: ImageBitmap? = null,
+    val enabled: Boolean = false
+)
+
+val LocalLiveBarBlur = staticCompositionLocalOf { LiveBarBlurState() }
+
 /**
  * Real-time frosted Gaussian backdrop blur engine that works seamlessly even over native Android WebView
- * across Android 9–15+ (matching iOS 26 / frosted dark glass popup menu aesthetics).
+ * across Android 9–15+ (matching latest iOS Safari frosted glass bars & dark popup menus).
  */
 object BackdropBlurEngine {
+
+    /**
+     * Captures a tiny ultra-fast strip (~16KB RAM, <1.5ms) from the top or bottom edge of the live
+     * WebView and applies StackBlur so actual web page colors bleed smoothly through frosted browser bars.
+     */
+    fun captureEdgeBlurStrip(
+        sourceView: View?,
+        isTop: Boolean,
+        stripHeightPx: Int = 180,
+        blurRadius: Int = 16
+    ): ImageBitmap? {
+        if (sourceView == null || sourceView.width <= 0 || sourceView.height <= 0) return null
+        return runCatching {
+            val viewW = sourceView.width
+            val viewH = sourceView.height
+            val clampedStrip = stripHeightPx.coerceIn(64, viewH)
+            val targetW = 144
+            val targetH = ((clampedStrip.toFloat() / viewW.toFloat()) * targetW)
+                .roundToInt()
+                .coerceIn(18, 42)
+            val bmp = Bitmap.createBitmap(targetW, targetH, Bitmap.Config.ARGB_8888)
+            val canvas = Canvas(bmp)
+            val scaleX = targetW.toFloat() / viewW.toFloat()
+            val scaleY = targetH.toFloat() / clampedStrip.toFloat()
+            canvas.scale(scaleX, scaleY)
+            if (!isTop) {
+                val offsetY = (viewH - clampedStrip).coerceAtLeast(0)
+                canvas.translate(0f, -offsetY.toFloat())
+            }
+            sourceView.draw(canvas)
+            stackBlurInPlace(bmp, blurRadius.coerceIn(6, 24))
+            bmp.asImageBitmap()
+        }.getOrNull()
+    }
 
     /**
      * Captures a fast 1/6-scale snapshot of [rootView] (including live WebView pixels) and applies
@@ -297,6 +346,18 @@ fun FrostedBlurCard(
     content: @Composable BoxScope.() -> Unit
 ) {
     val theme = LocalBrowserTheme.current
+    if (theme.isSpeedMode) {
+        Surface(
+            modifier = modifier,
+            shape = shape,
+            color = if (isPrivate) theme.privatePill else theme.surface,
+            border = BorderStroke(width = 1.dp, color = theme.glassBorder)
+        ) {
+            Box(content = content)
+        }
+        return
+    }
+
     val darkGlass = theme.isDark || isPrivate
     var cardBounds by remember { mutableStateOf<Rect?>(null) }
 
@@ -367,4 +428,73 @@ fun FrostedBlurCard(
             content = content
         )
     }
+}
+
+/**
+ * Full-bleed translucent frosted glass bar container (matching latest iOS Safari & reference photo):
+ * paints the live Gaussian-blurred web content strip edge-to-edge behind a smoky translucent veil
+ * with a razor-thin glass hairline. In Speed Mode, renders a pure flat solid bar with zero overhead.
+ */
+@Composable
+fun FrostedWebBarBackdrop(
+    isTop: Boolean,
+    isPrivate: Boolean,
+    modifier: Modifier = Modifier,
+    content: @Composable BoxScope.() -> Unit
+) {
+    val theme = LocalBrowserTheme.current
+    if (theme.isSpeedMode) {
+        Box(
+            modifier = modifier.background(if (isPrivate) theme.privatePill else theme.background),
+            content = content
+        )
+        return
+    }
+
+    val liveBlur = LocalLiveBarBlur.current
+    val stripBmp = if (liveBlur.enabled) {
+        if (isTop) liveBlur.topBarBlur else liveBlur.bottomBarBlur
+    } else null
+    val darkGlass = theme.isDark || isPrivate
+
+    val tintOverlay = when {
+        isPrivate -> Color(0xAA161420)
+        theme.isCakepbet && stripBmp != null -> Color(0x9614151B)
+        theme.isCakepbet -> Color(0xE813141A)
+        darkGlass && stripBmp != null -> theme.background.copy(alpha = 0.72f)
+        darkGlass -> theme.background.copy(alpha = 0.94f)
+        stripBmp != null -> Color(0xB8F4F7FB)
+        else -> theme.glassPill.copy(alpha = 0.94f)
+    }
+
+    Box(
+        modifier = modifier.drawBehind {
+            if (stripBmp != null) {
+                drawImage(
+                    image = stripBmp,
+                    dstSize = IntSize(
+                        size.width.roundToInt().coerceAtLeast(1),
+                        size.height.roundToInt().coerceAtLeast(1)
+                    )
+                )
+            }
+            drawRect(color = tintOverlay)
+            drawRect(
+                brush = Brush.verticalGradient(
+                    0.0f to Color.White.copy(alpha = if (darkGlass) 0.06f else 0.25f),
+                    0.35f to Color.Transparent,
+                    1.0f to Color.Black.copy(alpha = if (darkGlass) 0.14f else 0.03f)
+                )
+            )
+            // Crisp specular iOS hairline separator on the web-facing edge
+            val hairlineY = if (isTop) size.height - 0.6.dp.toPx() else 0f
+            drawLine(
+                color = if (darkGlass) Color.White.copy(alpha = 0.16f) else Color.Black.copy(alpha = 0.09f),
+                start = androidx.compose.ui.geometry.Offset(0f, hairlineY),
+                end = androidx.compose.ui.geometry.Offset(size.width, hairlineY),
+                strokeWidth = 0.7.dp.toPx()
+            )
+        },
+        content = content
+    )
 }

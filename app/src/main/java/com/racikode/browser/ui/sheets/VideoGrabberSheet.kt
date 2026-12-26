@@ -271,7 +271,7 @@ fun VideoGrabberSheet(
                             },
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = theme.primaryAccent,
-                                contentColor = Color.White
+                                contentColor = theme.onPrimaryAccent
                             ),
                             shape = RoundedCornerShape(14.dp)
                         ) {
@@ -378,7 +378,7 @@ fun VideoGrabberSheet(
                             onClick = onScanAgain,
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = theme.primaryAccent,
-                                contentColor = Color.White
+                                contentColor = theme.onPrimaryAccent
                             ),
                             shape = RoundedCornerShape(14.dp)
                         ) {
@@ -504,7 +504,7 @@ private fun DetectedVideoCard(
                         ) {
                             Text(
                                 text = "TERBAIK",
-                                color = Color.White,
+                                color = theme.onPrimaryAccent,
                                 fontSize = 10.sp,
                                 fontWeight = FontWeight.ExtraBold,
                                 letterSpacing = 0.4.sp,
@@ -684,7 +684,7 @@ private fun DetectedVideoCard(
                                 modifier = Modifier.weight(1f).height(42.dp),
                                 colors = ButtonDefaults.buttonColors(
                                     containerColor = theme.shieldGreen,
-                                    contentColor = Color.White
+                                    contentColor = theme.onShieldGreen
                                 ),
                                 shape = RoundedCornerShape(12.dp)
                             ) {
@@ -721,7 +721,7 @@ private fun DetectedVideoCard(
                                 modifier = Modifier.weight(1f).height(42.dp),
                                 colors = ButtonDefaults.buttonColors(
                                     disabledContainerColor = theme.primaryAccent.copy(alpha = 0.72f),
-                                    disabledContentColor = Color.White
+                                    disabledContentColor = theme.onPrimaryAccent
                                 ),
                                 shape = RoundedCornerShape(12.dp)
                             ) {
@@ -749,7 +749,7 @@ private fun DetectedVideoCard(
                                 modifier = Modifier.weight(1f).height(42.dp),
                                 colors = ButtonDefaults.buttonColors(
                                     containerColor = theme.primaryAccent,
-                                    contentColor = Color.White
+                                    contentColor = theme.onPrimaryAccent
                                 ),
                                 shape = RoundedCornerShape(12.dp)
                             ) {

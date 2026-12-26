@@ -1088,7 +1088,23 @@ class TabManager(
         return wv
     }
 
+    fun getActiveWebViewIfCreated(): WebView? = webViews[_activeTabId.value]
+
+    fun trimThumbnailsForSpeedMode() {
+        _tabs.update { list -> list.map { if (it.thumbnail != null) it.copy(thumbnail = null) else it } }
+        val activeId = _activeTabId.value
+        webViews.forEach { (id, wv) ->
+            if (id != activeId && !isMediaPlayingTab(id)) {
+                wv.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_WAIVED, true)
+                wv.onPause()
+            }
+        }
+    }
+
     fun captureThumbnailForActiveTab() {
+        if (preferences.state.value.selectedTheme == com.racikode.browser.ui.theme.BrowserThemeId.SPEED_MODE) {
+            return
+        }
         val tab = activeTab ?: return
         if (tab.isStartPage) return
         val wv = webViews[tab.id] ?: return
