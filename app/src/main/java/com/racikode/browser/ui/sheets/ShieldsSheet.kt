@@ -58,6 +58,8 @@ fun ShieldsSheet(
     tabBlockedCount: Int,
     stats: AdBlockStats,
     siteSettings: SiteShieldSettings,
+    blockVideoClickHijack: Boolean = true,
+    onToggleVideoClickHijack: (Boolean) -> Unit = {},
     subscriptions: List<FilterListSubscription>,
     isUpdatingLists: Boolean,
     onUpdateSiteSettings: (SiteShieldSettings) -> Unit,
@@ -75,7 +77,7 @@ fun ShieldsSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = theme.surface,
+        containerColor = theme.surface.copy(alpha = 0.94f),
         contentColor = theme.onSurface
     ) {
         Column(
@@ -185,8 +187,15 @@ fun ShieldsSheet(
             ) {
                 Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)) {
                     ShieldToggleRow(
-                        title = "Trackers & Ads Blocking",
-                        subtitle = "EasyList, EasyPrivacy & ABPindo engine",
+                        title = "Anti-Hijack Klik Video (Default)",
+                        subtitle = "Blokir overlay iklan transparan, pop-under & buka aplikasi lain saat play video",
+                        checked = blockVideoClickHijack,
+                        enabled = siteSettings.shieldsEnabled,
+                        onCheckedChange = onToggleVideoClickHijack
+                    )
+                    ShieldToggleRow(
+                        title = "Trackers & Ads Blocking (Max)",
+                        subtitle = "EasyList, uBlock, HaGeZi, AdGuard & ABPindo engine",
                         checked = siteSettings.blockTrackers,
                         enabled = siteSettings.shieldsEnabled,
                         onCheckedChange = {
@@ -365,7 +374,10 @@ fun ShieldsSheet(
                                 onClick = onUpdateAllLists,
                                 enabled = !isUpdatingLists,
                                 modifier = Modifier.fillMaxWidth(),
-                                colors = ButtonDefaults.buttonColors(containerColor = theme.primaryAccent)
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = theme.primaryAccent,
+                                    contentColor = theme.onPrimaryAccent
+                                )
                             ) {
                                 if (isUpdatingLists) {
                                     CircularProgressIndicator(

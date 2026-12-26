@@ -1,0 +1,75 @@
+{
+  "version": "2026.12.25",
+  "minAppVersion": 1,
+  "youtubeClients": [
+    {
+      "clientName": "ANDROID_VR",
+      "clientVersion": "1.62.27",
+      "clientIdHeader": "28",
+      "userAgent": "com.google.android.apps.youtube.vr.oculus/1.62.27 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip",
+      "extraClientJson": "\"deviceMake\":\"Oculus\",\"deviceModel\":\"Quest 3\",\"androidSdkVersion\":32,\"osName\":\"Android\",\"osVersion\":\"12L\",",
+      "preferHls": false,
+      "sendReferer": false
+    },
+    {
+      "clientName": "TVHTML5_SIMPLY_EMBEDDED_PLAYER",
+      "clientVersion": "2.0",
+      "clientIdHeader": "85",
+      "userAgent": "Mozilla/5.0 (ChromiumStylePlatform) Cobalt/Version",
+      "extraClientJson": "\"clientScreen\":\"EMBED\",",
+      "preferHls": false,
+      "sendReferer": true
+    },
+    {
+      "clientName": "IOS",
+      "clientVersion": "20.14.2",
+      "clientIdHeader": "5",
+      "userAgent": "com.google.ios.youtube/20.14.2 (iPhone16,2; U; CPU iOS 18_4 like Mac OS X;)",
+      "extraClientJson": "\"deviceMake\":\"Apple\",\"deviceModel\":\"iPhone16,2\",\"osName\":\"iPhone\",\"osVersion\":\"18.4.0.22E240\",",
+      "preferHls": true,
+      "sendReferer": false
+    },
+    {
+      "clientName": "ANDROID_TESTSUITE",
+      "clientVersion": "1.9",
+      "clientIdHeader": "30",
+      "userAgent": "com.google.android.youtube/1.9 (Linux; U; Android 15) gzip",
+      "extraClientJson": "\"androidSdkVersion\":35,",
+      "preferHls": false,
+      "sendReferer": false
+    },
+    {
+      "clientName": "ANDROID",
+      "clientVersion": "20.14.43",
+      "clientIdHeader": "3",
+      "userAgent": "com.google.android.youtube/20.14.43 (Linux; U; Android 15) gzip",
+      "extraClientJson": "\"androidSdkVersion\":35,",
+      "preferHls": false,
+      "sendReferer": false
+    },
+    {
+      "clientName": "WEB_EMBEDDED_PLAYER",
+      "clientVersion": "1.20250401.01.00",
+      "clientIdHeader": "56",
+      "userAgent": "Mozilla/5.0 (Linux; Android 15; Pixel 9 Pro) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/136.0.0.0 Mobile Safari/537.36",
+      "extraClientJson": "\"clientScreen\":\"EMBED\",",
+      "preferHls": false,
+      "sendReferer": true
+    }
+  ],
+  "extraVideoPathPatterns": [
+    "/videoplayback",
+    "/v.redd.it/",
+    "video.twimg.com",
+    "master.m3u8",
+    "index.m3u8",
+    "playlist.m3u8",
+    "manifest.mpd",
+    "tiktokcdn.com/video",
+    "fbcdn.net/v/",
+    "cdninstagram.com/v/",
+    "bilivideo.com",
+    "akamaized.net/hls/",
+    "cloudfront.net/"
+  ]
+}

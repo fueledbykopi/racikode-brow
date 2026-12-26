@@ -54,14 +54,29 @@ class RacikodeWebChromeClient(
         isUserGesture: Boolean,
         resultMsg: Message?
     ): Boolean {
+        val prefs = preferencesProvider()
         if (!isUserGesture) {
             adBlockEngine.recordBlocked(tabId, "popup://blocked", currentUrlProvider(), "Auto-Popup Blocked")
             return false
         }
         val hit = view?.hitTestResult
         val targetUrl = hit?.extra
+        // When tapping a video player (not an actual anchor link), hitTestResult is UNKNOWN_TYPE/SRC_IMAGE_TYPE
+        // with no anchor URL — streaming sites use this to spawn pop-under tabs & external app redirects!
+        val isNonAnchorTap = hit == null ||
+            (hit.type != WebView.HitTestResult.SRC_ANCHOR_TYPE &&
+                hit.type != WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE)
+
+        if (prefs.shieldsEnabled && prefs.blockVideoClickHijack && isNonAnchorTap && targetUrl.isNullOrBlank()) {
+            adBlockEngine.recordBlocked(tabId, "popup://video-hijack", currentUrlProvider(), "Video Pop-under Blocked")
+            return false
+        }
+
         if (!targetUrl.isNullOrBlank()) {
-            if (adBlockEngine.isPopupOrAdRedirect(targetUrl, currentUrlProvider())) {
+            if (prefs.shieldsEnabled &&
+                (adBlockEngine.isPopupOrAdRedirect(targetUrl, currentUrlProvider()) ||
+                    (prefs.blockVideoClickHijack && adBlockEngine.isHijackOrForcedAppRedirect(targetUrl, currentUrlProvider())))
+            ) {
                 adBlockEngine.recordBlocked(tabId, targetUrl, currentUrlProvider(), "Ad Popup Blocked")
                 return false
             }
@@ -87,10 +102,17 @@ class RacikodeWebChromeClient(
             override fun shouldOverrideUrlLoading(v: WebView, req: android.webkit.WebResourceRequest): Boolean {
                 val url = req.url.toString()
                 val lower = url.lowercase()
-                if (adBlockEngine.isPopupOrAdRedirect(url, currentUrlProvider())) {
-                    adBlockEngine.recordBlocked(tabId, url, currentUrlProvider(), "Ad Popup Blocked")
+                val p = preferencesProvider()
+                if (p.shieldsEnabled && (adBlockEngine.isPopupOrAdRedirect(url, currentUrlProvider()) ||
+                        (p.blockVideoClickHijack && adBlockEngine.isHijackOrForcedAppRedirect(url, currentUrlProvider())))
+                ) {
+                    adBlockEngine.recordBlocked(tabId, url, currentUrlProvider(), "Video Pop-under Blocked")
                 } else if (!lower.startsWith("http://") && !lower.startsWith("https://") && !lower.startsWith("about:")) {
-                    onExternalAppUrl(url)
+                    if (p.shieldsEnabled && p.blockVideoClickHijack) {
+                        adBlockEngine.recordBlocked(tabId, url, currentUrlProvider(), "Forced App Hijack Blocked")
+                    } else {
+                        onExternalAppUrl(url)
+                    }
                 } else {
                     onOpenNewTabUrl(url)
                 }

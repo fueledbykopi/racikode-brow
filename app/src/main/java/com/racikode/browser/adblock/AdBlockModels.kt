@@ -40,6 +40,7 @@ data class UrlFilterRule(
     val pattern: String,
     val wildcardParts: List<String> = emptyList(),
     val isException: Boolean = false,
+    val isDomainAnchored: Boolean = false,
     val thirdPartyOnly: Boolean = false,
     val firstPartyOnly: Boolean = false,
     val includedDomains: Set<String> = emptySet(),

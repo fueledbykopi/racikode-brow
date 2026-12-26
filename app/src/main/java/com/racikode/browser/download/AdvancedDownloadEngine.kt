@@ -83,6 +83,16 @@ class AdvancedDownloadEngine(
     private val _downloads = MutableStateFlow(db.getAllDownloads())
     val downloads: StateFlow<List<DownloadItem>> = _downloads.asStateFlow()
 
+    fun resumeInterruptedDownloads() {
+        val interrupted = _downloads.value.filter {
+            (it.status == DownloadStatus.RUNNING || it.status == DownloadStatus.QUEUED) &&
+                !activeJobs.containsKey(it.id)
+        }
+        interrupted.forEach { item ->
+            launchDownloadJob(item)
+        }
+    }
+
     fun enqueueDownload(
         url: String,
         suggestedFileName: String? = null,

@@ -12,3 +12,5 @@
 *.keystore
 !debug.keystore
 local_release.properties
+
+.kotlin/

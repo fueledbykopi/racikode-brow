@@ -30,7 +30,7 @@ data class HistoryItem(
     val visitCount: Int
 )
 
-class BrowserDatabase(context: Context) : SQLiteOpenHelper(context, "racikode_browser.db", null, 2) {
+class BrowserDatabase(context: Context) : SQLiteOpenHelper(context, "racikode_browser.db", null, 3) {
 
     private val lock = Any()
     private val siteShieldsCache = ConcurrentHashMap<String, SiteShieldSettings>()
@@ -93,12 +93,32 @@ class BrowserDatabase(context: Context) : SQLiteOpenHelper(context, "racikode_br
             """.trimIndent()
         )
         createTabGroupTables(db)
-        seedDefaultFavorites(db)
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
         if (oldVersion < 2) {
             createTabGroupTables(db)
+        }
+        if (oldVersion < 3) {
+            // Remove legacy pre-populated default bookmarks so users get a clean bookmarks list
+            val legacyDefaultUrls = arrayOf(
+                "https://www.apple.com/",
+                "https://www.google.com/",
+                "https://m.youtube.com/",
+                "https://github.com/",
+                "https://en.wikipedia.org/",
+                "https://www.reddit.com/",
+                "https://x.com/",
+                "https://duckduckgo.com/"
+            )
+            val placeholders = legacyDefaultUrls.joinToString(",") { "?" }
+            runCatching {
+                db.delete(
+                    "bookmarks",
+                    "folder = 'Favorites' AND is_favorite = 1 AND url IN ($placeholders)",
+                    legacyDefaultUrls
+                )
+            }
         }
     }
 
@@ -126,30 +146,6 @@ class BrowserDatabase(context: Context) : SQLiteOpenHelper(context, "racikode_br
             )
             """.trimIndent()
         )
-    }
-
-    private fun seedDefaultFavorites(db: SQLiteDatabase) {
-        val defaults = listOf(
-            "Apple" to "https://www.apple.com/",
-            "Google" to "https://www.google.com/",
-            "YouTube" to "https://m.youtube.com/",
-            "GitHub" to "https://github.com/",
-            "Wikipedia" to "https://en.wikipedia.org/",
-            "Reddit" to "https://www.reddit.com/",
-            "X" to "https://x.com/",
-            "DuckDuckGo" to "https://duckduckgo.com/"
-        )
-        val now = System.currentTimeMillis()
-        defaults.forEachIndexed { idx, (title, url) ->
-            val values = ContentValues().apply {
-                put("title", title)
-                put("url", url)
-                put("is_favorite", 1)
-                put("folder", "Favorites")
-                put("created_at", now + idx)
-            }
-            db.insert("bookmarks", null, values)
-        }
     }
 
     fun refreshFlows() {

@@ -24,6 +24,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
@@ -55,28 +56,63 @@ fun LiquidGlassContainer(
     isPrivate: Boolean = false,
     tintOverride: Color? = null,
     elevation: Dp = 16.dp,
+    blurRegion: BarBlurRegion = BarBlurRegion.BOTTOM,
     content: @Composable BoxScope.() -> Unit
 ) {
     val theme = LocalBrowserTheme.current
     val darkGlass = theme.isDark || isPrivate
 
+    // Ultra-lightweight flat path for Speed Mode: zero shadows, zero bitmaps, zero gradient passes!
+    if (theme.isSpeedMode) {
+        Surface(
+            modifier = modifier,
+            shape = shape,
+            color = tintOverride ?: if (isPrivate) theme.privatePill else theme.glassPill,
+            border = BorderStroke(width = 0.85.dp, color = theme.glassBorder)
+        ) {
+            Box(content = content)
+        }
+        return
+    }
+
+    val isMinimalist = theme.motif == com.racikode.browser.ui.theme.ThemeMotif.MINIMALIST
+    val isCakepbet = theme.isCakepbet
+    val liveBlur = LocalLiveBarBlur.current
+    val stripBmp = if (liveBlur.enabled && blurRegion != BarBlurRegion.NONE) {
+        if (blurRegion == BarBlurRegion.TOP) liveBlur.topBarBlur else liveBlur.bottomBarBlur
+    } else null
+
     val baseFill = tintOverride ?: when {
-        isPrivate -> Color(0xCC181722)
-        theme.isDark -> theme.glassPill.copy(alpha = 0.80f)
-        else -> Color(0xD8FAFBFD)
+        isPrivate -> Color(0xA8181722)
+        isCakepbet && stripBmp != null -> Color(0x8814151B)
+        isCakepbet -> Color(0xCC181920)
+        isMinimalist && stripBmp != null -> Color(0x901C1B1A)
+        isMinimalist -> Color(0xC41D1C1B)
+        theme.isDark && stripBmp != null -> theme.glassPill.copy(alpha = 0.64f)
+        theme.isDark -> theme.glassPill.copy(alpha = 0.78f)
+        stripBmp != null -> Color(0xB4F7F9FC)
+        else -> Color(0xD2FAFBFD)
     }
 
     val rimBrush = if (darkGlass) {
-        Brush.verticalGradient(
-            0.0f to Color.White.copy(alpha = 0.36f),
-            0.22f to theme.primaryAccent.copy(alpha = 0.28f),
-            0.55f to theme.glassBorder.copy(alpha = 0.24f),
-            0.85f to theme.secondaryAccent.copy(alpha = 0.14f),
-            1.0f to Color.White.copy(alpha = 0.22f)
-        )
+        if (isMinimalist || isCakepbet) {
+            Brush.verticalGradient(
+                0.0f to Color.White.copy(alpha = if (isCakepbet) 0.30f else 0.24f),
+                0.45f to Color.White.copy(alpha = 0.10f),
+                1.0f to Color.White.copy(alpha = 0.15f)
+            )
+        } else {
+            Brush.verticalGradient(
+                0.0f to Color.White.copy(alpha = 0.32f),
+                0.24f to theme.primaryAccent.copy(alpha = 0.22f),
+                0.55f to theme.glassBorder.copy(alpha = 0.20f),
+                0.85f to theme.secondaryAccent.copy(alpha = 0.12f),
+                1.0f to Color.White.copy(alpha = 0.18f)
+            )
+        }
     } else {
         Brush.verticalGradient(
-            0.0f to Color.White.copy(alpha = 0.98f),
+            0.0f to Color.White.copy(alpha = 0.96f),
             0.25f to Color(0xA6DCEBFF),
             0.55f to Color(0x4094A3B8),
             0.85f to Color(0x66FFFFFF),
@@ -86,15 +122,15 @@ fun LiquidGlassContainer(
 
     val innerLensSheen = if (darkGlass) {
         Brush.verticalGradient(
-            0.0f to Color.White.copy(alpha = 0.14f),
-            0.38f to Color.White.copy(alpha = 0.03f),
+            0.0f to Color.White.copy(alpha = if (isCakepbet) 0.12f else if (isMinimalist) 0.09f else 0.13f),
+            0.38f to Color.White.copy(alpha = 0.02f),
             0.65f to Color.Transparent,
-            1.0f to theme.primaryAccent.copy(alpha = 0.10f)
+            1.0f to if (isMinimalist || isCakepbet) Color.Black.copy(alpha = 0.10f) else theme.primaryAccent.copy(alpha = 0.08f)
         )
     } else {
         Brush.verticalGradient(
-            0.0f to Color.White.copy(alpha = 0.68f),
-            0.40f to Color.White.copy(alpha = 0.16f),
+            0.0f to Color.White.copy(alpha = 0.64f),
+            0.40f to Color.White.copy(alpha = 0.15f),
             0.68f to Color(0x0A0066FF),
             1.0f to Color(0x100F172A)
         )
@@ -104,15 +140,33 @@ fun LiquidGlassContainer(
         modifier = modifier.shadow(
             elevation = elevation,
             shape = shape,
-            ambientColor = if (darkGlass) Color.Black.copy(alpha = 0.75f) else Color(0x280B192C),
-            spotColor = if (darkGlass) Color.Black.copy(alpha = 0.80f) else Color(0x330B192C)
+            ambientColor = if (darkGlass) Color.Black.copy(alpha = 0.72f) else Color(0x280B192C),
+            spotColor = if (darkGlass) Color.Black.copy(alpha = 0.78f) else Color(0x330B192C)
         ),
         shape = shape,
-        color = baseFill,
-        border = BorderStroke(width = 1.15.dp, brush = rimBrush)
+        color = if (stripBmp != null) Color.Transparent else baseFill,
+        border = BorderStroke(width = if (isCakepbet) 0.9.dp else 1.1.dp, brush = rimBrush)
     ) {
         Box(
-            modifier = Modifier.background(innerLensSheen),
+            modifier = Modifier
+                .clip(shape)
+                .then(
+                    if (stripBmp != null) {
+                        Modifier.drawBehind {
+                            drawImage(
+                                image = stripBmp,
+                                dstSize = androidx.compose.ui.unit.IntSize(
+                                    size.width.toInt().coerceAtLeast(1),
+                                    size.height.toInt().coerceAtLeast(1)
+                                )
+                            )
+                            drawRect(color = baseFill)
+                            drawRect(brush = innerLensSheen)
+                        }
+                    } else {
+                        Modifier.background(innerLensSheen)
+                    }
+                ),
             content = content
         )
     }

@@ -130,11 +130,17 @@ class VideoSnifferEngine(
         referer: String?,
         userAgent: String?
     ) {
-        // On YouTube, web-client googlevideo chunks always return HTTP 403 outside WebView;
-        // use our dedicated InnerTube extractor instead!
-        if (YouTubeVideoExtractor.isYouTubeDomain(pageUrl) || requestUrl.contains("googlevideo.com", ignoreCase = true)) {
+        if (YouTubeVideoExtractor.isYouTubeDomain(pageUrl)) {
             triggerYouTubeExtractionIfApplicable(tabId, pageUrl)
-            return
+            // Keep non-SABR/non-UMP googlevideo streams only as fallback if InnerTube hasn't found streams yet
+            val existingCount = tabVideos[tabId]?.size ?: 0
+            val lowerReq = requestUrl.lowercase()
+            if (existingCount > 0 || !lowerReq.contains("googlevideo.com/videoplayback")) {
+                return
+            }
+            if (lowerReq.contains("ump=1") || lowerReq.contains("sabr=1") || lowerReq.contains("mime=audio") || lowerReq.contains("mime%3daudio")) {
+                return
+            }
         }
 
         if (!VideoUrlAnalyzer.isCandidateVideoRequest(requestUrl, acceptHeader)) return
@@ -185,10 +191,11 @@ class VideoSnifferEngine(
     ) {
         if (YouTubeVideoExtractor.isYouTubeWatchUrl(pageUrl)) {
             triggerYouTubeExtractionIfApplicable(tabId, pageUrl)
-            return
         }
-        if (jsonPayload.isBlank()) {
-            markTabScanning(tabId, false)
+        if (jsonPayload.isBlank() || jsonPayload.trim() == "[]") {
+            if (!YouTubeVideoExtractor.isYouTubeWatchUrl(pageUrl)) {
+                markTabScanning(tabId, false)
+            }
             return
         }
         scope.launch {
@@ -210,9 +217,12 @@ class VideoSnifferEngine(
 
                     val mimeHint = obj.optString("mimeType").trim().takeIf { it.isNotBlank() }
                     val sourceStr = obj.optString("source").trim().lowercase()
+                    val pairedAudio = obj.optString("audioUrl").trim()
+                        .takeIf { it.startsWith("http://", true) || it.startsWith("https://", true) }
+                        .orEmpty()
 
                     // Strict validation: even DOM/meta URLs must pass candidate filter (blocks HTML embed players!)
-                    val isDirectVideoTag = sourceStr == "dom"
+                    val isDirectVideoTag = sourceStr == "dom" || sourceStr == "yt_live"
                     val passesFilter = VideoUrlAnalyzer.isCandidateVideoRequest(resolvedUrl, mimeHint = mimeHint)
                     if (!passesFilter && !isDirectVideoTag) continue
                     // Even for <video src=...>, reject known non-video embed/HTML URLs
@@ -247,7 +257,7 @@ class VideoSnifferEngine(
                     )
 
                     val sourceType = when (sourceStr) {
-                        "dom" -> VideoSourceType.DOM_VIDEO
+                        "dom", "yt_live" -> VideoSourceType.DOM_VIDEO
                         "meta" -> VideoSourceType.META_TAG
                         "link" -> VideoSourceType.DIRECT_LINK
                         else -> VideoSourceType.NETWORK_SNIFF
@@ -259,6 +269,7 @@ class VideoSnifferEngine(
                         tabId = tabId,
                         pageUrl = pageUrl,
                         url = resolvedUrl,
+                        audioUrl = pairedAudio,
                         title = effectiveTitle,
                         fileName = fileName,
                         mimeType = mimeHint ?: format.defaultMimeType,

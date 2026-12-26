@@ -201,7 +201,7 @@ fun DnsSettingsSheet(
                                 enabled = valid,
                                 modifier = Modifier.weight(1f),
                                 shape = RoundedCornerShape(12.dp),
-                                colors = ButtonDefaults.buttonColors(containerColor = theme.primaryAccent)
+                                colors = ButtonDefaults.buttonColors(containerColor = theme.primaryAccent, contentColor = theme.onPrimaryAccent)
                             ) {
                                 Text("Simpan Custom DNS")
                             }
@@ -254,7 +254,7 @@ fun DnsSettingsSheet(
                         },
                         enabled = !isTesting,
                         shape = RoundedCornerShape(12.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = theme.primaryAccent)
+                        colors = ButtonDefaults.buttonColors(containerColor = theme.primaryAccent, contentColor = theme.onPrimaryAccent)
                     ) {
                         if (isTesting) {
                             CircularProgressIndicator(

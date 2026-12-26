@@ -170,6 +170,11 @@ fun SafariAddressBar(
         }
     }
 
+    if (layout == SafariBarLayout.SLIM_TOP) {
+        // Minimalist Slim Top-Only layout: zero bottom bar so websites & YouTube navigation are 100% unobstructed!
+        return
+    }
+
     if (layout == SafariBarLayout.COMPACT) {
         CompactIos26FloatingBar(
             toolbarActions = effectiveActions,
@@ -233,33 +238,293 @@ fun SafariAddressBar(
             exit = fadeOut(),
             modifier = modifier
         ) {
-            Box(
+            if (theme.isCakepbet) {
+                FrostedWebBarBackdrop(
+                    isTop = false,
+                    isPrivate = tab.isPrivate,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .navigationBarsPadding()
+                            .padding(horizontal = 12.dp, vertical = 6.dp)
+                    ) {
+                        SafariCustomizableIconRow(
+                            actions = effectiveActions,
+                            tab = tab,
+                            activeGroup = activeGroup,
+                            tabCount = tabCount,
+                            tabBlockedCount = tabBlockedCount,
+                            shieldsEnabled = shieldsEnabled,
+                            eyeCareEnabled = eyeCareEnabled,
+                            forceDarkWeb = forceDarkWeb,
+                            activeDownloadCount = activeDownloadCount,
+                            activeDownloadProgress = activeDownloadProgress,
+                            detectedVideoCount = detectedVideoCount,
+                            mutedColor = pillMutedColor,
+                            swipeTabsEnabled = swipeTabsEnabled,
+                            onActionTap = dispatchAction,
+                            onNewTabQuick = onNewTabQuick,
+                            onSwipeTabDelta = onSwipeTabDelta
+                        )
+                    }
+                }
+            } else {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .navigationBarsPadding()
+                        .padding(horizontal = 14.dp, vertical = 10.dp)
+                ) {
+                    LiquidGlassContainer(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(50),
+                        isPrivate = tab.isPrivate,
+                        blurRegion = BarBlurRegion.BOTTOM
+                    ) {
+                        SafariCustomizableIconRow(
+                            actions = effectiveActions,
+                            tab = tab,
+                            activeGroup = activeGroup,
+                            tabCount = tabCount,
+                            tabBlockedCount = tabBlockedCount,
+                            shieldsEnabled = shieldsEnabled,
+                            eyeCareEnabled = eyeCareEnabled,
+                            forceDarkWeb = forceDarkWeb,
+                            activeDownloadCount = activeDownloadCount,
+                            activeDownloadProgress = activeDownloadProgress,
+                            detectedVideoCount = detectedVideoCount,
+                            mutedColor = pillMutedColor,
+                            swipeTabsEnabled = swipeTabsEnabled,
+                            onActionTap = dispatchAction,
+                            onNewTabQuick = onNewTabQuick,
+                            onSwipeTabDelta = onSwipeTabDelta
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Ultra-slim, uncluttered Minimalist Top-Only Bar (zero bottom chrome!):
+ * [ Slim Frosted Address Pill ]  [ Swipeable Tab Counter (N) ]  [ ⋮ ]
+ */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun SlimMinimalTopBar(
+    tab: BrowserTab,
+    activeGroup: TabGroup,
+    tabCount: Int,
+    tabBlockedCount: Int,
+    shieldsEnabled: Boolean,
+    activeDownloadCount: Int,
+    activeDownloadProgress: Float,
+    swipeTabsEnabled: Boolean,
+    onAddressTap: () -> Unit,
+    onPageMenuTap: () -> Unit,
+    onReloadOrStopTap: () -> Unit,
+    onTabsTap: () -> Unit,
+    onNewTabQuick: () -> Unit,
+    onMoreMenuTap: () -> Unit,
+    onSwipeTabDelta: (Int) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val theme = LocalBrowserTheme.current
+    val haptics = LocalHapticFeedback.current
+    val pillTextColor = if (tab.isPrivate) Color.White else theme.onSurface
+    val pillMutedColor = if (tab.isPrivate) Color(0xFFB8B4CC) else theme.onSurfaceMuted
+    val groupAccent = if (!activeGroup.isDefault && !activeGroup.isPrivate) Color(activeGroup.colorHex) else null
+
+    val displayDomain = if (tab.isStartPage) {
+        if (tab.isPrivate) "Private search" else "Search or enter URL"
+    } else {
+        UrlUtils.formatDisplayHost(tab.url)
+    }
+    val isHttps = tab.url.startsWith("https://", ignoreCase = true)
+
+    var tabSwipeDragX by remember { mutableFloatStateOf(0f) }
+    val animatedTabIconOffsetX by animateFloatAsState(
+        targetValue = tabSwipeDragX,
+        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+        label = "slim_tab_icon_swipe_x"
+    )
+
+    FrostedWebBarBackdrop(
+        isTop = true,
+        isPrivate = tab.isPrivate,
+        modifier = modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .statusBarsPadding()
+        ) {
+            Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .navigationBarsPadding()
-                    .padding(horizontal = 14.dp, vertical = 10.dp)
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(7.dp)
             ) {
+                // Slim Frosted Address Pill (38.dp tall!)
                 LiquidGlassContainer(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(38.dp),
                     shape = RoundedCornerShape(50),
-                    isPrivate = tab.isPrivate
+                    isPrivate = tab.isPrivate,
+                    elevation = 4.dp,
+                    blurRegion = BarBlurRegion.TOP
                 ) {
-                    SafariCustomizableIconRow(
-                        actions = effectiveActions,
-                        tab = tab,
-                        activeGroup = activeGroup,
+                    Box(modifier = Modifier.fillMaxWidth()) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(38.dp)
+                                .clickable { onAddressTap() }
+                                .padding(horizontal = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(26.dp)
+                                    .clip(CircleShape)
+                                    .clickable { onPageMenuTap() },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = when {
+                                        tab.isPrivate -> Icons.Rounded.VisibilityOff
+                                        tab.isStartPage -> Icons.Rounded.Search
+                                        isHttps -> Icons.Rounded.Lock
+                                        else -> Icons.Rounded.LockOpen
+                                    },
+                                    contentDescription = "Page Info",
+                                    tint = when {
+                                        tab.isStartPage -> pillMutedColor
+                                        isHttps && shieldsEnabled && tabBlockedCount > 0 -> theme.shieldGreen
+                                        isHttps -> pillMutedColor
+                                        else -> theme.dangerRed
+                                    },
+                                    modifier = Modifier.size(14.dp)
+                                )
+                            }
+
+                            Text(
+                                text = displayDomain,
+                                color = if (tab.isStartPage) pillMutedColor else pillTextColor,
+                                fontSize = 13.sp,
+                                fontWeight = if (tab.isStartPage) FontWeight.Normal else FontWeight.Medium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+
+                            if (!tab.isStartPage) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(26.dp)
+                                        .clip(CircleShape)
+                                        .clickable { onReloadOrStopTap() },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    if (tab.isLoading) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Close,
+                                            contentDescription = "Stop",
+                                            tint = pillMutedColor,
+                                            modifier = Modifier.size(15.dp)
+                                        )
+                                    } else {
+                                        SafariReloadArrowIcon(tint = pillMutedColor, size = 14.dp)
+                                    }
+                                }
+                            }
+                        }
+
+                        if (tab.isLoading && tab.progress in 1..99) {
+                            LinearProgressIndicator(
+                                progress = { tab.progress / 100f },
+                                modifier = Modifier
+                                    .align(Alignment.BottomCenter)
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp)
+                                    .height(1.8.dp)
+                                    .clip(CircleShape),
+                                color = theme.primaryAccent,
+                                trackColor = Color.Transparent
+                            )
+                        }
+                    }
+                }
+
+                // Swipeable Tab Counter Icon (Swipe Left/Right on this icon to switch tabs!)
+                Box(
+                    modifier = Modifier
+                        .size(36.dp)
+                        .offset { IntOffset(animatedTabIconOffsetX.roundToInt(), 0) }
+                        .clip(RoundedCornerShape(12.dp))
+                        .pointerInput(tab.id, swipeTabsEnabled) {
+                            if (!swipeTabsEnabled) return@pointerInput
+                            detectDragGestures(
+                                onDragEnd = {
+                                    if (tabSwipeDragX < -28f) {
+                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        onSwipeTabDelta(1)
+                                    } else if (tabSwipeDragX > 28f) {
+                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        onSwipeTabDelta(-1)
+                                    }
+                                    tabSwipeDragX = 0f
+                                },
+                                onDragCancel = { tabSwipeDragX = 0f },
+                                onDrag = { change, dragAmount ->
+                                    if (abs(dragAmount.x) > abs(dragAmount.y) * 0.8f) {
+                                        change.consume()
+                                        tabSwipeDragX = (tabSwipeDragX + dragAmount.x).coerceIn(-48f, 48f)
+                                    }
+                                }
+                            )
+                        }
+                        .combinedClickable(
+                            onClick = onTabsTap,
+                            onLongClick = {
+                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                onNewTabQuick()
+                            }
+                        ),
+                    contentAlignment = Alignment.Center
+                ) {
+                    ModernTabCounterGlyph(
                         tabCount = tabCount,
-                        tabBlockedCount = tabBlockedCount,
-                        shieldsEnabled = shieldsEnabled,
-                        eyeCareEnabled = eyeCareEnabled,
-                        forceDarkWeb = forceDarkWeb,
-                        activeDownloadCount = activeDownloadCount,
-                        activeDownloadProgress = activeDownloadProgress,
-                        detectedVideoCount = detectedVideoCount,
-                        mutedColor = pillMutedColor,
-                        onActionTap = dispatchAction,
-                        onNewTabQuick = onNewTabQuick
+                        color = pillTextColor,
+                        groupAccentColor = groupAccent,
+                        size = 22.dp
                     )
+                }
+
+                // Minimal Menu Button (opens frosted glass popover matching reference photo)
+                Box(
+                    modifier = Modifier
+                        .size(36.dp)
+                        .clip(CircleShape)
+                        .clickable { onMoreMenuTap() },
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (activeDownloadCount > 0) {
+                        CircularProgressIndicator(
+                            progress = { activeDownloadProgress.coerceIn(0.08f, 1f) },
+                            modifier = Modifier.size(28.dp),
+                            color = theme.primaryAccent,
+                            trackColor = theme.glassBorder,
+                            strokeWidth = 2.dp
+                        )
+                    }
+                    SafariEllipsisDotsIcon(tint = pillTextColor, size = 20.dp)
                 }
             }
         }
@@ -286,31 +551,38 @@ fun SafariTopAddressPill(
     val pillTextColor = if (tab.isPrivate) Color.White else theme.onSurface
     val pillMutedColor = if (tab.isPrivate) Color(0xFFB8B4CC) else theme.onSurfaceMuted
 
-    Box(
-        modifier = modifier
-            .fillMaxWidth()
-            .statusBarsPadding()
-            .padding(horizontal = 14.dp, vertical = 8.dp)
+    FrostedWebBarBackdrop(
+        isTop = true,
+        isPrivate = tab.isPrivate,
+        modifier = modifier.fillMaxWidth()
     ) {
-        InteractiveSafariAddressPill(
-            tab = tab,
-            activeGroup = activeGroup,
-            tabBlockedCount = tabBlockedCount,
-            detectedVideoCount = detectedVideoCount,
-            shieldsEnabled = shieldsEnabled,
-            isCollapsed = false,
-            swipeTabsEnabled = swipeTabsEnabled,
-            textColor = pillTextColor,
-            mutedColor = pillMutedColor,
-            onExpandBar = {},
-            onAddressTap = onAddressTap,
-            onPageMenuTap = onPageMenuTap,
-            onVideoGrabberTap = onVideoGrabberTap,
-            onReloadOrStopTap = onReloadOrStopTap,
-            onSwipeUpTabs = onTabsTap,
-            onSwipeTabDelta = onSwipeTabDelta,
-            modifier = Modifier.fillMaxWidth()
-        )
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .statusBarsPadding()
+                .padding(horizontal = 14.dp, vertical = 8.dp)
+        ) {
+            InteractiveSafariAddressPill(
+                tab = tab,
+                activeGroup = activeGroup,
+                tabBlockedCount = tabBlockedCount,
+                detectedVideoCount = detectedVideoCount,
+                shieldsEnabled = shieldsEnabled,
+                isCollapsed = false,
+                swipeTabsEnabled = swipeTabsEnabled,
+                textColor = pillTextColor,
+                mutedColor = pillMutedColor,
+                onExpandBar = {},
+                onAddressTap = onAddressTap,
+                onPageMenuTap = onPageMenuTap,
+                onVideoGrabberTap = onVideoGrabberTap,
+                onReloadOrStopTap = onReloadOrStopTap,
+                onSwipeUpTabs = onTabsTap,
+                onSwipeTabDelta = onSwipeTabDelta,
+                blurRegion = BarBlurRegion.TOP,
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
     }
 }
 
@@ -409,6 +681,7 @@ private fun CompactIos26FloatingBar(
                     activeDownloadCount = activeDownloadCount,
                     activeDownloadProgress = activeDownloadProgress,
                     detectedVideoCount = detectedVideoCount,
+                    swipeTabsEnabled = swipeTabsEnabled,
                     pillTextColor = pillTextColor,
                     pillMutedColor = pillMutedColor,
                     onClick = { onActionTap(leftAction) },
@@ -417,7 +690,8 @@ private fun CompactIos26FloatingBar(
                             haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                             onNewTabQuick()
                         }
-                    } else null
+                    } else null,
+                    onSwipeTabDelta = onSwipeTabDelta
                 )
             }
 
@@ -462,6 +736,7 @@ private fun CompactIos26FloatingBar(
                         activeDownloadCount = activeDownloadCount,
                         activeDownloadProgress = activeDownloadProgress,
                         detectedVideoCount = detectedVideoCount,
+                        swipeTabsEnabled = swipeTabsEnabled,
                         pillTextColor = pillTextColor,
                         pillMutedColor = pillMutedColor,
                         onClick = { onActionTap(action) },
@@ -470,7 +745,8 @@ private fun CompactIos26FloatingBar(
                                 haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                                 onNewTabQuick()
                             }
-                        } else null
+                        } else null,
+                        onSwipeTabDelta = onSwipeTabDelta
                     )
                 }
             }
@@ -492,14 +768,24 @@ private fun CompactToolbarOrb(
     activeDownloadCount: Int,
     activeDownloadProgress: Float,
     detectedVideoCount: Int = 0,
+    swipeTabsEnabled: Boolean = true,
     pillTextColor: Color,
     pillMutedColor: Color,
     onClick: () -> Unit,
-    onLongClick: (() -> Unit)? = null
+    onLongClick: (() -> Unit)? = null,
+    onSwipeTabDelta: (Int) -> Unit = {}
 ) {
     val theme = LocalBrowserTheme.current
+    val haptics = LocalHapticFeedback.current
     val enabled = isToolbarActionEnabled(action, tab)
     val groupAccent = if (!activeGroup.isDefault && !activeGroup.isPrivate) Color(activeGroup.colorHex) else null
+
+    var tabSwipeDragX by remember { mutableFloatStateOf(0f) }
+    val animatedOrbOffsetX by animateFloatAsState(
+        targetValue = tabSwipeDragX,
+        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+        label = "orb_tab_swipe_x"
+    )
 
     val iconTint = resolveToolbarActionTint(
         action = action,
@@ -512,13 +798,40 @@ private fun CompactToolbarOrb(
         mutedTint = pillMutedColor
     )
 
+    val swipeModifier = if (action == ToolbarAction.TABS && swipeTabsEnabled) {
+        Modifier
+            .offset { IntOffset(animatedOrbOffsetX.roundToInt(), 0) }
+            .pointerInput(tab.id, swipeTabsEnabled) {
+                detectDragGestures(
+                    onDragEnd = {
+                        if (tabSwipeDragX < -26f) {
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onSwipeTabDelta(1)
+                        } else if (tabSwipeDragX > 26f) {
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onSwipeTabDelta(-1)
+                        }
+                        tabSwipeDragX = 0f
+                    },
+                    onDragCancel = { tabSwipeDragX = 0f },
+                    onDrag = { change, dragAmount ->
+                        if (abs(dragAmount.x) > abs(dragAmount.y) * 0.8f) {
+                            change.consume()
+                            tabSwipeDragX = (tabSwipeDragX + dragAmount.x).coerceIn(-46f, 46f)
+                        }
+                    }
+                )
+            }
+    } else Modifier
+
     LiquidGlassCircleButton(
         onClick = onClick,
         onLongClick = onLongClick,
         enabled = enabled,
         size = orbSize,
         isPrivate = tab.isPrivate,
-        accentFill = if (action == ToolbarAction.PRIVATE_SWITCH && tab.isPrivate) Color(0xFF6D28D9) else null
+        accentFill = if (action == ToolbarAction.PRIVATE_SWITCH && tab.isPrivate) Color(0xFF6D28D9) else null,
+        modifier = swipeModifier
     ) {
         when (action) {
             ToolbarAction.TABS -> {
@@ -634,30 +947,12 @@ private fun BottomClassicSafariBar(
     modifier: Modifier = Modifier
 ) {
     val theme = LocalBrowserTheme.current
-    Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .background(
-                if (isCollapsed) Color.Transparent
-                else if (tab.isPrivate) theme.privatePill.copy(alpha = 0.94f)
-                else theme.glassPill.copy(alpha = 0.94f)
-            )
-            .navigationBarsPadding(),
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        if (!isCollapsed) {
-            HorizontalDivider(
-                color = theme.glassBorder.copy(alpha = if (theme.isDark) 0.45f else 0.55f),
-                thickness = 0.5.dp
-            )
-        }
+    if (isCollapsed) {
         Column(
-            modifier = Modifier
+            modifier = modifier
                 .fillMaxWidth()
-                .padding(
-                    horizontal = if (isCollapsed) 68.dp else 14.dp,
-                    vertical = if (isCollapsed) 6.dp else 8.dp
-                ),
+                .navigationBarsPadding()
+                .padding(horizontal = 68.dp, vertical = 6.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             InteractiveSafariAddressPill(
@@ -666,7 +961,42 @@ private fun BottomClassicSafariBar(
                 tabBlockedCount = tabBlockedCount,
                 detectedVideoCount = detectedVideoCount,
                 shieldsEnabled = shieldsEnabled,
-                isCollapsed = isCollapsed,
+                isCollapsed = true,
+                swipeTabsEnabled = swipeTabsEnabled,
+                textColor = pillTextColor,
+                mutedColor = pillMutedColor,
+                onExpandBar = onExpandBar,
+                onAddressTap = onAddressTap,
+                onPageMenuTap = onPageMenuTap,
+                onVideoGrabberTap = onVideoGrabberTap,
+                onReloadOrStopTap = onReloadOrStopTap,
+                onSwipeUpTabs = onTabsTap,
+                onSwipeTabDelta = onSwipeTabDelta,
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
+        return
+    }
+
+    FrostedWebBarBackdrop(
+        isTop = false,
+        isPrivate = tab.isPrivate,
+        modifier = modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 14.dp, vertical = 8.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            InteractiveSafariAddressPill(
+                tab = tab,
+                activeGroup = activeGroup,
+                tabBlockedCount = tabBlockedCount,
+                detectedVideoCount = detectedVideoCount,
+                shieldsEnabled = shieldsEnabled,
+                isCollapsed = false,
                 swipeTabsEnabled = swipeTabsEnabled,
                 textColor = pillTextColor,
                 mutedColor = pillMutedColor,
@@ -680,25 +1010,25 @@ private fun BottomClassicSafariBar(
                 modifier = Modifier.fillMaxWidth()
             )
 
-            AnimatedVisibility(visible = !isCollapsed) {
-                SafariCustomizableIconRow(
-                    actions = toolbarActions,
-                    tab = tab,
-                    activeGroup = activeGroup,
-                    tabCount = tabCount,
-                    tabBlockedCount = tabBlockedCount,
-                    shieldsEnabled = shieldsEnabled,
-                    eyeCareEnabled = eyeCareEnabled,
-                    forceDarkWeb = forceDarkWeb,
-                    activeDownloadCount = activeDownloadCount,
-                    activeDownloadProgress = activeDownloadProgress,
-                    detectedVideoCount = detectedVideoCount,
-                    mutedColor = pillMutedColor,
-                    onActionTap = onActionTap,
-                    onNewTabQuick = onNewTabQuick,
-                    modifier = Modifier.padding(top = 5.dp)
-                )
-            }
+            SafariCustomizableIconRow(
+                actions = toolbarActions,
+                tab = tab,
+                activeGroup = activeGroup,
+                tabCount = tabCount,
+                tabBlockedCount = tabBlockedCount,
+                shieldsEnabled = shieldsEnabled,
+                eyeCareEnabled = eyeCareEnabled,
+                forceDarkWeb = forceDarkWeb,
+                activeDownloadCount = activeDownloadCount,
+                activeDownloadProgress = activeDownloadProgress,
+                detectedVideoCount = detectedVideoCount,
+                mutedColor = pillMutedColor,
+                swipeTabsEnabled = swipeTabsEnabled,
+                onActionTap = onActionTap,
+                onNewTabQuick = onNewTabQuick,
+                onSwipeTabDelta = onSwipeTabDelta,
+                modifier = Modifier.padding(top = 5.dp)
+            )
         }
     }
 }
@@ -718,13 +1048,22 @@ private fun SafariCustomizableIconRow(
     activeDownloadProgress: Float,
     detectedVideoCount: Int = 0,
     mutedColor: Color,
+    swipeTabsEnabled: Boolean = true,
     onActionTap: (ToolbarAction) -> Unit,
     onNewTabQuick: () -> Unit,
+    onSwipeTabDelta: (Int) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val theme = LocalBrowserTheme.current
     val haptics = LocalHapticFeedback.current
     val groupAccent = if (!activeGroup.isDefault && !activeGroup.isPrivate) Color(activeGroup.colorHex) else null
+
+    var tabSwipeDragX by remember { mutableFloatStateOf(0f) }
+    val animatedTabIconOffsetX by animateFloatAsState(
+        targetValue = tabSwipeDragX,
+        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+        label = "row_tab_swipe_x"
+    )
 
     Row(
         modifier = modifier
@@ -750,7 +1089,30 @@ private fun SafariCustomizableIconRow(
                 Box(
                     modifier = Modifier
                         .size(44.dp)
+                        .offset { IntOffset(animatedTabIconOffsetX.roundToInt(), 0) }
                         .clip(RoundedCornerShape(12.dp))
+                        .pointerInput(tab.id, swipeTabsEnabled) {
+                            if (!swipeTabsEnabled) return@pointerInput
+                            detectDragGestures(
+                                onDragEnd = {
+                                    if (tabSwipeDragX < -26f) {
+                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        onSwipeTabDelta(1)
+                                    } else if (tabSwipeDragX > 26f) {
+                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        onSwipeTabDelta(-1)
+                                    }
+                                    tabSwipeDragX = 0f
+                                },
+                                onDragCancel = { tabSwipeDragX = 0f },
+                                onDrag = { change, dragAmount ->
+                                    if (abs(dragAmount.x) > abs(dragAmount.y) * 0.8f) {
+                                        change.consume()
+                                        tabSwipeDragX = (tabSwipeDragX + dragAmount.x).coerceIn(-48f, 48f)
+                                    }
+                                }
+                            )
+                        }
                         .combinedClickable(
                             onClick = { onActionTap(action) },
                             onLongClick = {
@@ -856,6 +1218,7 @@ private fun InteractiveSafariAddressPill(
     onReloadOrStopTap: () -> Unit,
     onSwipeUpTabs: () -> Unit,
     onSwipeTabDelta: (Int) -> Unit,
+    blurRegion: BarBlurRegion = BarBlurRegion.BOTTOM,
     modifier: Modifier = Modifier
 ) {
     val theme = LocalBrowserTheme.current
@@ -927,7 +1290,8 @@ private fun InteractiveSafariAddressPill(
             ),
         shape = RoundedCornerShape(50),
         isPrivate = tab.isPrivate,
-        elevation = if (isCollapsed) 10.dp else 16.dp
+        elevation = if (isCollapsed) 10.dp else 16.dp,
+        blurRegion = blurRegion
     ) {
         Box(modifier = Modifier.fillMaxWidth()) {
             Row(
@@ -1077,6 +1441,9 @@ fun SafariEllipsisMenu(
     isBookmarked: Boolean,
     eyeCareEnabled: Boolean,
     themeName: String,
+    anchorTop: Boolean = false,
+    backdropBitmap: androidx.compose.ui.graphics.ImageBitmap? = null,
+    rootSize: androidx.compose.ui.unit.IntSize = androidx.compose.ui.unit.IntSize.Zero,
     onForward: () -> Unit,
     onShare: () -> Unit,
     onBookmark: () -> Unit,
@@ -1089,6 +1456,8 @@ fun SafariEllipsisMenu(
     onLibrary: () -> Unit,
     onDownloads: () -> Unit,
     onVideoGrabber: () -> Unit = {},
+    onTranslatePage: () -> Unit = {},
+    onEnterPip: () -> Unit = {},
     onToggleReader: () -> Unit,
     onToggleDesktop: () -> Unit,
     onFindInPage: () -> Unit,
@@ -1096,144 +1465,214 @@ fun SafariEllipsisMenu(
     onDismiss: () -> Unit
 ) {
     val theme = LocalBrowserTheme.current
-    val textColor = theme.onSurface
-    val mutedColor = theme.onSurfaceMuted
+    val darkGlass = theme.isDark || tab.isPrivate
+    val textColor = if (darkGlass) Color.White else theme.onSurface
+    val mutedColor = if (darkGlass) Color(0xFFB5B2AE) else theme.onSurfaceMuted
+    val dividerColor = if (darkGlass) Color.White.copy(alpha = 0.11f) else theme.glassBorder.copy(alpha = 0.45f)
 
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .navigationBarsPadding()
-            .padding(end = 14.dp, bottom = 68.dp),
-        contentAlignment = Alignment.BottomEnd
+            .then(
+                if (anchorTop) {
+                    Modifier
+                        .statusBarsPadding()
+                        .padding(top = 56.dp, end = 12.dp)
+                } else {
+                    Modifier
+                        .navigationBarsPadding()
+                        .padding(end = 14.dp, bottom = 72.dp)
+                }
+            ),
+        contentAlignment = if (anchorTop) Alignment.TopEnd else Alignment.BottomEnd
     ) {
-        LiquidGlassContainer(
+        FrostedBlurCard(
+            backdropBitmap = backdropBitmap,
+            rootSize = rootSize,
             modifier = Modifier
-                .width(268.dp)
-                .heightIn(max = 520.dp),
-            shape = RoundedCornerShape(24.dp),
+                .width(274.dp)
+                .heightIn(max = 540.dp),
+            shape = RoundedCornerShape(26.dp),
             isPrivate = tab.isPrivate,
-            tintOverride = if (theme.isDark) theme.surfaceElevated.copy(alpha = 0.94f) else Color(0xF2FFFFFF),
-            elevation = 22.dp
+            elevation = 24.dp
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .verticalScroll(rememberScrollState())
+                    .padding(vertical = 8.dp)
             ) {
+                // Top Frosted Pill Action Capsules (matches attached reference UI)
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 10.dp, vertical = 10.dp),
-                    horizontalArrangement = Arrangement.SpaceEvenly
+                        .padding(horizontal = 10.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    PopoverQuickCircle(
+                    PopoverFrostedCapsule(
                         icon = Icons.Rounded.ArrowForwardIos,
                         label = "Forward",
                         enabled = tab.canGoForward,
                         tint = if (tab.canGoForward) textColor else mutedColor.copy(alpha = 0.35f),
+                        darkGlass = darkGlass,
+                        modifier = Modifier.weight(1f),
                         onClick = { onForward(); onDismiss() }
                     )
-                    PopoverQuickCircle(
+                    PopoverFrostedCapsule(
                         icon = Icons.Rounded.IosShare,
                         label = "Share",
                         tint = textColor,
+                        darkGlass = darkGlass,
+                        modifier = Modifier.weight(1f),
                         onClick = { onShare(); onDismiss() }
                     )
-                    PopoverQuickCircle(
+                    PopoverFrostedCapsule(
                         icon = if (isBookmarked) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder,
                         label = "Save",
                         tint = if (isBookmarked) theme.primaryAccent else textColor,
+                        darkGlass = darkGlass,
+                        modifier = Modifier.weight(1f),
                         onClick = { onBookmark(); onDismiss() }
                     )
-                    PopoverQuickCircle(
+                    PopoverFrostedCapsule(
                         icon = Icons.Rounded.VerifiedUser,
                         label = if (tabBlockedCount > 0) "$tabBlockedCount" else "Shields",
                         tint = theme.shieldGreen,
+                        darkGlass = darkGlass,
+                        modifier = Modifier.weight(1f),
                         onClick = { onDismiss(); onShields() }
                     )
                 }
 
-                HorizontalDivider(color = theme.glassBorder.copy(alpha = 0.55f), thickness = 0.5.dp)
+                Spacer(modifier = Modifier.height(4.dp))
+                HorizontalDivider(
+                    color = dividerColor,
+                    thickness = 0.6.dp,
+                    modifier = Modifier.padding(horizontal = 14.dp)
+                )
 
+                PopoverMenuRow(
+                    icon = Icons.Rounded.Add,
+                    title = "New Tab",
+                    textColor = textColor,
+                    mutedColor = mutedColor,
+                    onClick = { onNewTab(); onDismiss() }
+                )
                 PopoverMenuRow(
                     icon = Icons.Rounded.Layers,
                     title = "All Tabs",
                     trailing = "$tabCount",
                     accentTrailing = true,
+                    textColor = textColor,
+                    mutedColor = mutedColor,
                     onClick = { onDismiss(); onAllTabs() }
                 )
                 PopoverMenuRow(
-                    icon = Icons.Rounded.GridView,
-                    title = "Tab Groups",
-                    trailing = activeGroup.name,
-                    onClick = { onDismiss(); onTabGroups() }
-                )
-                PopoverMenuRow(
-                    icon = Icons.Rounded.Add,
-                    title = "New Tab",
-                    onClick = { onNewTab(); onDismiss() }
-                )
-                PopoverMenuRow(
                     icon = if (tab.isPrivate) Icons.Rounded.Public else Icons.Rounded.VisibilityOff,
-                    title = if (tab.isPrivate) "Switch to Normal Tabs" else "Switch to Private Mode",
+                    title = if (tab.isPrivate) "Normal Tabs" else "Private Mode",
                     trailing = if (tab.isPrivate) "Normal" else "Private",
                     accentTrailing = true,
+                    textColor = textColor,
+                    mutedColor = mutedColor,
                     onClick = { onTogglePrivateMode(); onDismiss() }
                 )
 
-                HorizontalDivider(color = theme.glassBorder.copy(alpha = 0.55f), thickness = 0.5.dp)
-
-                PopoverMenuRow(
-                    icon = Icons.Rounded.Palette,
-                    title = "Appearance",
-                    trailing = themeName,
-                    accentTrailing = eyeCareEnabled,
-                    onClick = { onDismiss(); onAppearance() }
-                )
-                PopoverMenuRow(
-                    icon = Icons.Rounded.Bookmarks,
-                    title = "Bookmarks & History",
-                    onClick = { onDismiss(); onLibrary() }
-                )
-                PopoverMenuRow(
-                    icon = Icons.Rounded.DownloadForOffline,
-                    title = "Downloads",
-                    trailing = if (activeDownloadCount > 0) "$activeDownloadCount active" else null,
-                    accentTrailing = activeDownloadCount > 0,
-                    onClick = { onDismiss(); onDownloads() }
+                HorizontalDivider(
+                    color = dividerColor,
+                    thickness = 0.6.dp,
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 2.dp)
                 )
 
                 if (!tab.isStartPage) {
-                    HorizontalDivider(color = theme.glassBorder.copy(alpha = 0.55f), thickness = 0.5.dp)
                     PopoverMenuRow(
                         icon = Icons.Rounded.OndemandVideo,
                         title = "Video Grabber",
                         trailing = if (detectedVideoCount > 0) "$detectedVideoCount video" else "Scan",
                         accentTrailing = detectedVideoCount > 0,
+                        textColor = textColor,
+                        mutedColor = mutedColor,
                         onClick = { onDismiss(); onVideoGrabber() }
                     )
                     PopoverMenuRow(
+                        icon = Icons.Rounded.Public,
+                        title = "Translate Page (ID)",
+                        textColor = textColor,
+                        mutedColor = mutedColor,
+                        onClick = { onTranslatePage(); onDismiss() }
+                    )
+                    PopoverMenuRow(
                         icon = Icons.Rounded.MenuBook,
-                        title = if (tab.isReaderMode) "Exit Reader" else "Show Reader",
+                        title = if (tab.isReaderMode) "Exit Reader" else "Reader View",
+                        textColor = textColor,
+                        mutedColor = mutedColor,
                         onClick = { onToggleReader(); onDismiss() }
                     )
                     PopoverMenuRow(
                         icon = if (tab.isDesktopMode) Icons.Rounded.PhoneAndroid else Icons.Rounded.DesktopWindows,
-                        title = if (tab.isDesktopMode) "Mobile Website" else "Desktop Website",
+                        title = if (tab.isDesktopMode) "Mobile Site" else "Desktop Site",
+                        textColor = textColor,
+                        mutedColor = mutedColor,
                         onClick = { onToggleDesktop(); onDismiss() }
                     )
                     PopoverMenuRow(
                         icon = Icons.Rounded.FindInPage,
                         title = "Find on Page",
+                        textColor = textColor,
+                        mutedColor = mutedColor,
                         onClick = { onFindInPage(); onDismiss() }
+                    )
+                    PopoverMenuRow(
+                        icon = Icons.Rounded.GridView,
+                        title = "Picture-in-Picture",
+                        textColor = textColor,
+                        mutedColor = mutedColor,
+                        onClick = { onEnterPip(); onDismiss() }
+                    )
+
+                    HorizontalDivider(
+                        color = dividerColor,
+                        thickness = 0.6.dp,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 2.dp)
                     )
                 }
 
-                HorizontalDivider(color = theme.glassBorder.copy(alpha = 0.55f), thickness = 0.5.dp)
+                PopoverMenuRow(
+                    icon = Icons.Rounded.DownloadForOffline,
+                    title = "Downloads",
+                    trailing = if (activeDownloadCount > 0) "$activeDownloadCount active" else null,
+                    accentTrailing = activeDownloadCount > 0,
+                    textColor = textColor,
+                    mutedColor = mutedColor,
+                    onClick = { onDismiss(); onDownloads() }
+                )
+                PopoverMenuRow(
+                    icon = Icons.Rounded.Bookmarks,
+                    title = "Bookmarks & History",
+                    textColor = textColor,
+                    mutedColor = mutedColor,
+                    onClick = { onDismiss(); onLibrary() }
+                )
+                PopoverMenuRow(
+                    icon = Icons.Rounded.Palette,
+                    title = "Appearance",
+                    trailing = themeName,
+                    accentTrailing = eyeCareEnabled,
+                    textColor = textColor,
+                    mutedColor = mutedColor,
+                    onClick = { onDismiss(); onAppearance() }
+                )
+
+                HorizontalDivider(
+                    color = dividerColor,
+                    thickness = 0.6.dp,
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 2.dp)
+                )
 
                 PopoverMenuRow(
                     icon = Icons.Rounded.Settings,
                     title = "Settings",
+                    textColor = textColor,
+                    mutedColor = mutedColor,
                     onClick = { onDismiss(); onSettings() }
                 )
             }
@@ -1242,34 +1681,41 @@ fun SafariEllipsisMenu(
 }
 
 @Composable
-private fun PopoverQuickCircle(
+private fun PopoverFrostedCapsule(
     icon: ImageVector,
     label: String,
     tint: Color,
+    darkGlass: Boolean,
     enabled: Boolean = true,
+    modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
-    val theme = LocalBrowserTheme.current
-    Column(
-        modifier = Modifier
-            .clip(RoundedCornerShape(12.dp))
-            .clickable(enabled = enabled, onClick = onClick)
-            .padding(horizontal = 8.dp, vertical = 4.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(3.dp)
+    Surface(
+        modifier = modifier
+            .clip(RoundedCornerShape(16.dp))
+            .clickable(enabled = enabled, onClick = onClick),
+        shape = RoundedCornerShape(16.dp),
+        color = if (darkGlass) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.06f)
     ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = label,
-            tint = tint,
-            modifier = Modifier.size(19.dp)
-        )
-        Text(
-            text = label,
-            color = theme.onSurfaceMuted,
-            fontSize = 10.sp,
-            fontWeight = FontWeight.Medium
-        )
+        Column(
+            modifier = Modifier.padding(vertical = 9.dp, horizontal = 4.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(3.dp)
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = label,
+                tint = tint,
+                modifier = Modifier.size(18.dp)
+            )
+            Text(
+                text = label,
+                color = if (darkGlass) Color(0xFFD5D2CE) else Color(0xFF475569),
+                fontSize = 9.5.sp,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1
+            )
+        }
     }
 }
 
@@ -1279,6 +1725,8 @@ private fun PopoverMenuRow(
     title: String,
     trailing: String? = null,
     accentTrailing: Boolean = false,
+    textColor: Color = LocalBrowserTheme.current.onSurface,
+    mutedColor: Color = LocalBrowserTheme.current.onSurfaceMuted,
     onClick: () -> Unit
 ) {
     val theme = LocalBrowserTheme.current
@@ -1286,20 +1734,20 @@ private fun PopoverMenuRow(
         modifier = Modifier
             .fillMaxWidth()
             .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 11.dp),
+            .padding(horizontal = 18.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp)
+        horizontalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         Icon(
             imageVector = icon,
             contentDescription = null,
-            tint = theme.onSurface,
-            modifier = Modifier.size(18.dp)
+            tint = textColor.copy(alpha = 0.92f),
+            modifier = Modifier.size(19.dp)
         )
         Text(
             text = title,
-            color = theme.onSurface,
-            fontSize = 14.sp,
+            color = textColor,
+            fontSize = 14.5.sp,
             fontWeight = FontWeight.Normal,
             modifier = Modifier.weight(1f),
             maxLines = 1,
@@ -1308,11 +1756,11 @@ private fun PopoverMenuRow(
         if (!trailing.isNullOrBlank()) {
             Surface(
                 shape = RoundedCornerShape(10.dp),
-                color = if (accentTrailing) theme.primaryAccent.copy(alpha = 0.16f) else Color.Transparent
+                color = if (accentTrailing) theme.primaryAccent.copy(alpha = 0.18f) else Color.Transparent
             ) {
                 Text(
                     text = trailing,
-                    color = if (accentTrailing) theme.primaryAccent else theme.onSurfaceMuted,
+                    color = if (accentTrailing) theme.primaryAccent else mutedColor,
                     fontSize = 12.sp,
                     fontWeight = if (accentTrailing) FontWeight.SemiBold else FontWeight.Normal,
                     modifier = Modifier.padding(horizontal = if (accentTrailing) 7.dp else 0.dp, vertical = 2.dp),

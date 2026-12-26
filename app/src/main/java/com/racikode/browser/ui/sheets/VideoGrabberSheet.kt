@@ -144,6 +144,9 @@ fun VideoGrabberSheet(
     videos: List<DetectedVideo>,
     downloads: List<DownloadItem>,
     isScanning: Boolean,
+    extractorVersion: String = "",
+    isUpdatingExtractorRules: Boolean = false,
+    onUpdateExtractorRules: () -> Unit = {},
     onScanAgain: () -> Unit,
     onDownloadVideo: (DetectedVideo) -> Unit,
     onCustomizeDownload: (DetectedVideo) -> Unit,
@@ -167,7 +170,7 @@ fun VideoGrabberSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = theme.surface,
+        containerColor = theme.surface.copy(alpha = 0.92f),
         contentColor = theme.onSurface
     ) {
         Column(
@@ -185,12 +188,35 @@ fun VideoGrabberSheet(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "Video Grabber",
-                        color = theme.onSurface,
-                        fontSize = 21.sp,
-                        fontWeight = FontWeight.ExtraBold
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = "Video Grabber",
+                            color = theme.onSurface,
+                            fontSize = 21.sp,
+                            fontWeight = FontWeight.ExtraBold
+                        )
+                        if (extractorVersion.isNotBlank()) {
+                            Surface(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable(enabled = !isUpdatingExtractorRules) { onUpdateExtractorRules() },
+                                shape = RoundedCornerShape(8.dp),
+                                color = theme.surfaceElevated,
+                                border = BorderStroke(0.6.dp, theme.glassBorder)
+                            ) {
+                                Text(
+                                    text = if (isUpdatingExtractorRules) "Updating..." else "Rules $extractorVersion ↻",
+                                    color = theme.primaryAccent,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
+                    }
                     Spacer(modifier = Modifier.height(2.dp))
                     Text(
                         text = when {
@@ -245,7 +271,7 @@ fun VideoGrabberSheet(
                             },
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = theme.primaryAccent,
-                                contentColor = Color.White
+                                contentColor = theme.onPrimaryAccent
                             ),
                             shape = RoundedCornerShape(14.dp)
                         ) {
@@ -352,7 +378,7 @@ fun VideoGrabberSheet(
                             onClick = onScanAgain,
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = theme.primaryAccent,
-                                contentColor = Color.White
+                                contentColor = theme.onPrimaryAccent
                             ),
                             shape = RoundedCornerShape(14.dp)
                         ) {
@@ -478,7 +504,7 @@ private fun DetectedVideoCard(
                         ) {
                             Text(
                                 text = "TERBAIK",
-                                color = Color.White,
+                                color = theme.onPrimaryAccent,
                                 fontSize = 10.sp,
                                 fontWeight = FontWeight.ExtraBold,
                                 letterSpacing = 0.4.sp,
@@ -658,7 +684,7 @@ private fun DetectedVideoCard(
                                 modifier = Modifier.weight(1f).height(42.dp),
                                 colors = ButtonDefaults.buttonColors(
                                     containerColor = theme.shieldGreen,
-                                    contentColor = Color.White
+                                    contentColor = theme.onShieldGreen
                                 ),
                                 shape = RoundedCornerShape(12.dp)
                             ) {
@@ -695,7 +721,7 @@ private fun DetectedVideoCard(
                                 modifier = Modifier.weight(1f).height(42.dp),
                                 colors = ButtonDefaults.buttonColors(
                                     disabledContainerColor = theme.primaryAccent.copy(alpha = 0.72f),
-                                    disabledContentColor = Color.White
+                                    disabledContentColor = theme.onPrimaryAccent
                                 ),
                                 shape = RoundedCornerShape(12.dp)
                             ) {
@@ -723,7 +749,7 @@ private fun DetectedVideoCard(
                                 modifier = Modifier.weight(1f).height(42.dp),
                                 colors = ButtonDefaults.buttonColors(
                                     containerColor = theme.primaryAccent,
-                                    contentColor = Color.White
+                                    contentColor = theme.onPrimaryAccent
                                 ),
                                 shape = RoundedCornerShape(12.dp)
                             ) {

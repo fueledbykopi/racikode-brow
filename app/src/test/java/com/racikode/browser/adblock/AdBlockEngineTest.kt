@@ -154,4 +154,78 @@ class AdBlockEngineTest {
         )
         assertFalse(netflixMedia.shouldBlock)
     }
+
+    @Test
+    fun ignoresUnsupportedModifiersAndNeverBreaksYoutubeOrWebsiteImages() {
+        val strictEngine = AdBlockEngine()
+        strictEngine.loadFromLines(
+            listOf(
+                "||youtube.com/youtubei/v1/player\$jsonprune=adPlacements",
+                "||youtube.com/watch\$removeparam=pp",
+                "||youtube.com/s/player/\$csp=script-src 'self'",
+                "||example.com/photos/\$removeparam=utm_source",
+                "||cdn.photosite.com/img/\$redirect=1x1.gif",
+                "||cdn.photosite.com/gallery/\$badfilter",
+                "||news.example.org/uploads/\$popup",
+                "example.com#?#div:has-text(Sponsored)",
+                "youtube.com#\$#ytd-ad { display: none !important; }",
+                "||doubleclick.net^"
+            )
+        )
+
+        // YouTube player API, player JS, thumbnails, and googlevideo MUST stay unblocked
+        assertFalse(
+            strictEngine.shouldBlock(
+                requestUrl = "https://m.youtube.com/youtubei/v1/player?prettyPrint=false",
+                pageUrl = "https://m.youtube.com/watch?v=dQw4w9WgXcQ",
+                resourceType = ResourceType.XHR
+            ).shouldBlock
+        )
+        assertFalse(
+            strictEngine.shouldBlock(
+                requestUrl = "https://www.youtube.com/s/player/abcd1234/player_ias.vflset/en_US/base.js",
+                pageUrl = "https://m.youtube.com/watch?v=dQw4w9WgXcQ",
+                resourceType = ResourceType.SCRIPT
+            ).shouldBlock
+        )
+        assertFalse(
+            strictEngine.shouldBlock(
+                requestUrl = "https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg",
+                pageUrl = "https://m.youtube.com/",
+                resourceType = ResourceType.IMAGE
+            ).shouldBlock
+        )
+
+        // Website photos MUST stay unblocked even when filter lists include $removeparam/$redirect/$badfilter/$popup
+        assertFalse(
+            strictEngine.shouldBlock(
+                requestUrl = "https://example.com/photos/hero.jpg",
+                pageUrl = "https://example.com/post",
+                resourceType = ResourceType.IMAGE
+            ).shouldBlock
+        )
+        assertFalse(
+            strictEngine.shouldBlock(
+                requestUrl = "https://cdn.photosite.com/img/cover.webp",
+                pageUrl = "https://blog.org/article",
+                resourceType = ResourceType.IMAGE
+            ).shouldBlock
+        )
+        assertFalse(
+            strictEngine.shouldBlock(
+                requestUrl = "https://news.example.org/uploads/story-1.png",
+                pageUrl = "https://news.example.org/",
+                resourceType = ResourceType.IMAGE
+            ).shouldBlock
+        )
+
+        // Real ad network still gets blocked!
+        assertTrue(
+            strictEngine.shouldBlock(
+                requestUrl = "https://securepubads.g.doubleclick.net/tag/js/gpt.js",
+                pageUrl = "https://news.example.org/",
+                resourceType = ResourceType.SCRIPT
+            ).shouldBlock
+        )
+    }
 }

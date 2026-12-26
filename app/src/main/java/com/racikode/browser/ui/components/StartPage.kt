@@ -285,19 +285,26 @@ private fun SafariStartBackdrop(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(
-                Brush.verticalGradient(
-                    colors = if (isPrivate) {
-                        listOf(Color(0xFF171522), Color(0xFF0E0D15), Color(0xFF08080D))
-                    } else {
-                        listOf(theme.gradientTop, theme.gradientMid, theme.gradientBottom)
-                    }
-                )
+            .then(
+                if (theme.isSpeedMode && !isPrivate) {
+                    Modifier.background(theme.background)
+                } else {
+                    Modifier.background(
+                        Brush.verticalGradient(
+                            colors = if (isPrivate) {
+                                listOf(Color(0xFF171522), Color(0xFF0E0D15), Color(0xFF08080D))
+                            } else {
+                                listOf(theme.gradientTop, theme.gradientMid, theme.gradientBottom)
+                            }
+                        )
+                    )
+                }
             )
     ) {
-        if (!isPrivate) {
+        if (!isPrivate && theme.motif != ThemeMotif.MINIMALIST && !theme.isSpeedMode) {
             Canvas(modifier = Modifier.fillMaxSize()) {
                 val glowAlpha = when (theme.motif) {
+                    ThemeMotif.CAKEPBET_GLASS -> 0.16f
                     ThemeMotif.AMOLED -> 0.12f
                     ThemeMotif.FROST -> 0.14f
                     else -> 0.20f

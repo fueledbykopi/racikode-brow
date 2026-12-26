@@ -16,9 +16,9 @@ class AppIconManagerTest {
     }
 
     @Test
-    fun defaultsToDarkAmoledTheme() {
-        assertEquals(BrowserThemeId.DARK_AMOLED, BrowserThemeId.fromId(null))
-        assertEquals("com.racikode.browser.LauncherDarkAmoled", AppIconManager.aliasNameFor(BrowserThemeId.DARK_AMOLED))
+    fun defaultsToCakepbetTheme() {
+        assertEquals(BrowserThemeId.CAKEPBET, BrowserThemeId.fromId(null))
+        assertEquals("com.racikode.browser.LauncherCakepbet", AppIconManager.aliasNameFor(BrowserThemeId.CAKEPBET))
     }
 
     @Test

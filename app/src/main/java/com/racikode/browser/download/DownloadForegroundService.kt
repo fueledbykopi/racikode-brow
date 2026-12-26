@@ -8,8 +8,10 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.IBinder
+import android.os.PowerManager
 import androidx.core.app.NotificationCompat
 import com.racikode.browser.MainActivity
 import com.racikode.browser.R
@@ -27,11 +29,14 @@ class DownloadForegroundService : Service() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var observerJob: Job? = null
     private lateinit var notificationManager: NotificationManager
+    private var wakeLock: PowerManager.WakeLock? = null
+    private var wifiLock: WifiManager.WifiLock? = null
 
     override fun onCreate() {
         super.onCreate()
         notificationManager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         ensureNotificationChannel()
+        initLocks()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -46,6 +51,9 @@ class DownloadForegroundService : Service() {
             ACTION_CANCEL -> {
                 intent.getStringExtra(EXTRA_DOWNLOAD_ID)?.let { engine.cancelDownload(it) }
             }
+            else -> {
+                engine.resumeInterruptedDownloads()
+            }
         }
 
         val initialNotif = buildSummaryNotification(engine.downloads.value)
@@ -59,14 +67,20 @@ class DownloadForegroundService : Service() {
             startForeground(SUMMARY_NOTIFICATION_ID, initialNotif)
         }
 
+        if (engine.downloads.value.any { it.isActive }) {
+            acquireDownloadLocks()
+        }
+
         if (observerJob == null) {
             observerJob = serviceScope.launch {
                 engine.downloads.collectLatest { list ->
                     val active = list.filter { it.isActive }
                     if (active.isEmpty()) {
+                        releaseDownloadLocks()
                         stopForeground(STOP_FOREGROUND_REMOVE)
                         stopSelf()
                     } else {
+                        acquireDownloadLocks()
                         notificationManager.notify(
                             SUMMARY_NOTIFICATION_ID,
                             buildSummaryNotification(list)
@@ -76,14 +90,60 @@ class DownloadForegroundService : Service() {
             }
         }
 
-        return START_NOT_STICKY
+        return START_STICKY
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        releaseDownloadLocks()
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        stopSelf(startId)
+    }
+
     override fun onDestroy() {
+        releaseDownloadLocks()
         serviceScope.cancel()
         super.onDestroy()
+    }
+
+    private fun initLocks() {
+        runCatching {
+            val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
+            wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "BrowserGuweh:DownloadEngine").apply {
+                setReferenceCounted(false)
+            }
+        }
+        runCatching {
+            val wm = applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
+            val mode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                WifiManager.WIFI_MODE_FULL_LOW_LATENCY
+            } else {
+                @Suppress("DEPRECATION")
+                WifiManager.WIFI_MODE_FULL_HIGH_PERF
+            }
+            wifiLock = wm.createWifiLock(mode, "BrowserGuweh:DownloadWifi").apply {
+                setReferenceCounted(false)
+            }
+        }
+    }
+
+    private fun acquireDownloadLocks() {
+        runCatching {
+            if (wakeLock?.isHeld == false) {
+                wakeLock?.acquire(4L * 60L * 60L * 1000L) // up to 4 hours per download batch
+            }
+        }
+        runCatching {
+            if (wifiLock?.isHeld == false) {
+                wifiLock?.acquire()
+            }
+        }
+    }
+
+    private fun releaseDownloadLocks() {
+        runCatching { if (wakeLock?.isHeld == true) wakeLock?.release() }
+        runCatching { if (wifiLock?.isHeld == true) wifiLock?.release() }
     }
 
     private fun buildSummaryNotification(items: List<DownloadItem>): Notification {

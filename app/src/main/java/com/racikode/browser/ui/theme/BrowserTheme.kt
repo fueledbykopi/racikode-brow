@@ -7,12 +7,24 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
+/**
+ * Returns guaranteed high-contrast foreground color (crisp dark ink on bright surfaces,
+ * pure white on dark surfaces) so button labels & badges are NEVER invisible.
+ */
+fun contrastColorOn(background: Color): Color {
+    return if (background.luminance() > 0.50f) Color(0xFF0A0B0E) else Color.White
+}
+
 enum class ThemeMotif {
+    CAKEPBET_GLASS,
+    SPEED_MODE,
     FROST,
     AMOLED,
+    MINIMALIST,
     VICE_SUNSET,
     BLUEPRINT_GRID,
     CYBER_HUD,
@@ -26,6 +38,9 @@ enum class BrowserThemeId(
     val subtitle: String,
     val badgeTag: String
 ) {
+    CAKEPBET("cakepbet", "Cakepbet", "iOS Safari Terbaru • Live Frosted Blur Glass", "DEFAULT"),
+    SPEED_MODE("speed_mode", "Speed Mode", "Ultra Minimal • RAM Terendah • Tanpa Efek Blur", "FAST"),
+    MINIMALIST("minimalist", "Minimalist Clean", "Ultra-Clean Matte Graphite & Pure Frosted Glass", "CLEAN"),
     IOS_LIGHT("ios_light", "Safari Glass", "Crisp Liquid Frost Light & Sapphire", "iOS"),
     DARK_AMOLED("dark_amoled", "Dark AMOLED", "Pure Pitch Black & Electric Blue", "OLED"),
     GTA6("gta6", "GTA 6 Vice", "Leonida Neon Sunset, Magenta & Aqua", "VI"),
@@ -36,7 +51,7 @@ enum class BrowserThemeId(
 
     companion object {
         fun fromId(id: String?): BrowserThemeId {
-            return entries.firstOrNull { it.id == id } ?: DARK_AMOLED
+            return entries.firstOrNull { it.id == id } ?: CAKEPBET
         }
     }
 }
@@ -66,9 +81,83 @@ data class BrowserThemePalette(
     val iconBackdropBottom: Color,
     val pillCornerRadius: Dp = 26.dp,
     val cardCornerRadius: Dp = 20.dp
-)
+) {
+    val onPrimaryAccent: Color
+        get() = contrastColorOn(primaryAccent)
+
+    val onShieldGreen: Color
+        get() = contrastColorOn(shieldGreen)
+
+    val isSpeedMode: Boolean
+        get() = id == BrowserThemeId.SPEED_MODE
+
+    val isCakepbet: Boolean
+        get() = id == BrowserThemeId.CAKEPBET
+}
 
 object BrowserThemes {
+
+    /**
+     * Cakepbet (Default): Latest iOS Safari Liquid Glass aesthetic — translucent dark smoky bar
+     * with live frosted Gaussian web-content bleed, specular top hairline, and crisp iOS sapphire blue.
+     */
+    val Cakepbet = BrowserThemePalette(
+        id = BrowserThemeId.CAKEPBET,
+        isDark = true,
+        motif = ThemeMotif.CAKEPBET_GLASS,
+        background = Color(0xFF0B0C10),
+        surface = Color(0xFF16171D),
+        surfaceElevated = Color(0xFF21232C),
+        glassPill = Color(0xB8191B23),
+        glassBorder = Color(0x36FFFFFF),
+        primaryAccent = Color(0xFF0A84FF),
+        secondaryAccent = Color(0xFF64D2FF),
+        tertiaryAccent = Color(0xFF5E5CE6),
+        onBackground = Color(0xFFF5F5F7),
+        onSurface = Color(0xFFF5F5F7),
+        onSurfaceMuted = Color(0xFFAEAEB2),
+        gradientTop = Color(0xFF141824),
+        gradientMid = Color(0xFF0D0F15),
+        gradientBottom = Color(0xFF090A0E),
+        privatePill = Color(0xCC1E1B2E),
+        shieldGreen = Color(0xFF30D158),
+        dangerRed = Color(0xFFFF453A),
+        iconBackdropTop = Color(0xFF0B1E45),
+        iconBackdropBottom = Color(0xFF0A84FF),
+        pillCornerRadius = 28.dp,
+        cardCornerRadius = 22.dp
+    )
+
+    /**
+     * Speed Mode: Pure flat matte surfaces, zero blur bitmaps, zero transparency/glow layers —
+     * engineered for lowest RAM footprint and snappiest frame pacing on every Android device.
+     */
+    val SpeedMode = BrowserThemePalette(
+        id = BrowserThemeId.SPEED_MODE,
+        isDark = true,
+        motif = ThemeMotif.SPEED_MODE,
+        background = Color(0xFF0D0E11),
+        surface = Color(0xFF14161A),
+        surfaceElevated = Color(0xFF1C1F26),
+        glassPill = Color(0xFF181B21),
+        glassBorder = Color(0xFF2A2E38),
+        primaryAccent = Color(0xFF38BDF8),
+        secondaryAccent = Color(0xFF7DD3FC),
+        tertiaryAccent = Color(0xFF94A3B8),
+        onBackground = Color(0xFFF3F4F6),
+        onSurface = Color(0xFFF3F4F6),
+        onSurfaceMuted = Color(0xFF9CA3AF),
+        gradientTop = Color(0xFF0D0E11),
+        gradientMid = Color(0xFF0D0E11),
+        gradientBottom = Color(0xFF0D0E11),
+        privatePill = Color(0xFF1D1A28),
+        shieldGreen = Color(0xFF22C55E),
+        dangerRed = Color(0xFFEF4444),
+        iconBackdropTop = Color(0xFF0F172A),
+        iconBackdropBottom = Color(0xFF0284C7),
+        pillCornerRadius = 18.dp,
+        cardCornerRadius = 14.dp
+    )
 
     val IosLight = BrowserThemePalette(
         id = BrowserThemeId.IOS_LIGHT,
@@ -253,7 +342,37 @@ object BrowserThemes {
         cardCornerRadius = 18.dp
     )
 
+    val Minimalist = BrowserThemePalette(
+        id = BrowserThemeId.MINIMALIST,
+        isDark = true,
+        motif = ThemeMotif.MINIMALIST,
+        background = Color(0xFF0E0E10),
+        surface = Color(0xFF161619),
+        surfaceElevated = Color(0xFF1F1F23),
+        glassPill = Color(0xCC1E1D1B),
+        glassBorder = Color(0x28FFFFFF),
+        primaryAccent = Color(0xFFF4F4F6),
+        secondaryAccent = Color(0xFFB4B4BC),
+        tertiaryAccent = Color(0xFF71717A),
+        onBackground = Color(0xFFF5F5F7),
+        onSurface = Color(0xFFF2F2F5),
+        onSurfaceMuted = Color(0xFF9898A2),
+        gradientTop = Color(0xFF141417),
+        gradientMid = Color(0xFF0E0E10),
+        gradientBottom = Color(0xFF0A0A0C),
+        privatePill = Color(0xD81B1826),
+        shieldGreen = Color(0xFF34D399),
+        dangerRed = Color(0xFFF87171),
+        iconBackdropTop = Color(0xFF121215),
+        iconBackdropBottom = Color(0xFF2C2C32),
+        pillCornerRadius = 24.dp,
+        cardCornerRadius = 20.dp
+    )
+
     fun paletteFor(id: BrowserThemeId): BrowserThemePalette = when (id) {
+        BrowserThemeId.CAKEPBET -> Cakepbet
+        BrowserThemeId.SPEED_MODE -> SpeedMode
+        BrowserThemeId.MINIMALIST -> Minimalist
         BrowserThemeId.IOS_LIGHT -> IosLight
         BrowserThemeId.DARK_AMOLED -> DarkAmoled
         BrowserThemeId.GTA6 -> Gta6
@@ -264,7 +383,7 @@ object BrowserThemes {
     }
 }
 
-val LocalBrowserTheme = staticCompositionLocalOf { BrowserThemes.DarkAmoled }
+val LocalBrowserTheme = staticCompositionLocalOf { BrowserThemes.Cakepbet }
 
 @Composable
 fun RacikodeTheme(
@@ -272,10 +391,7 @@ fun RacikodeTheme(
     content: @Composable () -> Unit
 ) {
     val palette = BrowserThemes.paletteFor(themeId)
-    val darkOnPrimary = palette.id == BrowserThemeId.CYBERPUNK ||
-        palette.id == BrowserThemeId.THE_MAN ||
-        palette.id == BrowserThemeId.TECH ||
-        palette.id == BrowserThemeId.RETRO
+    val onPrimaryColor = palette.onPrimaryAccent
 
     val materialColors = if (palette.isDark) {
         darkColorScheme(
@@ -285,7 +401,8 @@ fun RacikodeTheme(
             background = palette.background,
             surface = palette.surface,
             surfaceVariant = palette.surfaceElevated,
-            onPrimary = if (darkOnPrimary) Color(0xFF090A0D) else Color.White,
+            onPrimary = onPrimaryColor,
+            onSecondary = contrastColorOn(palette.secondaryAccent),
             onBackground = palette.onBackground,
             onSurface = palette.onSurface,
             onSurfaceVariant = palette.onSurfaceMuted,
@@ -299,7 +416,8 @@ fun RacikodeTheme(
             background = palette.background,
             surface = palette.surface,
             surfaceVariant = palette.surfaceElevated,
-            onPrimary = Color.White,
+            onPrimary = onPrimaryColor,
+            onSecondary = contrastColorOn(palette.secondaryAccent),
             onBackground = palette.onBackground,
             onSurface = palette.onSurface,
             onSurfaceVariant = palette.onSurfaceMuted,

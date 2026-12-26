@@ -53,10 +53,10 @@ object WebViewFactory {
     private var serviceWorkerHooked = false
 
     const val MOBILE_USER_AGENT =
-        "Mozilla/5.0 (Linux; Android 15; Pixel 9 Pro) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Mobile Safari/537.36"
+        "Mozilla/5.0 (Linux; Android 15; Pixel 9 Pro) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/136.0.0.0 Mobile Safari/537.36"
 
     const val DESKTOP_USER_AGENT =
-        "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36"
+        "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/136.0.0.0 Safari/537.36"
 
     fun initServiceWorkerAdBlock(
         adBlockEngine: AdBlockEngine,
@@ -164,6 +164,7 @@ object WebViewFactory {
                 val baseScript = WebScripts.buildDocumentStartScript(
                     enableShields = prefs.shieldsEnabled,
                     enableAntiFingerprint = prefs.shieldsEnabled && prefs.antiFingerprinting,
+                    enableVideoClickHijack = prefs.shieldsEnabled && prefs.blockVideoClickHijack,
                     enableBackgroundMedia = prefs.backgroundMediaPlayback,
                     preferDarkColorScheme = preferDark
                 )

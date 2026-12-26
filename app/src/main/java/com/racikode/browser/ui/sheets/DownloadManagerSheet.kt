@@ -145,7 +145,7 @@ fun DownloadManagerSheet(
                     }
                     Button(
                         onClick = { showAddDialog = true },
-                        colors = ButtonDefaults.buttonColors(containerColor = theme.primaryAccent),
+                        colors = ButtonDefaults.buttonColors(containerColor = theme.primaryAccent, contentColor = theme.onPrimaryAccent),
                         shape = RoundedCornerShape(14.dp)
                     ) {
                         Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -567,7 +567,7 @@ fun ConfirmDownloadSheet(
                     onClick = { onConfirm(fileName.ifBlank { request.suggestedFileName }, threads) },
                     modifier = Modifier.weight(1f),
                     shape = RoundedCornerShape(14.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = theme.primaryAccent)
+                    colors = ButtonDefaults.buttonColors(containerColor = theme.primaryAccent, contentColor = theme.onPrimaryAccent)
                 ) {
                     Text("Download")
                 }

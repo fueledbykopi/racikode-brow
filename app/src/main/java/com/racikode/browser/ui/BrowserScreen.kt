@@ -62,25 +62,35 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import com.racikode.browser.MainActivity
 import com.racikode.browser.RacikodeApp
+import com.racikode.browser.browser.BrowserKeepAliveService
 import com.racikode.browser.browser.BrowserTab
 import com.racikode.browser.browser.SafariBarLayout
 import com.racikode.browser.browser.TabGroup
 import com.racikode.browser.browser.UrlUtils
 import com.racikode.browser.ui.components.AddBookmarkDialog
+import com.racikode.browser.ui.components.BackdropBlurEngine
 import com.racikode.browser.ui.components.EyeCareOverlay
+import com.racikode.browser.ui.components.LiveBarBlurState
+import com.racikode.browser.ui.components.LocalLiveBarBlur
 import com.racikode.browser.ui.components.SafariAddressBar
 import com.racikode.browser.ui.components.SafariEllipsisMenu
 import com.racikode.browser.ui.components.SafariTopAddressPill
+import com.racikode.browser.ui.components.SlimMinimalTopBar
 import com.racikode.browser.ui.components.StartPage
 import com.racikode.browser.ui.components.TabSwitcherOverlay
 import com.racikode.browser.ui.components.UrlSearchOverlay
@@ -120,6 +130,7 @@ fun BrowserScreen(
     onExportHistoryCsv: () -> Unit = {}
 ) {
     val context = LocalContext.current
+    val localView = LocalView.current
     val scope = rememberCoroutineScope()
     val theme = LocalBrowserTheme.current
 
@@ -136,6 +147,7 @@ fun BrowserScreen(
     val adBlockStats by app.adBlockEngine.stats.collectAsState()
     val filterSubs by app.filterListUpdater.subscriptions.collectAsState()
     val isUpdatingLists by app.filterListUpdater.isUpdatingAll.collectAsState()
+    val extractorState by app.videoExtractorConfigUpdater.state.collectAsState()
     val downloads by app.downloadEngine.downloads.collectAsState()
     val detectedVideosByTab by app.videoSnifferEngine.detectedVideosByTab.collectAsState()
     val scanningVideoTabs by app.videoSnifferEngine.scanningTabs.collectAsState()
@@ -167,6 +179,10 @@ fun BrowserScreen(
     var showTabSwitcher by remember { mutableStateOf(false) }
     var showTabGroupsSheet by remember { mutableStateOf(false) }
     var showEllipsisPopover by remember { mutableStateOf(false) }
+    var popoverBackdrop by remember { mutableStateOf<ImageBitmap?>(null) }
+    var topBarBlur by remember { mutableStateOf<ImageBitmap?>(null) }
+    var bottomBarBlur by remember { mutableStateOf<ImageBitmap?>(null) }
+    var rootSize by remember { mutableStateOf(IntSize.Zero) }
     var showShieldsSheet by remember { mutableStateOf(false) }
     var showPageMenu by remember { mutableStateOf(false) }
     var showAppearanceSheet by remember { mutableStateOf(false) }
@@ -186,17 +202,66 @@ fun BrowserScreen(
     var pendingRestartTheme by remember { mutableStateOf<BrowserThemeId?>(null) }
 
     val density = LocalDensity.current
+    val isSpeedMode = theme.isSpeedMode
+    val liveBarBlurEnabled = prefs.frostedBlurEnabled && !isSpeedMode && !activeTab.isStartPage
+
+    // Speed Mode RAM optimization: immediately discard all blur bitmaps & inactive tab thumbnails!
+    LaunchedEffect(isSpeedMode) {
+        if (isSpeedMode) {
+            topBarBlur = null
+            bottomBarBlur = null
+            popoverBackdrop = null
+            app.tabManager.trimThumbnailsForSpeedMode()
+        }
+    }
+
+    // Live Frosted Backdrop Blur sampler for top & bottom browser bars (samples tiny 16KB strips from active WebView)
+    LaunchedEffect(activeTab.id, activeTab.url, activeTab.isStartPage, activeTab.isLoading, liveBarBlurEnabled) {
+        if (!liveBarBlurEnabled) {
+            topBarBlur = null
+            bottomBarBlur = null
+            return@LaunchedEffect
+        }
+        val stripPx = with(density) { 68.dp.roundToPx() }
+        // Quick initial sample + smooth periodic refresh while browsing so web page colors bleed through bars live
+        while (liveBarBlurEnabled) {
+            val wv = app.tabManager.getActiveWebViewIfCreated()
+            if (wv != null && wv.width > 0 && wv.height > 0 && !showTabSwitcher && !showUrlSearch) {
+                topBarBlur = BackdropBlurEngine.captureEdgeBlurStrip(wv, isTop = true, stripHeightPx = stripPx, blurRadius = 18)
+                bottomBarBlur = BackdropBlurEngine.captureEdgeBlurStrip(wv, isTop = false, stripHeightPx = stripPx, blurRadius = 18)
+            }
+            kotlinx.coroutines.delay(if (activeTab.isLoading) 420L else 850L)
+        }
+    }
+
     val isImeVisible = WindowInsets.ime.getBottom(density) > 0
 
-    // Static WebView bottom clearance (drops to 0.dp only when keyboard is open so full space above
-    // keyboard is available; NEVER resizes dynamically during scroll so scrolling never bounces!)
-    val webViewBottomClearance = if (isImeVisible) {
+    // Exact WebView bottom clearance matching the real height of every bottom bar layout so the bottom
+    // pill/dock NEVER covers website navigation bars (especially YouTube's bottom navigation bar!).
+    val targetBottomClearance = if (isImeVisible) {
         0.dp
     } else {
         when (prefs.safariBarLayout) {
-            SafariBarLayout.COMPACT -> 44.dp
-            SafariBarLayout.BOTTOM -> 48.dp
-            SafariBarLayout.TOP -> 0.dp
+            SafariBarLayout.SLIM_TOP -> 0.dp
+            SafariBarLayout.TOP -> if (isBarCollapsed) 0.dp else if (theme.isCakepbet) 56.dp else 66.dp
+            SafariBarLayout.COMPACT -> if (isBarCollapsed) 46.dp else 68.dp
+            SafariBarLayout.BOTTOM -> if (isBarCollapsed) 46.dp else 112.dp
+        }
+    }
+    val webViewBottomClearance by animateDpAsState(
+        targetValue = targetBottomClearance,
+        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+        label = "webview_bottom_clearance"
+    )
+
+    val openEllipsisMenu = {
+        if (!showEllipsisPopover) {
+            popoverBackdrop = if (prefs.frostedBlurEnabled && !isSpeedMode) {
+                BackdropBlurEngine.captureBlurredBackdrop(localView, blurRadius = 15)
+            } else null
+            showEllipsisPopover = true
+        } else {
+            showEllipsisPopover = false
         }
     }
 
@@ -214,6 +279,8 @@ fun BrowserScreen(
         app.tabManager.scanActiveTabForVideos()
         showVideoGrabber = true
     }
+
+    val hasTopChrome = prefs.safariBarLayout == SafariBarLayout.TOP || prefs.safariBarLayout == SafariBarLayout.SLIM_TOP
 
     // Back gesture handling
     BackHandler(
@@ -240,14 +307,45 @@ fun BrowserScreen(
         }
     }
 
+    androidx.compose.runtime.CompositionLocalProvider(
+        LocalLiveBarBlur provides LiveBarBlurState(
+            topBarBlur = topBarBlur,
+            bottomBarBlur = bottomBarBlur,
+            enabled = liveBarBlurEnabled
+        )
+    ) {
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(theme.background)
+            .onSizeChanged { rootSize = it }
     ) {
-        // 1. Main Content Column (Top Address Bar if TOP layout + WebView / Start Page)
+        // 1. Main Content Column (Top Address Bar if TOP or SLIM_TOP layout + WebView / Start Page)
         Column(modifier = Modifier.fillMaxSize()) {
-            if (prefs.safariBarLayout == SafariBarLayout.TOP) {
+            if (prefs.safariBarLayout == SafariBarLayout.SLIM_TOP) {
+                SlimMinimalTopBar(
+                    tab = activeTab,
+                    activeGroup = activeGroup,
+                    tabCount = if (activeTab.isPrivate) tabs.count { it.isPrivate } else tabs.count { !it.isPrivate },
+                    tabBlockedCount = adBlockStats.tabBlockedCounts[activeTab.id] ?: 0,
+                    shieldsEnabled = prefs.shieldsEnabled,
+                    activeDownloadCount = activeDownloads.size,
+                    activeDownloadProgress = aggregateDownloadProgress,
+                    swipeTabsEnabled = prefs.swipeTabsEnabled,
+                    onAddressTap = { showUrlSearch = true },
+                    onPageMenuTap = { showPageMenu = true },
+                    onReloadOrStopTap = { app.tabManager.reloadOrStop() },
+                    onTabsTap = {
+                        app.tabManager.captureThumbnailForActiveTab()
+                        showTabSwitcher = true
+                    },
+                    onNewTabQuick = {
+                        app.tabManager.createTab(groupId = activeGroup.id, initialUrl = null, select = true)
+                    },
+                    onMoreMenuTap = { openEllipsisMenu() },
+                    onSwipeTabDelta = { delta -> app.tabManager.switchAdjacentTab(delta) }
+                )
+            } else if (prefs.safariBarLayout == SafariBarLayout.TOP) {
                 SafariTopAddressPill(
                     tab = activeTab,
                     activeGroup = activeGroup,
@@ -274,7 +372,7 @@ fun BrowserScreen(
                     modifier = Modifier
                         .fillMaxSize()
                         .then(
-                            if (prefs.safariBarLayout != SafariBarLayout.TOP) Modifier.statusBarsPadding()
+                            if (!hasTopChrome) Modifier.statusBarsPadding()
                             else Modifier
                         )
                         .windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime))
@@ -324,8 +422,9 @@ fun BrowserScreen(
                         }
                         activeWv?.bringToFront()
 
-                        // Cap attached idle non-media WebViews to keep memory lean without touching playing media tabs
-                        if (container.childCount > 6) {
+                        // Cap attached idle non-media WebViews tightly in Speed Mode to minimize RAM usage
+                        val maxAttachedWebViews = if (isSpeedMode) 2 else 6
+                        if (container.childCount > maxAttachedWebViews) {
                             for (i in 0 until container.childCount) {
                                 val candidate = container.getChildAt(i)
                                 if (candidate !== activeWv && !app.tabManager.isWebViewProtectedFromDetach(candidate)) {
@@ -345,7 +444,7 @@ fun BrowserScreen(
                         favorites = bookmarks.filter { it.isFavorite },
                         adBlockStats = adBlockStats,
                         activeDownloads = activeDownloads,
-                        hasTopAddressBar = prefs.safariBarLayout == SafariBarLayout.TOP,
+                        hasTopAddressBar = hasTopChrome,
                         onOpenUrl = { url -> app.tabManager.loadInTab(activeTab.id, url) },
                         onAddFavoriteTap = { showAddFavoriteDialog = true },
                         onOpenTabGroups = { showTabGroupsSheet = true },
@@ -436,8 +535,9 @@ fun BrowserScreen(
 
         val videoPromptBottomOffset by animateDpAsState(
             targetValue = when (prefs.safariBarLayout) {
+                SafariBarLayout.SLIM_TOP -> 16.dp
                 SafariBarLayout.BOTTOM -> if (isBarCollapsed) 58.dp else 118.dp
-                SafariBarLayout.COMPACT -> if (isBarCollapsed) 54.dp else 72.dp
+                SafariBarLayout.COMPACT -> if (isBarCollapsed) 54.dp else 74.dp
                 SafariBarLayout.TOP -> if (isBarCollapsed) 16.dp else 72.dp
             },
             animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
@@ -464,7 +564,7 @@ fun BrowserScreen(
             )
         }
 
-        // 3. Authentic Latest iOS Safari Floating Bottom Bar (hides cleanly while keyboard is open for typing)
+        // 3. Authentic Latest iOS Safari Floating Bottom Bar (hides cleanly while keyboard is open or SLIM_TOP is selected)
         if (!isImeVisible) {
             SafariAddressBar(
                 layout = prefs.safariBarLayout,
@@ -505,7 +605,7 @@ fun BrowserScreen(
                     app.tabManager.captureThumbnailForActiveTab()
                     showTabSwitcher = true
                 },
-                onMoreMenuTap = { showEllipsisPopover = !showEllipsisPopover },
+                onMoreMenuTap = { openEllipsisMenu() },
                 onNewTabQuick = {
                     app.tabManager.createTab(groupId = activeGroup.id, initialUrl = null, select = true)
                 },
@@ -514,7 +614,7 @@ fun BrowserScreen(
             )
         }
 
-        // 4. iOS 26 Floating Liquid Glass Ellipsis Popover Menu (`•••`)
+        // 4. Frosted Gaussian Blur Popover Menu (matches attached reference UI!)
         AnimatedVisibility(
             visible = showEllipsisPopover,
             enter = fadeIn() + scaleIn(initialScale = 0.92f),
@@ -524,13 +624,13 @@ fun BrowserScreen(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(Color.Black.copy(alpha = 0.16f))
+                    .background(Color.Black.copy(alpha = 0.14f))
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
                         onClick = { showEllipsisPopover = false }
                     ),
-                contentAlignment = Alignment.BottomEnd
+                contentAlignment = if (prefs.safariBarLayout == SafariBarLayout.SLIM_TOP) Alignment.TopEnd else Alignment.BottomEnd
             ) {
                 SafariEllipsisMenu(
                     tab = activeTab,
@@ -542,6 +642,9 @@ fun BrowserScreen(
                     isBookmarked = activeTab.url.isNotBlank() && app.browserDatabase.isBookmarked(activeTab.url),
                     eyeCareEnabled = prefs.eyeCareEnabled,
                     themeName = prefs.selectedTheme.displayName,
+                    anchorTop = prefs.safariBarLayout == SafariBarLayout.SLIM_TOP,
+                    backdropBitmap = popoverBackdrop,
+                    rootSize = rootSize,
                     onForward = { app.tabManager.goForward() },
                     onShare = { shareCurrentPage() },
                     onBookmark = {
@@ -561,6 +664,13 @@ fun BrowserScreen(
                     onLibrary = { showLibrary = true },
                     onDownloads = { showDownloads = true },
                     onVideoGrabber = { openVideoGrabber() },
+                    onTranslatePage = { app.tabManager.translateActivePage("id") },
+                    onEnterPip = {
+                        val activity = context as? MainActivity
+                        if (activity == null || !activity.enterVideoPipMode()) {
+                            Toast.makeText(context, "PiP tidak tersedia pada perangkat ini", Toast.LENGTH_SHORT).show()
+                        }
+                    },
                     onToggleReader = { app.tabManager.toggleReaderMode() },
                     onToggleDesktop = { app.tabManager.toggleDesktopMode() },
                     onFindInPage = { app.tabManager.openFindInPage() },
@@ -595,7 +705,7 @@ fun BrowserScreen(
             )
         }
 
-        // 6. Fullscreen Overlays (URL Search & Safari Tab Overview)
+        // 6. Fullscreen Overlays (URL Search & Latest Chrome Tab Switcher)
         AnimatedVisibility(
             visible = showUrlSearch,
             enter = fadeIn(),
@@ -655,6 +765,7 @@ fun BrowserScreen(
                 onDuplicateTab = { app.tabManager.duplicateTab(it) },
                 onCloseOtherTabs = { app.tabManager.closeOtherTabsInGroup(it) },
                 onCloseAllInGroup = { gid -> app.tabManager.closeAllTabsInGroup(gid) },
+                onRestoreClosedTab = { closed -> app.tabManager.restoreClosedTab(closed) },
                 onDone = { showTabSwitcher = false }
             )
         }
@@ -724,6 +835,11 @@ fun BrowserScreen(
             tabBlockedCount = adBlockStats.tabBlockedCounts[activeTab.id] ?: 0,
             stats = adBlockStats,
             siteSettings = currentSiteSettings,
+            blockVideoClickHijack = prefs.blockVideoClickHijack,
+            onToggleVideoClickHijack = { enabled ->
+                app.preferencesManager.setBlockVideoClickHijack(enabled)
+                app.tabManager.applyPreferencesToActiveWebViews()
+            },
             subscriptions = filterSubs,
             isUpdatingLists = isUpdatingLists,
             onUpdateSiteSettings = { updated ->
@@ -785,8 +901,11 @@ fun BrowserScreen(
             onSelectTheme = { chosen ->
                 if (chosen != prefs.selectedTheme) {
                     app.preferencesManager.setTheme(chosen)
-                    showAppearanceSheet = false
-                    pendingRestartTheme = chosen
+                    // When choosing Minimalist Clean, keep the experience ultra-clean & snappy without forced restart!
+                    if (prefs.syncAppIconWithTheme) {
+                        showAppearanceSheet = false
+                        pendingRestartTheme = chosen
+                    }
                 }
             },
             onOpenFullThemePicker = { showThemePicker = true },
@@ -847,8 +966,10 @@ fun BrowserScreen(
             onSelectTheme = { chosen ->
                 if (chosen != prefs.selectedTheme) {
                     app.preferencesManager.setTheme(chosen)
-                    showThemePicker = false
-                    pendingRestartTheme = chosen
+                    if (prefs.syncAppIconWithTheme) {
+                        showThemePicker = false
+                        pendingRestartTheme = chosen
+                    }
                 }
             },
             onToggleForceDarkWeb = {
@@ -913,7 +1034,10 @@ fun BrowserScreen(
                         }
                         AppIconManager.restartApp(context)
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = theme.primaryAccent),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = theme.primaryAccent,
+                        contentColor = theme.onPrimaryAccent
+                    ),
                     shape = RoundedCornerShape(14.dp)
                 ) {
                     Text("Mulai Ulang Browser")
@@ -923,7 +1047,6 @@ fun BrowserScreen(
                 TextButton(
                     onClick = {
                         pendingRestartTheme = null
-                        // Defer alias switch to MainActivity.onStop() so Android OS NEVER kills the live session!
                         if (prefs.syncAppIconWithTheme) {
                             app.preferencesManager.setPendingIconTheme(chosenTheme)
                         }
@@ -941,6 +1064,20 @@ fun BrowserScreen(
             videos = activeTabVideos,
             downloads = downloads,
             isScanning = isActiveTabScanningVideos,
+            extractorVersion = extractorState.version,
+            isUpdatingExtractorRules = extractorState.isUpdating,
+            onUpdateExtractorRules = {
+                scope.launch {
+                    val ok = app.videoExtractorConfigUpdater.updateNow()
+                    Toast.makeText(
+                        context,
+                        if (ok) "Extractor rules diperbarui (${app.videoExtractorConfigUpdater.state.value.version})"
+                        else "Gagal update rules: ${app.videoExtractorConfigUpdater.state.value.lastError ?: "periksa koneksi"}",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                    if (ok) app.tabManager.scanActiveTabForVideos()
+                }
+            },
             onScanAgain = { app.tabManager.scanActiveTabForVideos() },
             onDownloadVideo = { video ->
                 onRequestDownloadPermissions {
@@ -1032,6 +1169,25 @@ fun BrowserScreen(
         SettingsSheet(
             prefs = prefs,
             preferencesManager = app.preferencesManager,
+            extractorVersion = extractorState.version,
+            isUpdatingExtractorRules = extractorState.isUpdating,
+            onUpdateExtractorRules = {
+                scope.launch {
+                    val ok = app.videoExtractorConfigUpdater.updateNow()
+                    Toast.makeText(
+                        context,
+                        if (ok) "Extractor rules diperbarui (${app.videoExtractorConfigUpdater.state.value.version})"
+                        else "Gagal update rules: ${app.videoExtractorConfigUpdater.state.value.lastError ?: "periksa koneksi"}",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+            },
+            onToggleKeepAlive = { enabled ->
+                BrowserKeepAliveService.sync(context.applicationContext, enabled)
+            },
+            onRequestBatteryOptimizationExemption = {
+                (context as? MainActivity)?.requestIgnoreBatteryOptimizations()
+            },
             onOpenAppearance = { showAppearanceSheet = true },
             onOpenDnsSettings = { showDnsSettings = true },
             onOpenShields = { showShieldsSheet = true },
@@ -1139,5 +1295,6 @@ fun BrowserScreen(
             onRequestAndroidPermissions = onRequestAndroidPermissions,
             onDismiss = { app.tabManager.dismissDialog() }
         )
+    }
     }
 }
