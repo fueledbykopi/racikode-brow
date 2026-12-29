@@ -24,6 +24,7 @@ import androidx.media.app.NotificationCompat.MediaStyle
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
+import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
@@ -109,19 +110,7 @@ class MediaPlaybackService : Service() {
                 val durMs = intent.getLongExtra(EXTRA_DURATION_MS, 0L).coerceAtLeast(0L)
 
                 if (videoId.length == 11) {
-                    currentTitle = title
-                    currentArtist = artist
-                    currentPositionMs = startPosMs
-                    currentDurationMs = durMs
-                    isPlaying = true
-                    isNativeMode = true
-                    nativeTabId = tabId
-                    nativeOriginalVideoId = videoId
-                    nativeCurrentVideoId = videoId
-                    nativeReadyNotified = false
-                    acquirePlaybackLocks()
-                    ensureForegroundOrNotify()
-                    startNativeYouTubeTrack(app, tabId, videoId, startPosMs, notifyTabOnReady = true)
+                    handleStartNativeYouTube(app, tabId, videoId, startPosMs, durMs, title, artist)
                     return START_NOT_STICKY
                 }
             }
@@ -223,22 +212,61 @@ class MediaPlaybackService : Service() {
         return START_NOT_STICKY
     }
 
+    internal fun handleStartNativeYouTube(
+        app: RacikodeApp,
+        tabId: String,
+        videoId: String,
+        startPosMs: Long,
+        durMs: Long,
+        title: String,
+        artist: String
+    ) {
+        currentTitle = title.ifBlank { "YouTube Audio" }
+        currentArtist = artist.ifBlank { "YouTube" }
+        currentPositionMs = startPosMs
+        if (durMs > 0L) currentDurationMs = durMs
+        isPlaying = true
+        isNativeMode = true
+        nativeTabId = tabId
+        nativeOriginalVideoId = videoId
+        nativeCurrentVideoId = videoId
+        nativeReadyNotified = false
+        acquirePlaybackLocks()
+        ensureForegroundOrNotify()
+        startNativeYouTubeTrack(
+            app = app,
+            tabId = tabId,
+            videoId = videoId,
+            startPosMs = startPosMs,
+            notifyTabOnReady = true,
+            forceRefresh = false,
+            snapshotElapsedBaseMs = SystemClock.elapsedRealtime()
+        )
+    }
+
     private fun startNativeYouTubeTrack(
         app: RacikodeApp,
         tabId: String,
         videoId: String,
         startPosMs: Long,
-        notifyTabOnReady: Boolean
+        notifyTabOnReady: Boolean,
+        forceRefresh: Boolean = false,
+        snapshotElapsedBaseMs: Long = SystemClock.elapsedRealtime()
     ) {
         nativeLoadJob?.cancel()
         nativeLoadJob = serviceScope.launch {
             val track = withContext(Dispatchers.IO) {
-                YouTubeVideoExtractor.extractBackgroundAudioTrack(videoId, app.sharedHttpClient)
+                YouTubeVideoExtractor.extractBackgroundAudioTrack(
+                    videoId = videoId,
+                    httpClient = app.sharedHttpClient,
+                    forceRefresh = forceRefresh
+                )
             }
-            if (track == null) {
+            if (track == null || !isNativeMode) {
                 // Seamless fallback: let WebView keep playing if video is private/DRM/unavailable via InnerTube
                 if (notifyTabOnReady) {
                     isNativeMode = false
+                    updateSessionAndNotification()
                     app.tabManager.onNativeAudioHandoffResult(tabId, started = false)
                 }
                 return@launch
@@ -269,16 +297,35 @@ class MediaPlaybackService : Service() {
                     .setWakeMode(C.WAKE_MODE_NETWORK)
                     .build()
 
+                // Strictly disable video decoding even if fallback stream is HLS/progressive MP4 (0% video CPU/GPU!)
+                player.trackSelectionParameters = player.trackSelectionParameters
+                    .buildUpon()
+                    .setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, true)
+                    .build()
+
                 player.addListener(object : Player.Listener {
                     override fun onPlaybackStateChanged(playbackState: Int) {
                         when (playbackState) {
                             Player.STATE_READY -> {
                                 val dur = player.duration
                                 if (dur > 0L) currentDurationMs = dur
-                                currentPositionMs = player.currentPosition.coerceAtLeast(0L)
                                 if (notifyTabOnReady && !nativeReadyNotified) {
                                     nativeReadyNotified = true
+                                    // Compensate for the ~0.4-1.5s elapsed while WebView kept playing during pre-buffering
+                                    val elapsedMs = (SystemClock.elapsedRealtime() - snapshotElapsedBaseMs)
+                                        .coerceIn(0L, 15_000L)
+                                    val syncedPos = if (startPosMs > 0L) startPosMs + elapsedMs else 0L
+                                    if (syncedPos > 0L && (currentDurationMs <= 0L || syncedPos < currentDurationMs - 1_500L)) {
+                                        player.seekTo(syncedPos)
+                                        currentPositionMs = syncedPos
+                                    } else {
+                                        currentPositionMs = player.currentPosition.coerceAtLeast(0L)
+                                    }
+                                    // Pause WebView NOW (stream is 100% verified & pre-buffered!) and immediately start native audio
                                     app.tabManager.onNativeAudioHandoffResult(tabId, started = true)
+                                    player.play()
+                                } else {
+                                    currentPositionMs = player.currentPosition.coerceAtLeast(0L)
                                 }
                                 updateSessionAndNotification()
                             }
@@ -290,6 +337,7 @@ class MediaPlaybackService : Service() {
                     }
 
                     override fun onIsPlayingChanged(playingNow: Boolean) {
+                        if (notifyTabOnReady && !nativeReadyNotified) return
                         isPlaying = playingNow
                         currentPositionMs = player.currentPosition.coerceAtLeast(0L)
                         if (playingNow) acquirePlaybackLocks() else scheduleReleasePlaybackLocks()
@@ -297,28 +345,56 @@ class MediaPlaybackService : Service() {
                     }
 
                     override fun onPlayerError(error: PlaybackException) {
+                        YouTubeVideoExtractor.invalidateAudioCache(videoId)
+                        // One-time retry with fresh InnerTube extraction (in case a cached stream URL expired)
+                        if (!forceRefresh && isNativeMode) {
+                            val retryPos = player.currentPosition.coerceAtLeast(startPosMs)
+                            releaseExoPlayerInstance()
+                            startNativeYouTubeTrack(
+                                app = app,
+                                tabId = tabId,
+                                videoId = videoId,
+                                startPosMs = retryPos,
+                                notifyTabOnReady = notifyTabOnReady && !nativeReadyNotified,
+                                forceRefresh = true,
+                                snapshotElapsedBaseMs = snapshotElapsedBaseMs
+                            )
+                            return
+                        }
+                        isNativeMode = false
+                        releaseExoPlayerInstance()
+                        updateSessionAndNotification()
                         if (notifyTabOnReady && !nativeReadyNotified) {
                             nativeReadyNotified = true
-                            isNativeMode = false
-                            releaseExoPlayerInstance()
+                            app.tabManager.onNativeAudioHandoffResult(tabId, started = false)
+                        } else if (tabId.isNotBlank()) {
+                            // Mid-playback unrecoverable error: seamlessly resume WebView fallback
                             app.tabManager.onNativeAudioHandoffResult(tabId, started = false)
                         }
                     }
                 })
 
                 exoPlayer = player
-                player.setMediaItem(MediaItem.fromUri(track.audioUrl))
+                val mediaItemBuilder = MediaItem.Builder().setUri(track.audioUrl)
+                if (track.isHls) {
+                    mediaItemBuilder.setMimeType(MimeTypes.APPLICATION_M3U8)
+                }
+                player.setMediaItem(mediaItemBuilder.build())
                 if (startPosMs > 0L) {
                     player.seekTo(startPosMs)
                 }
+                // CRITICAL: During WebView handoff (notifyTabOnReady=true), keep playWhenReady=false while preparing!
+                // ExoPlayer connects, validates HTTP 200/206, and buffers WITHOUT stealing AudioFocus from WebView.
+                // AudioFocus is only claimed inside STATE_READY right as we pause WebView!
+                player.playWhenReady = !notifyTabOnReady
                 player.prepare()
-                player.playWhenReady = true
                 true
             }.getOrDefault(false)
 
             if (!ok && notifyTabOnReady && !nativeReadyNotified) {
                 nativeReadyNotified = true
                 isNativeMode = false
+                updateSessionAndNotification()
                 app.tabManager.onNativeAudioHandoffResult(tabId, started = false)
             } else {
                 updateSessionAndNotification()
@@ -338,7 +414,14 @@ class MediaPlaybackService : Service() {
                 currentPositionMs = 0L
                 currentTitle = "Memuat video berikutnya..."
                 updateSessionAndNotification()
-                startNativeYouTubeTrack(app, nativeTabId, nextId, startPosMs = 0L, notifyTabOnReady = false)
+                startNativeYouTubeTrack(
+                    app = app,
+                    tabId = nativeTabId,
+                    videoId = nextId,
+                    startPosMs = 0L,
+                    notifyTabOnReady = false,
+                    forceRefresh = false
+                )
             } else {
                 isPlaying = false
                 scheduleReleasePlaybackLocks()
@@ -349,21 +432,36 @@ class MediaPlaybackService : Service() {
 
     fun consumeSyncAndStopNative(): NativeAudioSyncState? {
         if (!isNativeMode) return null
+        val tookOver = nativeReadyNotified
         val p = exoPlayer
-        val posMs = p?.currentPosition?.coerceAtLeast(0L) ?: currentPositionMs
-        val playing = p?.isPlaying ?: isPlaying
-        val sync = NativeAudioSyncState(
-            tabId = nativeTabId,
-            videoId = nativeCurrentVideoId,
-            positionMs = posMs,
-            wasPlaying = playing,
-            changedVideo = nativeCurrentVideoId.isNotBlank() && nativeCurrentVideoId != nativeOriginalVideoId
-        )
+        val posMs = if (tookOver && p != null) {
+            p.currentPosition.coerceAtLeast(0L)
+        } else {
+            currentPositionMs
+        }
+        val playing = if (tookOver && p != null) p.isPlaying else isPlaying
+        val sync = if (tookOver) {
+            NativeAudioSyncState(
+                tabId = nativeTabId,
+                videoId = nativeCurrentVideoId,
+                positionMs = posMs,
+                wasPlaying = playing,
+                changedVideo = nativeCurrentVideoId.isNotBlank() && nativeCurrentVideoId != nativeOriginalVideoId
+            )
+        } else null
         stopNativeExoPlayer()
-        releasePlaybackLocksImmediately()
-        isForegroundStarted = false
-        runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
-        stopSelf()
+        if (playing) {
+            // Keep Foreground Service alive seamlessly in WebView Bridge mode while returning to app
+            // so the next background transition NEVER hits Android 12+ ForegroundServiceStartNotAllowedException!
+            isPlaying = true
+            currentPositionMs = posMs
+            updateSessionAndNotification()
+        } else {
+            releasePlaybackLocksImmediately()
+            isForegroundStarted = false
+            runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
+            stopSelf()
+        }
         return sync
     }
 
@@ -722,6 +820,8 @@ class MediaPlaybackService : Service() {
 
         fun isNativeAudioActive(): Boolean = activeServiceInstance?.isNativeMode == true
 
+        fun isRunningInForeground(): Boolean = activeServiceInstance?.isForegroundStarted == true
+
         fun consumeNativeAudioSyncAndStop(): NativeAudioSyncState? {
             return activeServiceInstance?.consumeSyncAndStopNative()
         }
@@ -735,7 +835,15 @@ class MediaPlaybackService : Service() {
             title: String,
             artist: String
         ) {
-            runCatching {
+            val app = context.applicationContext as? RacikodeApp
+            val live = activeServiceInstance
+            if (live != null && app != null && live.isForegroundStarted) {
+                live.lockHandler.post {
+                    live.handleStartNativeYouTube(app, tabId, videoId, positionMs, durationMs, title, artist)
+                }
+                return
+            }
+            val started = runCatching {
                 val intent = Intent(context, MediaPlaybackService::class.java).apply {
                     action = ACTION_START_NATIVE_YT
                     putExtra(EXTRA_TAB_ID, tabId)
@@ -750,6 +858,10 @@ class MediaPlaybackService : Service() {
                 } else {
                     context.startService(intent)
                 }
+                true
+            }.getOrDefault(false)
+            if (!started) {
+                app?.tabManager?.onNativeAudioHandoffResult(tabId, started = false)
             }
         }
 
@@ -761,6 +873,23 @@ class MediaPlaybackService : Service() {
             positionMs: Long = -1L,
             durationMs: Long = -1L
         ) {
+            val live = activeServiceInstance
+            if (live != null && live.isForegroundStarted) {
+                live.lockHandler.post {
+                    if (live.isNativeMode) {
+                        live.ensureForegroundOrNotify()
+                        return@post
+                    }
+                    if (title.isNotBlank()) live.currentTitle = title
+                    live.currentArtist = artist.ifBlank { "BrowserGuweh" }
+                    live.isPlaying = isPlaying
+                    if (positionMs >= 0L) live.currentPositionMs = positionMs
+                    if (durationMs > 0L) live.currentDurationMs = durationMs
+                    if (isPlaying) live.acquirePlaybackLocks() else live.scheduleReleasePlaybackLocks()
+                    live.ensureForegroundOrNotify()
+                }
+                return
+            }
             runCatching {
                 val intent = Intent(context, MediaPlaybackService::class.java).apply {
                     action = ACTION_UPDATE

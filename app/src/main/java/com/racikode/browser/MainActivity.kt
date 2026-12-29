@@ -228,8 +228,17 @@ class MainActivity : ComponentActivity() {
         com.racikode.browser.browser.BrowserKeepAliveService.sync(applicationContext, prefs.keepAliveInRam)
     }
 
+    override fun onPause() {
+        super.onPause()
+        // Covers screen-lock (where onUserLeaveHint is NOT called) while Activity is still foreground
+        app.tabManager.prepareBackgroundMediaBeforeLeave()
+    }
+
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
+        // Synchronously ensure MediaPlaybackService is warm while Activity is still 100% foreground
+        // (prevents Android 12+ ForegroundServiceStartNotAllowedException when handing off in onStop!)
+        app.tabManager.prepareBackgroundMediaBeforeLeave()
         // Auto-enter Picture-in-Picture when pressing Home during fullscreen video playback!
         if (fullscreenView != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             enterVideoPipMode()

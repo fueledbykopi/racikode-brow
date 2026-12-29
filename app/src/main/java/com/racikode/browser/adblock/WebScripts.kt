@@ -810,6 +810,7 @@ object WebScripts {
             const notifyMediaState = (isPlaying, force) => {
               try {
                 if (!window.RacikodeMediaBridge) return;
+                if (!isPlaying && window.__bgNativeAudioHandoff) return;
                 const meta = resolveMeta();
                 const media = getPrimaryMedia();
                 const posMs = (media && isFinite(media.currentTime) && media.currentTime >= 0)
@@ -823,6 +824,8 @@ object WebScripts {
               } catch (_) {}
             };
 
+            window.__bgResetMediaKey = () => { lastSentKey = ''; };
+
             const anyActiveMedia = () => {
               const els = document.querySelectorAll('video, audio');
               for (let i = 0; i < els.length; i++) {
@@ -834,8 +837,15 @@ object WebScripts {
             };
 
             // Capture-phase listeners observe real HTML5 playback cleanly without fighting the player
+            origDocAdd.call(document, 'play', (e) => {
+              if (e && e.target && (e.target.tagName === 'VIDEO' || e.target.tagName === 'AUDIO')) {
+                window.__bgUserPaused = false;
+                notifyMediaState(true, false);
+              }
+            }, true);
             origDocAdd.call(document, 'playing', (e) => {
               if (e && e.target && (e.target.tagName === 'VIDEO' || e.target.tagName === 'AUDIO')) {
+                window.__bgUserPaused = false;
                 notifyMediaState(true, false);
               }
             }, true);
@@ -856,16 +866,22 @@ object WebScripts {
             }, true);
             origDocAdd.call(document, 'pause', (e) => {
               if (e && e.target && (e.target.tagName === 'VIDEO' || e.target.tagName === 'AUDIO')) {
-                setTimeout(() => notifyMediaState(anyActiveMedia(), false), 350);
+                if (window.__bgNativeAudioHandoff) return;
+                setTimeout(() => {
+                  if (window.__bgNativeAudioHandoff) return;
+                  notifyMediaState(anyActiveMedia(), false);
+                }, 350);
               }
             }, true);
             origDocAdd.call(document, 'ended', () => {
+              if (window.__bgNativeAudioHandoff) return;
               setTimeout(() => notifyMediaState(anyActiveMedia(), false), 200);
             }, true);
 
             // Gentle watchdog (every 15s, YouTube only) to auto-dismiss "Continue watching?" idle dialogs
             if (location.hostname.includes('youtube.com')) {
               setInterval(() => {
+                if (window.__bgNativeAudioHandoff) return;
                 document.querySelectorAll('yt-confirm-dialog-renderer #confirm-button, ytm-confirm-dialog-renderer button, tp-yt-paper-dialog #confirm-button').forEach(btn => {
                   const txt = (btn.textContent || '').toLowerCase();
                   if (txt.includes('yes') || txt.includes('continue') || txt.includes('ya') || txt.includes('lanjut')) {
@@ -910,6 +926,22 @@ object WebScripts {
             return 'playing';
           }
           return 'none';
+        })();
+    """
+
+    const val MEDIA_ENSURE_PLAYING_JS = """
+        (function() {
+          try {
+            window.__bgNativeAudioHandoff = false;
+            if (window.__bgUserPaused) return 'user_paused';
+            const media = Array.from(document.querySelectorAll('video, audio'));
+            const target = media.find(m => !m.paused && !m.ended) || media.find(m => m.readyState > 0) || media[0];
+            if (target && target.paused && !target.ended) {
+              target.play().catch(() => {});
+              return 'resumed';
+            }
+          } catch (_) {}
+          return 'ok';
         })();
     """
 
@@ -1416,14 +1448,18 @@ object WebScripts {
         return """
             (function() {
               try {
+                window.__bgNativeAudioHandoff = false;
+                if (typeof window.__bgResetMediaKey === 'function') window.__bgResetMediaKey();
                 const v = document.querySelector('video.html5-main-video, video');
                 if (!v) return;
                 if (isFinite($sec)) {
                   v.currentTime = (isFinite(v.duration) && v.duration > 0) ? Math.min(v.duration - 0.5, $sec) : $sec;
                 }
                 if (${if (resumePlay) "true" else "false"}) {
+                  window.__bgUserPaused = false;
                   v.play().catch(() => {});
                 } else {
+                  window.__bgUserPaused = true;
                   v.pause();
                 }
               } catch (_) {}

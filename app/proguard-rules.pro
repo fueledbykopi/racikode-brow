@@ -31,7 +31,9 @@
 -keepnames class kotlinx.coroutines.CoroutineExceptionHandler {}
 -dontwarn kotlinx.coroutines.**
 
-# AndroidX Media3 ExoPlayer
+# AndroidX Media3 ExoPlayer (Core, HLS, Extractors, OkHttp DataSource)
 -dontwarn androidx.media3.**
 -keep class androidx.media3.exoplayer.** { *; }
+-keep class androidx.media3.extractor.** { *; }
 -keep class androidx.media3.datasource.** { *; }
+-keep class androidx.media3.common.** { *; }
