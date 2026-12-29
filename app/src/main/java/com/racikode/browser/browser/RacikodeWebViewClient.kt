@@ -63,6 +63,16 @@ class RacikodeWebViewClient(
 
     @Volatile
     var currentPageUrl: String = ""
+        set(value) {
+            if (field != value) {
+                field = value
+                currentPageDomain = UrlUtils.extractDomain(value)
+            }
+        }
+
+    @Volatile
+    var currentPageDomain: String = ""
+        private set
 
     @Volatile
     var currentPageTitle: String = ""
@@ -130,7 +140,7 @@ class RacikodeWebViewClient(
             val prefs = preferencesProvider()
             val url = request.url?.toString() ?: return super.shouldInterceptRequest(view, request)
             val pageUrl = currentPageUrl.ifBlank { url }
-            val pageDomain = UrlUtils.extractDomain(pageUrl)
+            val pageDomain = currentPageDomain.ifBlank { UrlUtils.extractDomain(pageUrl) }
             val siteSettings = database.getSiteShields(pageDomain, prefs)
 
             if (prefs.shieldsEnabled && siteSettings.shieldsEnabled) {
@@ -140,7 +150,8 @@ class RacikodeWebViewClient(
                     pageUrl = pageUrl,
                     resourceType = resourceType,
                     siteSettings = siteSettings,
-                    globalShieldsEnabled = prefs.shieldsEnabled
+                    globalShieldsEnabled = prefs.shieldsEnabled,
+                    precomputedPageHost = pageDomain
                 )
 
                 if (decision.shouldBlock) {

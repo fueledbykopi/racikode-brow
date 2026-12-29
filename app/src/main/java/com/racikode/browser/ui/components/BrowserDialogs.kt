@@ -1,11 +1,16 @@
 package com.racikode.browser.ui.components
 
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ContentCopy
@@ -21,6 +26,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -31,6 +37,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
@@ -46,6 +53,7 @@ fun WebDialogHost(
     request: WebDialogRequest,
     onOpenNewTab: (String, Boolean) -> Unit,
     onOpenInNewTabGroup: (url: String, inBackground: Boolean) -> Unit = { _, _ -> },
+    onBookmarkUrl: (title: String, url: String) -> Unit = { _, _ -> },
     onDownloadUrl: (String) -> Unit,
     onShareUrl: (String) -> Unit,
     onRequestAndroidPermissions: (List<String>, () -> Unit) -> Unit,
@@ -237,62 +245,109 @@ fun WebDialogHost(
 
         is WebDialogRequest.LinkContextMenu -> {
             val targetUrl = request.url ?: request.imageUrl ?: return
-            AlertDialog(
-                onDismissRequest = onDismiss,
-                containerColor = theme.surface,
-                titleContentColor = theme.onSurface,
-                textContentColor = theme.onSurface,
-                title = {
-                    Text(
-                        text = targetUrl,
-                        fontSize = 13.sp,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                },
-                text = {
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        if (request.url != null) {
-                            ContextMenuItem(Icons.Rounded.OpenInNew, "Open in New Tab") {
-                                onOpenNewTab(request.url, false)
+            val host = com.racikode.browser.browser.UrlUtils.formatDisplayHost(targetUrl)
+            val initial = host.firstOrNull()?.uppercaseChar()?.toString() ?: "L"
+            androidx.compose.ui.window.Dialog(onDismissRequest = onDismiss) {
+                Surface(
+                    shape = RoundedCornerShape(26.dp),
+                    color = theme.surface,
+                    border = BorderStroke(0.8.dp, theme.glassBorder),
+                    tonalElevation = 8.dp,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        // Chrome-style header with circular favicon badge + title + short URL
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 18.dp, vertical = 15.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(38.dp)
+                                    .clip(androidx.compose.foundation.shape.CircleShape)
+                                    .background(theme.surfaceElevated),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = initial,
+                                    color = theme.onSurface,
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = request.title?.takeIf { it.isNotBlank() } ?: host.ifBlank { targetUrl },
+                                    color = theme.onSurface,
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = targetUrl.removePrefix("https://").removePrefix("http://"),
+                                    color = theme.onSurfaceMuted,
+                                    fontSize = 12.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(0.8.dp)
+                                .background(theme.glassBorder)
+                        )
+
+                        Column(modifier = Modifier.padding(vertical = 6.dp)) {
+                            if (request.url != null) {
+                                ChromeContextActionRow("Open in new tab") {
+                                    onOpenNewTab(request.url, false)
+                                    onDismiss()
+                                }
+                                ChromeContextActionRow("Open in new tab in group", highlight = true) {
+                                    onOpenInNewTabGroup(request.url, true)
+                                    onDismiss()
+                                }
+                                ChromeContextActionRow("Open in Incognito tab") {
+                                    onOpenNewTab(request.url, true)
+                                    onDismiss()
+                                }
+                            }
+                            ChromeContextActionRow("Copy link address") {
+                                clipboard.setText(AnnotatedString(targetUrl))
                                 onDismiss()
                             }
-                            ContextMenuItem(Icons.Rounded.GridView, "Open in New Tab Group") {
-                                onOpenInNewTabGroup(request.url, true)
-                                onDismiss()
+                            if (request.imageUrl != null) {
+                                ChromeContextActionRow("Download image") {
+                                    onDownloadUrl(request.imageUrl)
+                                    onDismiss()
+                                }
+                            } else if (request.url != null) {
+                                ChromeContextActionRow("Download link") {
+                                    onDownloadUrl(request.url)
+                                    onDismiss()
+                                }
                             }
-                            ContextMenuItem(Icons.Rounded.VisibilityOff, "Open in Private Tab") {
-                                onOpenNewTab(request.url, true)
+                            if (request.url != null) {
+                                ChromeContextActionRow("Add to bookmarks") {
+                                    onBookmarkUrl(request.title?.takeIf { it.isNotBlank() } ?: host, request.url)
+                                    onDismiss()
+                                }
+                            }
+                            ChromeContextActionRow("Share link") {
+                                onShareUrl(targetUrl)
                                 onDismiss()
                             }
                         }
-                        if (request.imageUrl != null) {
-                            ContextMenuItem(Icons.Rounded.Download, "Download Image") {
-                                onDownloadUrl(request.imageUrl)
-                                onDismiss()
-                            }
-                        } else if (request.url != null) {
-                            ContextMenuItem(Icons.Rounded.Download, "Download Link") {
-                                onDownloadUrl(request.url)
-                                onDismiss()
-                            }
-                        }
-                        ContextMenuItem(Icons.Rounded.ContentCopy, "Copy URL") {
-                            clipboard.setText(AnnotatedString(targetUrl))
-                            onDismiss()
-                        }
-                        ContextMenuItem(Icons.Rounded.Share, "Share Link") {
-                            onShareUrl(targetUrl)
-                            onDismiss()
-                        }
-                    }
-                },
-                confirmButton = {
-                    TextButton(onClick = onDismiss) {
-                        Text("Close")
                     }
                 }
-            )
+            }
         }
 
         is WebDialogRequest.ExternalAppPrompt -> {
@@ -365,9 +420,9 @@ fun WebDialogHost(
 }
 
 @Composable
-private fun ContextMenuItem(
-    icon: ImageVector,
+private fun ChromeContextActionRow(
     label: String,
+    highlight: Boolean = false,
     onClick: () -> Unit
 ) {
     val theme = LocalBrowserTheme.current
@@ -375,12 +430,16 @@ private fun ContextMenuItem(
         modifier = Modifier
             .fillMaxWidth()
             .clickable { onClick() }
-            .padding(vertical = 10.dp, horizontal = 4.dp),
+            .padding(horizontal = 20.dp, vertical = 13.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp)
+        horizontalArrangement = Arrangement.SpaceBetween
     ) {
-        Icon(icon, contentDescription = null, tint = theme.primaryAccent)
-        Text(label, color = theme.onSurface, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+        Text(
+            text = label,
+            color = if (highlight) theme.primaryAccent else theme.onSurface,
+            fontSize = 15.sp,
+            fontWeight = if (highlight) FontWeight.SemiBold else FontWeight.Normal
+        )
     }
 }
 
@@ -403,13 +462,13 @@ fun AddBookmarkDialog(
         titleContentColor = theme.onSurface,
         textContentColor = theme.onSurface,
         shape = RoundedCornerShape(22.dp),
-        title = { Text("Save to Library", fontWeight = FontWeight.Bold) },
+        title = { Text("Simpan Bookmark", fontWeight = FontWeight.Bold) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 OutlinedTextField(
                     value = title,
                     onValueChange = { title = it },
-                    label = { Text("Title") },
+                    label = { Text("Judul") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -425,7 +484,7 @@ fun AddBookmarkDialog(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("Pin to Start Page Favorites", fontSize = 13.sp)
+                    Text("Tandai sebagai Bookmark Favorit", fontSize = 13.sp)
                     Switch(checked = isFavorite, onCheckedChange = { isFavorite = it })
                 }
             }
@@ -440,12 +499,12 @@ fun AddBookmarkDialog(
                 },
                 enabled = url.isNotBlank()
             ) {
-                Text("Save")
+                Text("Simpan")
             }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) {
-                Text("Cancel")
+                Text("Batal")
             }
         }
     )

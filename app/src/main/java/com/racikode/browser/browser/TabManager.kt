@@ -47,13 +47,14 @@ class TabManager(
     private var chromiumPrewarmed = false
 
     /**
-     * Quietly warms up Chromium WebView provider & CookieManager on the first UI idle frame
-     * so the very first URL opened has zero Chromium cold-init delay.
+     * Quietly warms up Chromium WebView provider, ServiceWorker AdBlock hook & CookieManager
+     * on the first UI idle frame so cold app launch has zero Chromium init stall.
      */
     fun prewarmChromiumIfIdle() {
         if (chromiumPrewarmed) return
         chromiumPrewarmed = true
         runCatching {
+            WebViewFactory.initServiceWorkerAdBlock(adBlockEngine) { preferences.state.value }
             android.webkit.WebSettings.getDefaultUserAgent(context)
             android.webkit.CookieManager.getInstance()
         }
@@ -88,6 +89,10 @@ class TabManager(
 
     private val _webViewRecoveryVersion = MutableStateFlow(0L)
     val webViewRecoveryVersion: StateFlow<Long> = _webViewRecoveryVersion.asStateFlow()
+
+    // Isolated active-tab loading progress (0..100) so progress bar ticks NEVER recompose BrowserScreen or AndroidView!
+    private val _activeTabProgress = MutableStateFlow(0)
+    val activeTabProgress: StateFlow<Int> = _activeTabProgress.asStateFlow()
 
     private val scrollSettledRunnable = Runnable {
         _webScrollSettledVersion.value = _webScrollSettledVersion.value + 1L
@@ -137,12 +142,11 @@ class TabManager(
     var onHideFullscreenView: (() -> Unit)? = null
 
     init {
-        WebViewFactory.initServiceWorkerAdBlock(adBlockEngine) { preferences.state.value }
         restoreOrInitTabs()
     }
 
     private fun restoreOrInitTabs() {
-        val validGroupIds = database.tabGroups.value.map { it.id }.toHashSet()
+        val validGroupIds = database.loadTabGroupsNow().map { it.id }.toHashSet()
         val restored = database.loadSavedTabs().map { tab ->
             val safeGroup = if (validGroupIds.contains(tab.groupId)) tab.groupId else TabGroup.DEFAULT_GROUP_ID
             tab.copy(
@@ -293,13 +297,32 @@ class TabManager(
     }
 
     /**
-     * Opens a link inside a brand-new Tab Group (either switching to it immediately
-     * or loading silently in the background without leaving the current tab).
+     * Chrome-style "Open in new tab in group":
+     * - If the active tab is already inside a custom Tab Group, opens the link inside THAT same group.
+     * - If the active tab is an ungrouped normal tab, creates a new Tab Group containing BOTH the
+     *   current active tab AND the newly opened tab so the Bottom Tab Group Strip appears immediately!
      */
     fun openUrlInNewTabGroup(url: String, inBackground: Boolean): TabGroup {
+        val current = activeTab
+        if (current != null && !current.isPrivate &&
+            current.groupId != TabGroup.DEFAULT_GROUP_ID &&
+            current.groupId != TabGroup.PRIVATE_GROUP_ID
+        ) {
+            val existingGroup = tabGroups.value.firstOrNull { it.id == current.groupId }
+            if (existingGroup != null) {
+                createTab(
+                    isPrivate = false,
+                    initialUrl = url,
+                    select = !inBackground,
+                    groupId = existingGroup.id
+                )
+                return existingGroup
+            }
+        }
+
         val customCount = tabGroups.value.count { !it.isPrivate && !it.isDefault }
         val colorHex = TabGroup.PaletteColors[customCount % TabGroup.PaletteColors.size]
-        val hostStem = UrlUtils.extractDomain(url)
+        val hostStem = UrlUtils.extractDomain(current?.url?.takeIf { it.isNotBlank() } ?: url)
             .substringBefore('.')
             .replaceFirstChar { it.uppercaseChar() }
         val groupName = if (hostStem.isNotBlank() && hostStem.length <= 16) {
@@ -308,6 +331,16 @@ class TabManager(
             "Group ${customCount + 1}"
         }
         val created = database.createTabGroup(groupName, colorHex)
+        // Group the current normal tab into the newly created group alongside the new link tab (exact Chrome UX!)
+        if (current != null && !current.isPrivate) {
+            _tabs.update { list ->
+                list.map { tab ->
+                    if (tab.id == current.id) tab.copy(groupId = created.id, isPrivate = false) else tab
+                }
+            }
+            _activeGroupId.value = created.id
+            lastNormalGroupId = created.id
+        }
         createTab(
             isPrivate = false,
             initialUrl = url,
@@ -496,6 +529,7 @@ class TabManager(
         val target = _tabs.value.firstOrNull { it.id == tabId } ?: return
         _activeGroupId.value = target.groupId
         _activeTabId.value = tabId
+        _activeTabProgress.value = if (target.isLoading) 30 else 0
         _isBarCollapsed.value = false
         closeFindInPage()
         ensureRestoredTabLoaded(target)
@@ -1272,6 +1306,7 @@ class TabManager(
             isPrivate = tab.isPrivate,
             onPageStartedCallback = { url ->
                 adBlockEngine.resetTabCount(tabId)
+                if (tabId == _activeTabId.value) _activeTabProgress.value = 10
                 updateTab(tabId) {
                     it.copy(
                         url = url,
@@ -1282,6 +1317,7 @@ class TabManager(
                 }
             },
             onPageFinishedCallback = { url, title, canBack, canFwd ->
+                if (tabId == _activeTabId.value) _activeTabProgress.value = 100
                 updateTab(tabId) {
                     it.copy(
                         url = url,
@@ -1319,11 +1355,13 @@ class TabManager(
             preferencesProvider = { preferences.state.value },
             currentUrlProvider = { client.currentPageUrl },
             onProgressChangedCallback = { progress ->
-                updateTab(tabId) {
-                    it.copy(
-                        progress = progress,
-                        isLoading = progress in 1..99
-                    )
+                if (tabId == _activeTabId.value) {
+                    _activeTabProgress.value = progress
+                }
+                val loadingNow = progress in 1..99
+                val curTab = _tabs.value.firstOrNull { it.id == tabId }
+                if (curTab != null && curTab.isLoading != loadingNow) {
+                    updateTab(tabId) { it.copy(isLoading = loadingNow, progress = if (loadingNow) progress else 100) }
                 }
             },
             onTitleChangedCallback = { title ->

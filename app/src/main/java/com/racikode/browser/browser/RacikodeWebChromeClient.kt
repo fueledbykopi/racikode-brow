@@ -32,7 +32,16 @@ class RacikodeWebChromeClient(
     private val onDialogRequest: (WebDialogRequest) -> Unit
 ) : WebChromeClient() {
 
+    companion object {
+        // Tiny 4-byte transparent poster replaces Android System WebView's giant stretched grey play button
+        private val TRANSPARENT_VIDEO_POSTER: Bitmap by lazy {
+            Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888)
+        }
+    }
+
     private val mainHandler = Handler(Looper.getMainLooper())
+
+    override fun getDefaultVideoPoster(): Bitmap = TRANSPARENT_VIDEO_POSTER
 
     override fun onProgressChanged(view: WebView?, newProgress: Int) {
         onProgressChangedCallback(newProgress)

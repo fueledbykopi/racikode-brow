@@ -571,14 +571,6 @@ object WebScripts {
             trapGlobal('ytInitialPlayerResponse');
             trapGlobal('ytInitialData');
 
-            const origParse = JSON.parse;
-            JSON.parse = function(text, reviver) {
-              const res = origParse.call(this, text, reviver);
-              if (res && typeof res === 'object' && (res.adPlacements || res.playerAds || res.adSlots || res.playerResponse)) {
-                return pruneObj(res);
-              }
-              return res;
-            };
             const ytAdUrlRe = /(\/pagead\/|\/ptracking|\/pcs\/activeview|\/api\/stats\/ads|\/get_midroll_|youtubei\/v1\/log_event|youtubei\/v1\/ad_|adformat=)/i;
             const origFetch = window.fetch;
             if (origFetch) {
