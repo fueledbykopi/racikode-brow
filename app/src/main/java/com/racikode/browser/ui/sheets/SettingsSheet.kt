@@ -440,6 +440,15 @@ fun SettingsSheet(
                                         onApplyWebPreferences()
                                     }
                                 )
+                                if (prefs.backgroundMediaPlayback) {
+                                    SettingsDivider()
+                                    SettingsSwitchRow(
+                                        title = "Native Audio Engine (Anti Putus-Putus)",
+                                        subtitle = "Putar audio-only YouTube via ExoPlayer saat layar mati/background (hemat baterai & 0% patah-patah)",
+                                        checked = prefs.nativeYoutubeBgAudio,
+                                        onCheckedChange = { preferencesManager.setNativeYoutubeBgAudio(it) }
+                                    )
+                                }
                                 SettingsDivider()
                                 SettingsSwitchRow(
                                     title = "Widevine DRM",

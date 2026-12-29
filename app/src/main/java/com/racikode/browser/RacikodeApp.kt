@@ -14,12 +14,16 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 
+import okhttp3.ConnectionPool
+import okhttp3.OkHttpClient
+import okhttp3.Protocol
 import java.io.File
 import java.io.PrintWriter
 import java.io.StringWriter
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.concurrent.TimeUnit
 
 class RacikodeApp : Application() {
 
@@ -35,6 +39,9 @@ class RacikodeApp : Application() {
         private set
 
     lateinit var dnsResolver: DnsOverHttpsResolver
+        private set
+
+    lateinit var sharedHttpClient: OkHttpClient
         private set
 
     lateinit var filterListUpdater: FilterListUpdater
@@ -58,6 +65,15 @@ class RacikodeApp : Application() {
         preferencesManager = PreferencesManager(this)
         browserDatabase = BrowserDatabase(this)
         dnsResolver = DnsOverHttpsResolver { preferencesManager.state.value }
+        sharedHttpClient = OkHttpClient.Builder()
+            .protocols(listOf(Protocol.HTTP_2, Protocol.HTTP_1_1))
+            .connectionPool(ConnectionPool(12, 3, TimeUnit.MINUTES))
+            .dns(dnsResolver)
+            .connectTimeout(12, TimeUnit.SECONDS)
+            .readTimeout(20, TimeUnit.SECONDS)
+            .followRedirects(true)
+            .followSslRedirects(true)
+            .build()
 
         val initialPrefs = preferencesManager.state.value
         adBlockEngine = AdBlockEngine(
@@ -71,10 +87,10 @@ class RacikodeApp : Application() {
         // Load lightweight built-in core shields synchronously (<5ms) so cold startup is instantaneous
         adBlockEngine.initializeCoreAssetsOnly(this)
 
-        filterListUpdater = FilterListUpdater(this, adBlockEngine, dnsResolver)
-        videoExtractorConfigUpdater = com.racikode.browser.video.VideoExtractorConfigUpdater(this, dnsResolver)
-        downloadEngine = AdvancedDownloadEngine(this, preferencesManager, dnsResolver)
-        videoSnifferEngine = VideoSnifferEngine(dnsResolver)
+        filterListUpdater = FilterListUpdater(this, adBlockEngine, dnsResolver, sharedHttpClient)
+        videoExtractorConfigUpdater = com.racikode.browser.video.VideoExtractorConfigUpdater(this, dnsResolver, sharedHttpClient)
+        downloadEngine = AdvancedDownloadEngine(this, preferencesManager, dnsResolver, sharedHttpClient)
+        videoSnifferEngine = VideoSnifferEngine(dnsResolver, sharedHttpClient)
         tabManager = TabManager(
             context = this,
             preferences = preferencesManager,
@@ -82,10 +98,12 @@ class RacikodeApp : Application() {
             adBlockEngine = adBlockEngine,
             downloadEngine = downloadEngine,
             dnsResolver = dnsResolver,
-            videoSnifferEngine = videoSnifferEngine
+            videoSnifferEngine = videoSnifferEngine,
+            sharedHttpClient = sharedHttpClient
         )
 
-        // Load full cached filter lists off Main Thread, then auto-sync stale lists & extractor rules (every 24h)
+        // Load full cached filter lists off Main Thread (using fast binary snapshot cache when valid),
+        // then auto-sync stale lists & extractor rules (every 24h)
         appScope.launch {
             runCatching {
                 filterListUpdater.pruneDisabledCacheFiles()

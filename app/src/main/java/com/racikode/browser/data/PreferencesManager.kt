@@ -23,7 +23,7 @@ enum class BlurMode(val id: String, val displayName: String, val subtitle: Strin
 }
 
 data class BrowserPreferences(
-    val selectedTheme: BrowserThemeId = BrowserThemeId.CAKEPBET,
+    val selectedTheme: BrowserThemeId = BrowserThemeId.MINIMALIST,
     val syncAppIconWithTheme: Boolean = false,
     val pendingIconThemeId: String? = null,
     val safariBarLayout: SafariBarLayout = SafariBarLayout.TOP,
@@ -42,6 +42,7 @@ data class BrowserPreferences(
     val hasSeenOnboarding: Boolean = false,
     val desktopModeDefault: Boolean = false,
     val backgroundMediaPlayback: Boolean = true,
+    val nativeYoutubeBgAudio: Boolean = true,
     val widevineDrmEnabled: Boolean = true,
     val askBeforeOpeningApps: Boolean = true,
     val keepAliveInRam: Boolean = true,
@@ -86,7 +87,7 @@ class PreferencesManager(context: Context) {
             BlurMode.FAKE
         }
         return BrowserPreferences(
-            selectedTheme = BrowserThemeId.fromId(prefs.getString("selected_theme_v2", BrowserThemeId.CAKEPBET.id)),
+            selectedTheme = BrowserThemeId.fromId(prefs.getString("selected_theme_v3", BrowserThemeId.MINIMALIST.id)),
             syncAppIconWithTheme = prefs.getBoolean("sync_app_icon_with_theme_v2", false),
             pendingIconThemeId = prefs.getString("pending_icon_theme_id", null),
             safariBarLayout = SafariBarLayout.fromId(prefs.getString("safari_bar_layout_v2", SafariBarLayout.TOP.id)),
@@ -101,10 +102,11 @@ class PreferencesManager(context: Context) {
             blockThirdPartyCookies = prefs.getBoolean("block_3p_cookies", true),
             blockVideoClickHijack = prefs.getBoolean("block_video_click_hijack", true),
             preferNativeWebsiteDarkMode = prefs.getBoolean("prefer_native_website_dark_mode", true),
-            forceDarkWeb = prefs.getBoolean("force_dark_web_v3", false),
+            forceDarkWeb = prefs.getBoolean("force_dark_web_v4", false),
             hasSeenOnboarding = prefs.getBoolean("has_seen_onboarding_v2", false),
             desktopModeDefault = prefs.getBoolean("desktop_mode_default", false),
             backgroundMediaPlayback = prefs.getBoolean("background_media_playback", true),
+            nativeYoutubeBgAudio = prefs.getBoolean("native_yt_bg_audio", true),
             widevineDrmEnabled = prefs.getBoolean("widevine_drm_enabled", true),
             askBeforeOpeningApps = prefs.getBoolean("ask_before_opening_apps", true),
             keepAliveInRam = prefs.getBoolean("keep_alive_in_ram", true),
@@ -133,7 +135,7 @@ class PreferencesManager(context: Context) {
     }
 
     fun setTheme(theme: BrowserThemeId) {
-        prefs.edit().putString("selected_theme_v2", theme.id).apply()
+        prefs.edit().putString("selected_theme_v3", theme.id).apply()
         _state.update { it.copy(selectedTheme = theme) }
     }
 
@@ -226,7 +228,7 @@ class PreferencesManager(context: Context) {
     }
 
     fun setForceDarkWeb(enabled: Boolean) {
-        prefs.edit().putBoolean("force_dark_web_v3", enabled).apply()
+        prefs.edit().putBoolean("force_dark_web_v4", enabled).apply()
         _state.update { it.copy(forceDarkWeb = enabled) }
     }
 
@@ -276,6 +278,11 @@ class PreferencesManager(context: Context) {
     fun setBackgroundMediaPlayback(enabled: Boolean) {
         prefs.edit().putBoolean("background_media_playback", enabled).apply()
         _state.update { it.copy(backgroundMediaPlayback = enabled) }
+    }
+
+    fun setNativeYoutubeBgAudio(enabled: Boolean) {
+        prefs.edit().putBoolean("native_yt_bg_audio", enabled).apply()
+        _state.update { it.copy(nativeYoutubeBgAudio = enabled) }
     }
 
     fun setWidevineDrmEnabled(enabled: Boolean) {

@@ -22,15 +22,16 @@ import java.util.concurrent.TimeUnit
 class FilterListUpdater(
     private val context: Context,
     private val adBlockEngine: AdBlockEngine,
-    private val dns: Dns = Dns.SYSTEM
+    private val dns: Dns = Dns.SYSTEM,
+    baseHttpClient: OkHttpClient? = null
 ) {
     private val prefs = context.getSharedPreferences("racikode_filter_lists", Context.MODE_PRIVATE)
     private val cacheDir = File(context.filesDir, "adblock_cache").apply { mkdirs() }
 
-    private val httpClient = OkHttpClient.Builder()
+    private val httpClient = (baseHttpClient?.newBuilder() ?: OkHttpClient.Builder()
         .protocols(listOf(Protocol.HTTP_2, Protocol.HTTP_1_1))
         .connectionPool(ConnectionPool(8, 5, TimeUnit.MINUTES))
-        .dns(dns)
+        .dns(dns))
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(25, TimeUnit.SECONDS)
         .followRedirects(true)

@@ -29,7 +29,8 @@ import java.util.concurrent.TimeUnit
  * and HLS (.m3u8) master-playlist variant expansion.
  */
 class VideoSnifferEngine(
-    private val dns: Dns = Dns.SYSTEM
+    private val dns: Dns = Dns.SYSTEM,
+    private val baseHttpClient: OkHttpClient? = null
 ) {
     companion object {
         // Direct video files smaller than 120 KB are almost always error pages, init stubs, or hover previews
@@ -53,10 +54,10 @@ class VideoSnifferEngine(
     val scanningTabs: StateFlow<Set<String>> = _scanningTabs.asStateFlow()
 
     private val httpClient: OkHttpClient by lazy {
-        OkHttpClient.Builder()
+        (baseHttpClient?.newBuilder() ?: OkHttpClient.Builder()
             .protocols(listOf(Protocol.HTTP_2, Protocol.HTTP_1_1))
             .connectionPool(ConnectionPool(6, 2, TimeUnit.MINUTES))
-            .dns(dns)
+            .dns(dns))
             .connectTimeout(10, TimeUnit.SECONDS)
             .readTimeout(12, TimeUnit.SECONDS)
             .followRedirects(true)

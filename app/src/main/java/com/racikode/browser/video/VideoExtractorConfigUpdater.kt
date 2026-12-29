@@ -53,7 +53,8 @@ data class ExtractorUpdaterState(
  */
 class VideoExtractorConfigUpdater(
     private val context: Context,
-    private val dns: Dns = Dns.SYSTEM
+    private val dns: Dns = Dns.SYSTEM,
+    private val baseHttpClient: OkHttpClient? = null
 ) {
     companion object {
         const val DEFAULT_RULES_URL =
@@ -182,10 +183,10 @@ class VideoExtractorConfigUpdater(
     private val cacheFile = File(context.filesDir, CACHE_FILE_NAME)
 
     private val httpClient: OkHttpClient by lazy {
-        OkHttpClient.Builder()
+        (baseHttpClient?.newBuilder() ?: OkHttpClient.Builder()
             .protocols(listOf(Protocol.HTTP_2, Protocol.HTTP_1_1))
             .connectionPool(ConnectionPool(4, 3, TimeUnit.MINUTES))
-            .dns(dns)
+            .dns(dns))
             .connectTimeout(12, TimeUnit.SECONDS)
             .readTimeout(15, TimeUnit.SECONDS)
             .followRedirects(true)

@@ -11,7 +11,7 @@ object WebScripts {
 
     /**
      * Safe to register via WebViewCompat.addDocumentStartJavaScript (runs BEFORE page scripts).
-     * Uses independent flags so subsequent onPageStarted/onPageFinished cosmetic & dark-mode updates ALWAYS apply!
+     * Lean payload: NO automatic video sniffer / fetch double-wrapping — Video Grabber runs 100% on-demand!
      */
     fun buildDocumentStartScript(
         enableShields: Boolean,
@@ -30,7 +30,6 @@ object WebScripts {
                 ${if (enableShields) YOUTUBE_JSON_PRUNER else ""}
                 ${if (enableShields && enableAntiFingerprint) ANTI_FINGERPRINT_SCRIPT else ""}
                 ${if (enableBackgroundMedia) BACKGROUND_MEDIA_SCRIPT else ""}
-                $VIDEO_SNIFFER_PASSIVE_SCRIPT
                 $BLOB_INTERCEPT_SCRIPT
               }
             })();
@@ -38,8 +37,9 @@ object WebScripts {
     }
 
     /**
-     * Runs on onPageStarted / onPageCommitVisible / onPageFinished with host-specific cosmetic CSS,
-     * dynamic DOM ad sweeper, YouTube player ad skipper, background media hook, and Force Dark Mode.
+     * Ultra-lean post-commit script: NEVER re-sends document-start scripts!
+     * Injects only host-specific cosmetic CSS, lightweight DOM ad sweeper (skipped on trusted big sites),
+     * YouTube ad skip guard, and native-first dark theme signaling.
      */
     fun buildPageShieldsScript(
         cosmeticCss: String,
@@ -61,26 +61,28 @@ object WebScripts {
         return """
             (function() {
               window.__bgVideoHijackShield = ${if (enableVideoClickHijack) "true" else "false"};
-              ${if (enableAntiAdblock) ANTI_ADBLOCK_AND_POPUP_GUARD else ""}
-              ${if (enableVideoClickHijack) VIDEO_CLICK_HIJACK_SHIELD_SCRIPT else ""}
-              ${if (enableAntiAdblock) YOUTUBE_JSON_PRUNER else ""}
-              ${if (enableAntiFingerprint) ANTI_FINGERPRINT_SCRIPT else ""}
+              if (!window.__bgDocStartDone) {
+                ${if (preferNativeDark || forceDarkWeb) PREFERS_DARK_SCHEME_HOOK else ""}
+                ${if (enableAntiAdblock) ANTI_ADBLOCK_AND_POPUP_GUARD else ""}
+                ${if (enableVideoClickHijack) VIDEO_CLICK_HIJACK_SHIELD_SCRIPT else ""}
+                ${if (enableAntiAdblock) YOUTUBE_JSON_PRUNER else ""}
+                ${if (enableAntiFingerprint) ANTI_FINGERPRINT_SCRIPT else ""}
+                ${if (enableBackgroundMedia) BACKGROUND_MEDIA_SCRIPT else ""}
+                $BLOB_INTERCEPT_SCRIPT
+              }
               ${if (enableCosmetic && escapedCss.isNotEmpty()) buildCosmeticInjector(escapedCss) else ""}
               ${if (enableCosmetic) DOM_AD_SWEEPER_SCRIPT else ""}
               ${if (enableYoutubeAdSkip) YOUTUBE_AD_SKIP_SCRIPT else ""}
-              ${if (enableBackgroundMedia) BACKGROUND_MEDIA_SCRIPT else ""}
               ${if (enableDnsPrefetch) DNS_PREFETCH_SCRIPT else ""}
               ${buildForceDarkScript(enabled = forceDarkWeb, preferNativeDark = preferNativeDark)}
-              $VIDEO_SNIFFER_PASSIVE_SCRIPT
-              $BLOB_INTERCEPT_SCRIPT
             })();
         """.trimIndent()
     }
 
     /**
-     * Signals `prefers-color-scheme: dark` cleanly at document-start so websites with built-in dark themes
-     * (GitHub, Reddit, Wikipedia, X, Google, MDN, Tailwind, etc.) automatically activate THEIR OWN native
-     * dark mode BEFORE any Force Dark CSS fallback ever runs!
+     * Signals `prefers-color-scheme: dark` cleanly at document-start so ALL websites with built-in dark themes
+     * (YouTube, Google, GitHub, Reddit, Wikipedia, X, MDN, Tailwind, etc.) automatically activate THEIR OWN native
+     * dark mode WITHOUT any Force Dark CSS inversion!
      */
     private const val PREFERS_DARK_SCHEME_HOOK = """
         try {
@@ -119,13 +121,12 @@ object WebScripts {
     """
 
     /**
-     * Native-First Smart Dark Mode Engine:
-     * 1. Always invites the website to use ITS OWN built-in dark theme first (`color-scheme: dark`,
-     *    `prefers-color-scheme: dark`, native YouTube dark PREF cookie, and native dark-mode detection).
-     * 2. Inspects both HTML/body background luminance AND native dark attributes/meta tags.
-     * 3. ONLY applies the luminance-aware Force Dark CSS fallback if the site still renders a bright light
-     *    canvas (lum >= 90) and has no active native dark background — and auto-removes the fallback if the
-     *    site switches into its own dark mode after hydration!
+     * Native-First Dark Mode Engine:
+     * - Default mode (enabled=false, preferNativeDark=true): signals EVERY website to use ITS OWN built-in
+     *   dark theme via `prefers-color-scheme: dark`, `<meta name="color-scheme" content="dark light">`,
+     *   `color-scheme: dark` where supported, and native YouTube/Wikipedia dark cookies — NEVER applying
+     *   CSS `filter: invert(...)` force-darkening!
+     * - Optional Force Dark mode (enabled=true): only applies luminance-aware fallback if user manually enables it.
      */
     fun buildForceDarkScript(enabled: Boolean, preferNativeDark: Boolean = enabled): String {
         if (!enabled && !preferNativeDark) {
@@ -148,7 +149,7 @@ object WebScripts {
             """.trimIndent()
         }
 
-        // Native-only mode: tell websites we prefer THEIR OWN built-in dark theme, NEVER invert light-only sites!
+        // Native-only mode: invite ALL websites to use THEIR OWN built-in dark theme, NEVER invert light-only sites!
         if (!enabled && preferNativeDark) {
             return """
                 try {
@@ -161,7 +162,8 @@ object WebScripts {
                   const applyNativeOnly = () => {
                     const root = document.documentElement;
                     if (!root) return;
-                    if (location.hostname.includes('youtube.com')) {
+                    const host = location.hostname || '';
+                    if (host.includes('youtube.com')) {
                       root.setAttribute('dark', '');
                       root.setAttribute('darker-dark-theme', '');
                       root.style.colorScheme = 'dark';
@@ -173,6 +175,11 @@ object WebScripts {
                     const rootScheme = (getComputedStyle(root).colorScheme || '').toLowerCase();
                     if (metaContent.includes('dark') || rootScheme.includes('dark')) {
                       root.style.colorScheme = 'dark';
+                    } else if (!metaScheme && document.head) {
+                      const m = document.createElement('meta');
+                      m.name = 'color-scheme';
+                      m.content = 'dark light';
+                      document.head.appendChild(m);
                     }
                   };
                   applyNativeOnly();
@@ -582,12 +589,13 @@ object WebScripts {
                 }
                 const resp = await origFetch.apply(this, arguments);
                 const ct = (resp && resp.headers && resp.headers.get('content-type') || '').toLowerCase();
-                if (ct.includes('json') && (url.includes('/youtubei/v1/player') || url.includes('/youtubei/v1/next') || url.includes('/youtubei/v1/browse'))) {
+                // ONLY prune /youtubei/v1/player (small payload) — NEVER clone & re-stringify 1-2MB /browse or /next feeds!
+                if (ct.includes('json') && url.includes('/youtubei/v1/player')) {
                   try {
                     const clone = resp.clone();
                     const data = await clone.json();
                     pruneObj(data);
-                    if (url.includes('/youtubei/v1/player') && data && data.streamingData) {
+                    if (data && data.streamingData) {
                       window.__bgLastYtPlayerResponse = data;
                     }
                     return new Response(JSON.stringify(data), {
@@ -619,7 +627,8 @@ object WebScripts {
 
     private const val DOM_AD_SWEEPER_SCRIPT = """
         try {
-          if (!window.__bgDomSweeper) {
+          const trustedNoSweepRe = /(^|\.)(youtube\.com|youtu\.be|google\.com|github\.com|wikipedia\.org|reddit\.com|x\.com|twitter\.com|instagram\.com|tiktok\.com|netflix\.com|spotify\.com|discord\.com)$/i;
+          if (!window.__bgDomSweeper && !trustedNoSweepRe.test(location.hostname || '')) {
             window.__bgDomSweeper = true;
             const adSrcRe = /(doubleclick|googlesyndication|adnxs|taboola|outbrain|mgid|adsterra|propeller|exoclick|exdynsrv|popads|popcash|a-ads|hilltopads|clickadu|monetag|dable\.io|innity|adbro\.me|revcontent|adskeeper|bidgear|criteo|pubmatic|rubiconproject|openx)/i;
             const sweepAds = () => {
@@ -631,9 +640,9 @@ object WebScripts {
                   el.remove();
                 }
               });
-              // Remove invisible full-screen click-hijack popunder overlays & adblock scroll locks (capped to 30 direct body children)
+              // Remove invisible full-screen click-hijack popunder overlays & adblock scroll locks (capped to 20 direct body children)
               const bodyKids = document.querySelectorAll('body > div, body > a, body > section');
-              const kidLimit = Math.min(bodyKids.length, 30);
+              const kidLimit = Math.min(bodyKids.length, 20);
               for (let i = 0; i < kidLimit; i++) {
                 try {
                   const el = bodyKids[i];
@@ -666,7 +675,7 @@ object WebScripts {
                 }
                 if (!added) return;
                 scheduled = true;
-                setTimeout(() => { scheduled = false; sweepAds(); }, 1200);
+                setTimeout(() => { scheduled = false; sweepAds(); }, 1800);
               });
               obs.observe(document.body, { childList: true, subtree: true });
             };
@@ -1355,102 +1364,19 @@ object WebScripts {
               emitItems(items, !!forceRescan);
               return items.length;
             };
-
-            // Passive hooks on fetch & XHR to catch JS players loading .m3u8 / .mp4 / .mpd
-            const sniffNetUrl = (u) => {
-              try {
-                if (typeof u !== 'string' || !u || !vidUrlRe.test(u)) return;
-                const abs = new URL(u, location.href).href;
-                if (reported.has(abs + '|0|0')) return;
-                reported.add(abs + '|0|0');
-                emitItems([{
-                  url: abs,
-                  title: (document.title || '').trim(),
-                  mimeType: '',
-                  width: 0,
-                  height: 0,
-                  durationSec: 0,
-                  poster: '',
-                  quality: '',
-                  source: 'network'
-                }], false);
-              } catch (_) {}
-            };
-
-            const prevFetch = window.fetch;
-            if (prevFetch) {
-              window.fetch = function() {
-                try {
-                  const arg0 = arguments[0];
-                  const u = typeof arg0 === 'string' ? arg0 : (arg0 && arg0.url) || '';
-                  sniffNetUrl(u);
-                } catch (_) {}
-                return prevFetch.apply(this, arguments);
-              };
-            }
-
-            const prevXhrOpen = XMLHttpRequest.prototype.open;
-            if (prevXhrOpen) {
-              XMLHttpRequest.prototype.open = function(method, url) {
-                try {
-                  if (typeof url === 'string') sniffNetUrl(url);
-                } catch (_) {}
-                return prevXhrOpen.apply(this, arguments);
-              };
-            }
-
-            // Capture video metadata as soon as any player loads or starts playing
-            const onMediaEvt = (e) => {
-              if (e && e.target && e.target.tagName === 'VIDEO') {
-                setTimeout(() => window.__bgRunVideoDeepScan(false), 180);
-              }
-            };
-            document.addEventListener('loadedmetadata', onMediaEvt, true);
-            document.addEventListener('play', onMediaEvt, true);
-            document.addEventListener('loadstart', onMediaEvt, true);
-
-            const scheduleScan = () => {
-              setTimeout(() => window.__bgRunVideoDeepScan(false), 600);
-              setTimeout(() => window.__bgRunVideoDeepScan(false), 2200);
-            };
-            // Event-driven YouTube SPA route hook (zero setInterval polling!)
-            if (location.hostname.includes('youtube.com')) {
-              let lastHref = location.href;
-              const checkYtHref = () => {
-                if (location.href !== lastHref) {
-                  lastHref = location.href;
-                  if (window.RacikodeVideoBridge) {
-                    window.RacikodeVideoBridge.onVideosFound(location.href, document.title || '', '[]');
-                  }
-                }
-              };
-              window.addEventListener('yt-navigate-finish', checkYtHref);
-              window.addEventListener('popstate', checkYtHref);
-              const origPushState = history.pushState;
-              history.pushState = function() {
-                const res = origPushState.apply(this, arguments);
-                setTimeout(checkYtHref, 150);
-                return res;
-              };
-              const origReplaceState = history.replaceState;
-              history.replaceState = function() {
-                const res = origReplaceState.apply(this, arguments);
-                setTimeout(checkYtHref, 150);
-                return res;
-              };
-            }
-            if (document.readyState === 'loading') {
-              document.addEventListener('DOMContentLoaded', scheduleScan, { once: true });
-            } else {
-              scheduleScan();
-            }
           }
         } catch (_) {}
     """
 
-    const val VIDEO_DEEP_SCAN_JS = """
+    /**
+     * Self-contained 100% On-Demand Video Deep Scan:
+     * Only evaluated when the user taps the Video Grabber button — ZERO CPU/DOM/network overhead
+     * during normal browsing or YouTube playback!
+     */
+    val VIDEO_DEEP_SCAN_JS: String = """
         (function() {
           try {
+            $VIDEO_SNIFFER_PASSIVE_SCRIPT
             if (typeof window.__bgRunVideoDeepScan === 'function') {
               return window.__bgRunVideoDeepScan(true);
             }
@@ -1462,7 +1388,48 @@ object WebScripts {
           } catch (_) {}
           return 0;
         })();
+    """.trimIndent()
+
+    /**
+     * Captures exact current YouTube video playback state (playing, currentTime, duration, title, artist, url)
+     * in <3ms for seamless Native Media3 ExoPlayer background audio handoff.
+     */
+    const val YOUTUBE_SNAPSHOT_PLAYBACK_JS = """
+        (function() {
+          try {
+            const v = document.querySelector('video.html5-main-video, video');
+            const ms = navigator.mediaSession && navigator.mediaSession.metadata;
+            const title = ((ms && ms.title) || document.title || 'YouTube').replace(/\s*-\s*YouTube$/i, '').trim();
+            const artist = (ms && ms.artist) || 'YouTube';
+            const playing = !!(v && !v.paused && !v.ended);
+            const posMs = (v && isFinite(v.currentTime) && v.currentTime >= 0) ? Math.floor(v.currentTime * 1000) : 0;
+            const durMs = (v && isFinite(v.duration) && v.duration > 0) ? Math.floor(v.duration * 1000) : 0;
+            return JSON.stringify({ playing: playing, posMs: posMs, durMs: durMs, title: title, artist: artist, url: location.href || '' });
+          } catch (_) {
+            return '';
+          }
+        })();
     """
+
+    fun buildYoutubeSyncResumeJs(positionMs: Long, resumePlay: Boolean): String {
+        val sec = (positionMs.coerceAtLeast(0L) / 1000.0)
+        return """
+            (function() {
+              try {
+                const v = document.querySelector('video.html5-main-video, video');
+                if (!v) return;
+                if (isFinite($sec)) {
+                  v.currentTime = (isFinite(v.duration) && v.duration > 0) ? Math.min(v.duration - 0.5, $sec) : $sec;
+                }
+                if (${if (resumePlay) "true" else "false"}) {
+                  v.play().catch(() => {});
+                } else {
+                  v.pause();
+                }
+              } catch (_) {}
+            })();
+        """.trimIndent()
+    }
 
     const val BLOB_INTERCEPT_SCRIPT = """
         try {

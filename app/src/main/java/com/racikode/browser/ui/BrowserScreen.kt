@@ -146,14 +146,9 @@ fun BrowserScreen(
     val activeDialog by app.tabManager.activeDialog.collectAsState()
 
     val adBlockStats by app.adBlockEngine.stats.collectAsState()
-    val filterSubs by app.filterListUpdater.subscriptions.collectAsState()
-    val isUpdatingLists by app.filterListUpdater.isUpdatingAll.collectAsState()
-    val extractorState by app.videoExtractorConfigUpdater.state.collectAsState()
     val downloads by app.downloadEngine.downloads.collectAsState()
     val detectedVideosByTab by app.videoSnifferEngine.detectedVideosByTab.collectAsState()
     val scanningVideoTabs by app.videoSnifferEngine.scanningTabs.collectAsState()
-    val bookmarks by app.browserDatabase.bookmarks.collectAsState()
-    val history by app.browserDatabase.history.collectAsState()
 
     val activeTab = tabs.firstOrNull { it.id == activeTabId }
         ?: tabs.firstOrNull()
@@ -285,9 +280,9 @@ fun BrowserScreen(
 
     val isImeVisible = WindowInsets.ime.getBottom(density) > 0
 
-    // Exact WebView bottom clearance matching the real height of every bottom bar layout so the bottom
-    // pill/dock NEVER covers website navigation bars (especially YouTube's bottom navigation bar!).
-    val targetBottomClearance = if (isImeVisible || isSpeedMode) {
+    // Non-animated WebView bottom clearance: keeps website bottom nav bars (like YouTube) uncovered
+    // WITHOUT triggering 60fps WebView resize/reflow storms while scrolling!
+    val webViewBottomClearance = if (isImeVisible || isSpeedMode) {
         0.dp
     } else {
         when (prefs.safariBarLayout) {
@@ -296,15 +291,6 @@ fun BrowserScreen(
             SafariBarLayout.COMPACT -> if (isBarCollapsed) 46.dp else 68.dp
             SafariBarLayout.BOTTOM -> if (isBarCollapsed) 46.dp else 112.dp
         }
-    }
-    val webViewBottomClearance = if (isSpeedMode) {
-        0.dp
-    } else {
-        animateDpAsState(
-            targetValue = targetBottomClearance,
-            animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
-            label = "webview_bottom_clearance"
-        ).value
     }
 
     val openEllipsisMenu = {
@@ -481,9 +467,17 @@ fun BrowserScreen(
                                         child.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
                                     }
                                 } else {
-                                    if (child.visibility != View.VISIBLE) child.visibility = View.VISIBLE
-                                    if (child.alpha != 0f) child.alpha = 0f
-                                    if (child.translationX != 20000f) child.translationX = 20000f
+                                    // Keep offscreen View.VISIBLE ONLY for an active WebView media tab;
+                                    // set every other idle tab to View.GONE so it consumes 0 GPU VRAM & 0 layout!
+                                    val keepMediaAlive = app.tabManager.isWebViewProtectedFromDetach(child)
+                                    if (keepMediaAlive) {
+                                        if (child.visibility != View.VISIBLE) child.visibility = View.VISIBLE
+                                        if (child.alpha != 0f) child.alpha = 0f
+                                        if (child.translationX != 20000f) child.translationX = 20000f
+                                    } else {
+                                        if (child.visibility != View.GONE) child.visibility = View.GONE
+                                        if (child.translationX != 0f) child.translationX = 0f
+                                    }
                                     if (child.isFocusable) child.isFocusable = false
                                     if (child.isFocusableInTouchMode) child.isFocusableInTouchMode = false
                                     if (child.importantForAccessibility != View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS) {
@@ -495,8 +489,8 @@ fun BrowserScreen(
                                 activeWv.bringToFront()
                             }
 
-                            // Cap attached idle non-media WebViews tightly in Speed Mode (1 active) to minimize RAM usage
-                            val maxAttachedWebViews = if (isSpeedMode) 1 else 6
+                            // Cap attached idle non-media WebViews tightly to minimize RAM/VRAM usage
+                            val maxAttachedWebViews = if (isSpeedMode) 1 else 3
                             if (container.childCount > maxAttachedWebViews) {
                                 for (i in 0 until container.childCount) {
                                     val candidate = container.getChildAt(i)
@@ -512,6 +506,7 @@ fun BrowserScreen(
 
                 // Layer StartPage cleanly above the persistent WebView host when on a Start Page tab
                 if (activeTab.isStartPage) {
+                    val bookmarks by app.browserDatabase.bookmarks.collectAsState()
                     StartPage(
                         isPrivate = activeTab.isPrivate,
                         activeGroup = activeGroup,
@@ -785,6 +780,8 @@ fun BrowserScreen(
             enter = fadeIn(),
             exit = fadeOut()
         ) {
+            val bookmarks by app.browserDatabase.bookmarks.collectAsState()
+            val history by app.browserDatabase.history.collectAsState()
             UrlSearchOverlay(
                 currentUrl = activeTab.url,
                 activeSearchEngine = prefs.searchEngine,
@@ -903,6 +900,8 @@ fun BrowserScreen(
             app.browserDatabase.getSiteShields(domain, prefs)
         }
         var currentSiteSettings by remember(domain) { mutableStateOf(initialSiteSettings) }
+        val filterSubs by app.filterListUpdater.subscriptions.collectAsState()
+        val isUpdatingLists by app.filterListUpdater.isUpdatingAll.collectAsState()
 
         ShieldsSheet(
             domain = domain,
@@ -1135,6 +1134,7 @@ fun BrowserScreen(
     }
 
     if (showVideoGrabber) {
+        val extractorState by app.videoExtractorConfigUpdater.state.collectAsState()
         VideoGrabberSheet(
             pageUrl = activeTab.url,
             videos = activeTabVideos,
@@ -1204,6 +1204,8 @@ fun BrowserScreen(
     }
 
     if (showLibrary) {
+        val bookmarks by app.browserDatabase.bookmarks.collectAsState()
+        val history by app.browserDatabase.history.collectAsState()
         val currentBookmarked = !activeTab.isStartPage &&
             activeTab.url.isNotBlank() &&
             bookmarks.any { it.url == activeTab.url }
@@ -1242,6 +1244,7 @@ fun BrowserScreen(
     }
 
     if (showSettings) {
+        val extractorState by app.videoExtractorConfigUpdater.state.collectAsState()
         SettingsSheet(
             prefs = prefs,
             preferencesManager = app.preferencesManager,

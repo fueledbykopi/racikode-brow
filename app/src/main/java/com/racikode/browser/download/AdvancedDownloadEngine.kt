@@ -59,7 +59,8 @@ import javax.crypto.spec.SecretKeySpec
 class AdvancedDownloadEngine(
     private val context: Context,
     private val preferences: PreferencesManager,
-    private val dns: Dns = Dns.SYSTEM
+    private val dns: Dns = Dns.SYSTEM,
+    baseHttpClient: OkHttpClient? = null
 ) {
     private val db = DownloadDatabase(context)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -70,10 +71,10 @@ class AdvancedDownloadEngine(
 
     private var semaphore = Semaphore(preferences.state.value.maxConcurrentDownloads)
 
-    private val httpClient = OkHttpClient.Builder()
+    private val httpClient = (baseHttpClient?.newBuilder() ?: OkHttpClient.Builder()
         .protocols(listOf(Protocol.HTTP_2, Protocol.HTTP_1_1))
         .connectionPool(ConnectionPool(16, 5, TimeUnit.MINUTES))
-        .dns(dns)
+        .dns(dns))
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(35, TimeUnit.SECONDS)
         .followRedirects(true)

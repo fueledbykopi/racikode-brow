@@ -16,8 +16,9 @@ class AppIconManagerTest {
     }
 
     @Test
-    fun defaultsToCakepbetTheme() {
-        assertEquals(BrowserThemeId.CAKEPBET, BrowserThemeId.fromId(null))
+    fun defaultsToMinimalistCleanTheme() {
+        assertEquals(BrowserThemeId.MINIMALIST, BrowserThemeId.fromId(null))
+        assertEquals("com.racikode.browser.LauncherMinimalist", AppIconManager.aliasNameFor(BrowserThemeId.MINIMALIST))
         assertEquals("com.racikode.browser.LauncherCakepbet", AppIconManager.aliasNameFor(BrowserThemeId.CAKEPBET))
     }
 

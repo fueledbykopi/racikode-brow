@@ -38,10 +38,10 @@ enum class BrowserThemeId(
     val subtitle: String,
     val badgeTag: String
 ) {
-    CAKEPBET("cakepbet", "Cakepbet", "iOS Safari Terbaru • Live Frosted Blur Glass", "DEFAULT"),
+    MINIMALIST("minimalist", "Minimalist Clean", "Ultra-Clean Matte Graphite • Default & Cepat", "DEFAULT"),
+    CAKEPBET("cakepbet", "Cakepbet", "iOS Safari Terbaru • Live Frosted Blur Glass", "iOS"),
     SPEED_MODE("speed_mode", "Speed Mode", "Ultra Minimal • RAM Terendah • Tanpa Efek Blur", "FAST"),
-    MINIMALIST("minimalist", "Minimalist Clean", "Ultra-Clean Matte Graphite & Pure Frosted Glass", "CLEAN"),
-    IOS_LIGHT("ios_light", "Safari Glass", "Crisp Liquid Frost Light & Sapphire", "iOS"),
+    IOS_LIGHT("ios_light", "Safari Glass", "Crisp Liquid Frost Light & Sapphire", "LIGHT"),
     DARK_AMOLED("dark_amoled", "Dark AMOLED", "Pure Pitch Black & Electric Blue", "OLED"),
     GTA6("gta6", "GTA 6 Vice", "Leonida Neon Sunset, Magenta & Aqua", "VI"),
     TECH("tech", "Tech Blueprint", "Precision Cyan Matrix & Emerald HUD", "DEV"),
@@ -51,7 +51,7 @@ enum class BrowserThemeId(
 
     companion object {
         fun fromId(id: String?): BrowserThemeId {
-            return entries.firstOrNull { it.id == id } ?: CAKEPBET
+            return entries.firstOrNull { it.id == id } ?: MINIMALIST
         }
     }
 }
