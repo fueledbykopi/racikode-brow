@@ -1536,6 +1536,26 @@ class TabManager(
         }
     }
 
+    @Volatile
+    private var lastThumbTabId: String? = null
+
+    @Volatile
+    private var lastThumbUrl: String? = null
+
+    @Volatile
+    private var lastThumbMs: Long = 0L
+
+    private val persistExecutor = java.util.concurrent.Executors.newSingleThreadExecutor { r ->
+        Thread(r, "BrowserGuwehTabPersist").apply { isDaemon = true }
+    }
+
+    private val persistTabsRunnable = Runnable {
+        val snapshot = _tabs.value
+        persistExecutor.execute {
+            runCatching { database.saveOpenTabsSnapshot(snapshot) }
+        }
+    }
+
     fun captureThumbnailForActiveTab() {
         val prefs = preferences.state.value
         if (prefs.selectedTheme == com.racikode.browser.ui.theme.BrowserThemeId.SPEED_MODE ||
@@ -1545,16 +1565,24 @@ class TabManager(
         }
         val tab = activeTab ?: return
         if (tab.isStartPage) return
+        val now = System.currentTimeMillis()
+        // Skip redundant software wv.draw() rasterization if we already captured this exact tab+URL within 8 seconds
+        if (tab.thumbnail != null && lastThumbTabId == tab.id && lastThumbUrl == tab.url && (now - lastThumbMs) < 8_000L) {
+            return
+        }
         val wv = webViews[tab.id] ?: return
         if (wv.width <= 0 || wv.height <= 0) return
         runCatching {
-            val scale = 0.20f
-            val bmpWidth = (wv.width * scale).toInt().coerceAtLeast(96)
-            val bmpHeight = (wv.height * scale).toInt().coerceAtLeast(128)
+            val scale = 0.15f
+            val bmpWidth = (wv.width * scale).toInt().coerceAtLeast(80)
+            val bmpHeight = (wv.height * scale).toInt().coerceAtLeast(112)
             val bitmap = Bitmap.createBitmap(bmpWidth, bmpHeight, Bitmap.Config.RGB_565)
             val canvas = Canvas(bitmap)
             canvas.scale(scale, scale)
             wv.draw(canvas)
+            lastThumbTabId = tab.id
+            lastThumbUrl = tab.url
+            lastThumbMs = now
             updateTab(tab.id) { it.copy(thumbnail = bitmap) }
             // Keep at most MAX_CACHED_THUMBNAILS bitmaps in RAM across all tabs
             val tabsWithThumbs = _tabs.value.filter { it.thumbnail != null && it.id != tab.id }
@@ -1610,7 +1638,8 @@ class TabManager(
     }
 
     private fun persistTabs() {
-        runCatching { database.saveOpenTabsSnapshot(_tabs.value) }
+        mainHandler.removeCallbacks(persistTabsRunnable)
+        mainHandler.postDelayed(persistTabsRunnable, 350L)
     }
 
     private fun destroyWebView(tabId: String, clearVideos: Boolean = true, clearSavedState: Boolean = true) {

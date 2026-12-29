@@ -150,9 +150,14 @@ fun BrowserScreen(
     val detectedVideosByTab by app.videoSnifferEngine.detectedVideosByTab.collectAsState()
     val scanningVideoTabs by app.videoSnifferEngine.scanningTabs.collectAsState()
 
-    val activeTab = tabs.firstOrNull { it.id == activeTabId }
-        ?: tabs.firstOrNull()
-        ?: BrowserTab(id = "fallback", isStartPage = true)
+    val activeTab = remember(tabs, activeTabId) {
+        tabs.firstOrNull { it.id == activeTabId }
+            ?: tabs.firstOrNull()
+            ?: BrowserTab(id = "fallback", isStartPage = true)
+    }
+    val visibleTabCount = remember(tabs, activeTab.isPrivate) {
+        if (activeTab.isPrivate) tabs.count { it.isPrivate } else tabs.count { !it.isPrivate }
+    }
     val activeTabVideos = remember(detectedVideosByTab, activeTab.id, activeTab.isStartPage) {
         if (activeTab.isStartPage) emptyList() else detectedVideosByTab[activeTab.id].orEmpty()
     }
@@ -242,7 +247,8 @@ fun BrowserScreen(
             activityWindow = activityWindow,
             blurHolder = blurHolder,
             blurIntensity = prefs.blurIntensity,
-            suppressed = showTabSwitcher || showUrlSearch
+            chromeUiStyle = prefs.chromeUiStyle,
+            suppressed = showTabSwitcher || showUrlSearch || showAppearanceSheet || showSettings || showEllipsisPopover
         )
     }
 
@@ -372,6 +378,7 @@ fun BrowserScreen(
             } else if (useChromeUi && !activeTab.isStartPage) {
                 ChromeUpgradedTopBar(
                     tab = activeTab,
+                    uiStyle = prefs.chromeUiStyle,
                     shieldsEnabled = prefs.shieldsEnabled,
                     adBlockStatsFlow = app.adBlockEngine.stats,
                     activeProgressFlow = app.tabManager.activeTabProgress,
@@ -506,15 +513,15 @@ fun BrowserScreen(
                 }
             }
 
-            // Chrome Bottom Bar + Bottom Tab Group Strip (sits cleanly below WebView -> 0 overlap & 0 scroll reflow!)
+            // Chrome/iOS Bottom Bar + Bottom Tab Group Strip (sits cleanly below WebView -> 0 overlap & 0 scroll reflow!)
             if (useChromeUi && !isImeVisible) {
-                val visibleTabCount = if (activeTab.isPrivate) tabs.count { it.isPrivate } else tabs.count { !it.isPrivate }
                 ChromeBottomNavigationStack(
                     activeTab = activeTab,
                     activeGroup = activeGroup,
                     tabsInCustomGroup = tabsInCurrentGroup,
                     totalVisibleTabCount = visibleTabCount,
                     swipeTabsEnabled = prefs.swipeTabsEnabled,
+                    uiStyle = prefs.chromeUiStyle,
                     onOpenGroupSheet = { gid ->
                         app.tabManager.captureThumbnailForActiveTab()
                         initialOpenGroupIdForSwitcher = gid
@@ -1020,6 +1027,7 @@ fun BrowserScreen(
             onSelectBlurMode = { app.preferencesManager.setBlurMode(it) },
             onBlurIntensityChange = { app.preferencesManager.setBlurIntensity(it) },
             onSelectBarLayout = { layout -> app.preferencesManager.setSafariBarLayout(layout) },
+            onSelectChromeUiStyle = { style -> app.preferencesManager.setChromeUiStyle(style) },
             onOpenToolbarCustomization = { showToolbarCustomization = true },
             onOpenEyeCare = { showEyeCareSheet = true },
             onToggleNativeWebDark = {
@@ -1477,6 +1485,7 @@ private fun RealBlurSamplerEffect(
     activityWindow: android.view.Window?,
     blurHolder: LiveBarBlurHolder,
     blurIntensity: Float,
+    chromeUiStyle: com.racikode.browser.browser.ChromeUiStyle,
     suppressed: Boolean
 ) {
     val density = LocalDensity.current
@@ -1487,12 +1496,14 @@ private fun RealBlurSamplerEffect(
         activeTab.url,
         activeTab.isStartPage,
         activeTab.isLoading,
+        activeTab.title,
         scrollSettledVersion,
         blurIntensity,
+        chromeUiStyle,
         suppressed
     ) {
         if (suppressed) return@LaunchedEffect
-        val stripPx = with(density) { 74.dp.roundToPx() }
+        val stripPx = with(density) { 88.dp.roundToPx() }
         val sampleOnce = {
             val wv = app.tabManager.getActiveWebViewIfCreated()
             if (wv != null && wv.isAttachedToWindow && wv.width > 0 && wv.height > 0) {
@@ -1516,9 +1527,11 @@ private fun RealBlurSamplerEffect(
                 }
             }
         }
+        // Small settle delay ensures dismissed sheets/scrims are gone before capturing real web pixels
+        delay(80L)
         sampleOnce()
         if (!activeTab.isLoading) {
-            delay(280L)
+            delay(480L)
             sampleOnce()
         }
     }

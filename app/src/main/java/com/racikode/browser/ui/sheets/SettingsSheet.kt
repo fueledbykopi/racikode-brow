@@ -166,7 +166,7 @@ fun SettingsSheet(
                                     subtitle = if (theme.isSpeedMode) {
                                         "Speed Mode (Ultra Minimal • Tanpa Blur)"
                                     } else {
-                                        "${prefs.selectedTheme.displayName} • Blur ${(prefs.blurIntensity * 100f).toInt()}%"
+                                        "${prefs.chromeUiStyle.displayName} • ${prefs.blurMode.displayName} ${(prefs.blurIntensity * 100f).toInt()}%"
                                     },
                                     onClick = { onDismiss(); onOpenAppearance() }
                                 )

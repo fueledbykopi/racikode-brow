@@ -496,7 +496,10 @@ class RacikodeWebViewClient(
                 forceDarkWeb = prefs.forceDarkWeb,
                 preferNativeDark = WebViewFactory.shouldPreferNativeDarkWeb(prefs),
                 enableBackgroundMedia = prefs.backgroundMediaPlayback,
-                enableDnsPrefetch = prefs.dnsPrefetchEnabled
+                enableDnsPrefetch = prefs.dnsPrefetchEnabled,
+                includeDocumentStartFallback = !androidx.webkit.WebViewFeature.isFeatureSupported(
+                    androidx.webkit.WebViewFeature.DOCUMENT_START_SCRIPT
+                )
             )
             view.evaluateJavascript(js, null)
         }
