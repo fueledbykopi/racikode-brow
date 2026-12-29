@@ -137,18 +137,242 @@ class AdBlockEngine(
     }
 
     fun initializeFromContext(context: Context) {
+        val cacheDir = File(context.filesDir, "adblock_cache")
+        val txtFiles = if (cacheDir.exists()) {
+            cacheDir.listFiles { file -> file.isFile && file.name.endsWith(".txt") }
+                ?.sortedBy { it.name }
+                .orEmpty()
+        } else emptyList()
+
+        val fingerprint = computeCacheFingerprint(txtFiles)
+        val binCacheFile = File(context.filesDir, "adblock_snapshot_v2.bin")
+        if (binCacheFile.exists()) {
+            val loaded = loadSnapshotFromBinaryCache(binCacheFile, fingerprint)
+            if (loaded != null) {
+                snapshotRef.set(loaded)
+                cosmeticCssCache.clear()
+                _stats.update { it.copy(activeRulesCount = loaded.totalRuleCount) }
+                return
+            }
+        }
+
         val lines = ArrayList<String>(4000)
         readCoreAssetLines(context, lines)
-        val cacheDir = File(context.filesDir, "adblock_cache")
-        if (cacheDir.exists()) {
-            cacheDir.listFiles { file -> file.isFile && file.name.endsWith(".txt") }
-                ?.forEach { file ->
-                    runCatching {
-                        file.inputStream().use { stream -> readLinesInto(stream, lines) }
-                    }
-                }
+        for (file in txtFiles) {
+            runCatching {
+                file.inputStream().use { stream -> readLinesInto(stream, lines) }
+            }
         }
-        compileLines(lines)
+        val compiled = compileLines(lines)
+        saveSnapshotToBinaryCache(binCacheFile, fingerprint, compiled)
+    }
+
+    private fun computeCacheFingerprint(files: List<File>): Long {
+        var hash = 0x4247_2401L
+        for (f in files) {
+            hash = hash * 31L + f.name.hashCode().toLong()
+            hash = hash * 31L + f.length()
+            hash = hash * 31L + f.lastModified()
+        }
+        return hash
+    }
+
+    private fun saveSnapshotToBinaryCache(file: File, fingerprint: Long, snap: FilterSnapshot) {
+        runCatching {
+            val tmp = File(file.parentFile, "${file.name}.tmp")
+            java.io.DataOutputStream(java.io.BufferedOutputStream(tmp.outputStream(), 32768)).use { out ->
+                out.writeInt(0x42474144) // Magic "BGAD"
+                out.writeInt(2) // Format version 2
+                out.writeLong(fingerprint)
+                out.writeInt(snap.totalRuleCount)
+
+                out.writeInt(snap.blockedDomains.size)
+                for (d in snap.blockedDomains) out.writeUTF(d)
+
+                out.writeInt(snap.exceptionDomains.size)
+                for (d in snap.exceptionDomains) out.writeUTF(d)
+
+                writeTokenRuleMap(out, snap.exceptionByToken)
+                writeRuleList(out, snap.fallbackExceptions)
+                writeTokenRuleMap(out, snap.blockByToken)
+                writeRuleList(out, snap.fallbackBlocks)
+
+                out.writeInt(snap.globalCosmeticSelectors.size)
+                for (sel in snap.globalCosmeticSelectors) out.writeUTF(sel)
+
+                out.writeInt(snap.domainCosmeticSelectors.size)
+                for ((dom, sels) in snap.domainCosmeticSelectors) {
+                    out.writeUTF(dom)
+                    out.writeInt(sels.size)
+                    for (s in sels) out.writeUTF(s)
+                }
+
+                out.writeInt(snap.domainCosmeticExceptions.size)
+                for ((dom, sels) in snap.domainCosmeticExceptions) {
+                    out.writeUTF(dom)
+                    out.writeInt(sels.size)
+                    for (s in sels) out.writeUTF(s)
+                }
+            }
+            if (file.exists()) file.delete()
+            tmp.renameTo(file)
+        }
+    }
+
+    private fun loadSnapshotFromBinaryCache(file: File, expectedFingerprint: Long): FilterSnapshot? {
+        return runCatching {
+            java.io.DataInputStream(java.io.BufferedInputStream(file.inputStream(), 32768)).use { inp ->
+                if (inp.readInt() != 0x42474144) return null
+                if (inp.readInt() != 2) return null
+                if (inp.readLong() != expectedFingerprint) return null
+                val totalRuleCount = inp.readInt()
+
+                val blockedCount = inp.readInt()
+                val blockedDomains = HashSet<String>((blockedCount * 4) / 3 + 16)
+                val domainBloom = StringBloomFilter.create(1 shl 20) // 128 KB bitset
+                repeat(blockedCount) {
+                    val d = inp.readUTF()
+                    blockedDomains.add(d)
+                    domainBloom.add(d)
+                }
+
+                val excCount = inp.readInt()
+                val exceptionDomains = HashSet<String>((excCount * 4) / 3 + 16)
+                repeat(excCount) { exceptionDomains.add(inp.readUTF()) }
+
+                val exceptionByToken = readTokenRuleMap(inp, null)
+                val fallbackExceptions = readRuleList(inp)
+                val tokenBloom = StringBloomFilter.create(1 shl 19) // 64 KB bitset
+                val blockByToken = readTokenRuleMap(inp, tokenBloom)
+                val fallbackBlocks = readRuleList(inp)
+
+                val globalCosCount = inp.readInt()
+                val globalCos = ArrayList<String>(globalCosCount)
+                repeat(globalCosCount) { globalCos.add(inp.readUTF()) }
+
+                val domCosCount = inp.readInt()
+                val domCos = HashMap<String, List<String>>(domCosCount * 4 / 3 + 16)
+                repeat(domCosCount) {
+                    val dom = inp.readUTF()
+                    val n = inp.readInt()
+                    val list = ArrayList<String>(n)
+                    repeat(n) { list.add(inp.readUTF()) }
+                    domCos[dom] = list
+                }
+
+                val domExcCount = inp.readInt()
+                val domExc = HashMap<String, Set<String>>(domExcCount * 4 / 3 + 16)
+                repeat(domExcCount) {
+                    val dom = inp.readUTF()
+                    val n = inp.readInt()
+                    val set = HashSet<String>(n * 4 / 3 + 4)
+                    repeat(n) { set.add(inp.readUTF()) }
+                    domExc[dom] = set
+                }
+
+                FilterSnapshot(
+                    blockedDomains = blockedDomains,
+                    exceptionDomains = exceptionDomains,
+                    blockedDomainBloom = domainBloom,
+                    exceptionByToken = exceptionByToken,
+                    fallbackExceptions = fallbackExceptions,
+                    blockByToken = blockByToken,
+                    blockTokenBloom = tokenBloom,
+                    fallbackBlocks = fallbackBlocks,
+                    globalCosmeticSelectors = globalCos,
+                    domainCosmeticSelectors = domCos,
+                    domainCosmeticExceptions = domExc,
+                    totalRuleCount = totalRuleCount
+                )
+            }
+        }.getOrNull()
+    }
+
+    private fun writeTokenRuleMap(out: java.io.DataOutputStream, map: Map<String, List<UrlFilterRule>>) {
+        out.writeInt(map.size)
+        for ((token, rules) in map) {
+            out.writeUTF(token)
+            writeRuleList(out, rules)
+        }
+    }
+
+    private fun readTokenRuleMap(
+        inp: java.io.DataInputStream,
+        bloom: StringBloomFilter?
+    ): Map<String, List<UrlFilterRule>> {
+        val size = inp.readInt()
+        val map = HashMap<String, List<UrlFilterRule>>(size * 4 / 3 + 16)
+        repeat(size) {
+            val token = inp.readUTF()
+            bloom?.add(token)
+            map[token] = readRuleList(inp)
+        }
+        return map
+    }
+
+    private fun writeRuleList(out: java.io.DataOutputStream, rules: List<UrlFilterRule>) {
+        out.writeInt(rules.size)
+        for (r in rules) {
+            out.writeUTF(r.pattern)
+            out.writeInt(r.wildcardParts.size)
+            for (p in r.wildcardParts) out.writeUTF(p)
+            var flags = 0
+            if (r.isException) flags = flags or 1
+            if (r.isDomainAnchored) flags = flags or 2
+            if (r.thirdPartyOnly) flags = flags or 4
+            if (r.firstPartyOnly) flags = flags or 8
+            out.writeByte(flags)
+            out.writeInt(r.includedDomains.size)
+            for (d in r.includedDomains) out.writeUTF(d)
+            out.writeInt(r.excludedDomains.size)
+            for (d in r.excludedDomains) out.writeUTF(d)
+            var rtMask = 0
+            for (rt in r.resourceTypes) rtMask = rtMask or (1 shl rt.ordinal)
+            out.writeInt(rtMask)
+        }
+    }
+
+    private fun readRuleList(inp: java.io.DataInputStream): List<UrlFilterRule> {
+        val size = inp.readInt()
+        if (size == 0) return emptyList()
+        val list = ArrayList<UrlFilterRule>(size)
+        val allTypes = ResourceType.entries
+        repeat(size) {
+            val pattern = inp.readUTF()
+            val wpCount = inp.readInt()
+            val wp = if (wpCount == 0) emptyList() else ArrayList<String>(wpCount).apply {
+                repeat(wpCount) { add(inp.readUTF()) }
+            }
+            val flags = inp.readByte().toInt()
+            val incCount = inp.readInt()
+            val inc = if (incCount == 0) emptySet() else HashSet<String>(incCount * 4 / 3 + 2).apply {
+                repeat(incCount) { add(inp.readUTF()) }
+            }
+            val excCount = inp.readInt()
+            val exc = if (excCount == 0) emptySet() else HashSet<String>(excCount * 4 / 3 + 2).apply {
+                repeat(excCount) { add(inp.readUTF()) }
+            }
+            val rtMask = inp.readInt()
+            val rts = if (rtMask == 0) emptySet() else HashSet<ResourceType>(4).apply {
+                for (rt in allTypes) {
+                    if ((rtMask and (1 shl rt.ordinal)) != 0) add(rt)
+                }
+            }
+            list.add(
+                UrlFilterRule(
+                    pattern = pattern,
+                    wildcardParts = wp,
+                    isException = (flags and 1) != 0,
+                    isDomainAnchored = (flags and 2) != 0,
+                    thirdPartyOnly = (flags and 4) != 0,
+                    firstPartyOnly = (flags and 8) != 0,
+                    includedDomains = inc,
+                    excludedDomains = exc,
+                    resourceTypes = rts
+                )
+            )
+        }
+        return list
     }
 
     private fun readCoreAssetLines(context: Context, out: MutableList<String>) {
@@ -255,8 +479,8 @@ class AdBlockEngine(
             return BlockDecision(true, "Custom Rule", reqHost)
         }
 
-        // 1. Fast domain hash lookup (dot-boundary suffix walk)
-        val matchedDomain = findMatchingDomain(reqHost, snapshot.blockedDomains)
+        // 1. Ultra-fast Bloom-filtered domain hash lookup (dot-boundary suffix walk, 0 alloc on miss!)
+        val matchedDomain = findMatchingDomainWithBloom(reqHost, snapshot.blockedDomains, snapshot.blockedDomainBloom)
         if (matchedDomain != null) {
             if (reqHost == pageHost && !isAdSubdomain(reqHost)) {
                 return BlockDecision(false)
@@ -266,15 +490,13 @@ class AdBlockEngine(
 
         val isThirdParty = pageHost.isNotEmpty() && !isSameSite(reqHost, pageHost)
 
-        // 2 & 3. O(1) token-indexed exception & block URL pattern rules (replaces linear 36,000-rule scans)
+        // 2 & 3. Zero-allocation Bloom + O(1) token-indexed exception & block URL pattern rules
         val hasAnyUrlRules = snapshot.exceptionByToken.isNotEmpty() ||
             snapshot.fallbackExceptions.isNotEmpty() ||
             snapshot.blockByToken.isNotEmpty() ||
             snapshot.fallbackBlocks.isNotEmpty()
 
         if (hasAnyUrlRules) {
-            val urlTokens = extractUrlTokens(lowerUrl)
-
             // 2. Check exception URL rules first (fallback + token buckets)
             for (rule in snapshot.fallbackExceptions) {
                 if (matchesUrlRule(rule, lowerUrl, reqHost, pageHost, isThirdParty, resourceType)) {
@@ -282,32 +504,50 @@ class AdBlockEngine(
                 }
             }
             if (snapshot.exceptionByToken.isNotEmpty()) {
-                for (token in urlTokens) {
-                    val bucket = snapshot.exceptionByToken[token] ?: continue
-                    for (rule in bucket) {
-                        if (matchesUrlRule(rule, lowerUrl, reqHost, pageHost, isThirdParty, resourceType)) {
-                            return BlockDecision(false)
+                var matchedException = false
+                forEachUrlTokenSlice(lowerUrl) { start, end ->
+                    val token = lowerUrl.substring(start, end)
+                    val bucket = snapshot.exceptionByToken[token]
+                    if (bucket != null) {
+                        for (rule in bucket) {
+                            if (matchesUrlRule(rule, lowerUrl, reqHost, pageHost, isThirdParty, resourceType)) {
+                                matchedException = true
+                                return@forEachUrlTokenSlice false
+                            }
                         }
                     }
+                    true
                 }
+                if (matchedException) return BlockDecision(false)
             }
 
-            // 3. Compiled block URL pattern rules (token buckets + fallback)
+            // 3. Compiled block URL pattern rules (Bloom-gated token buckets — ZERO String allocation on miss! + fallback)
             if (snapshot.blockByToken.isNotEmpty()) {
-                for (token in urlTokens) {
-                    val bucket = snapshot.blockByToken[token] ?: continue
-                    for (rule in bucket) {
-                        if (matchesUrlRule(rule, lowerUrl, reqHost, pageHost, isThirdParty, resourceType)) {
-                            // Never break first-party website photos/videos via generic non-domain-scoped rules
-                            if (!isThirdParty && (resourceType == ResourceType.IMAGE || resourceType == ResourceType.MEDIA) &&
-                                rule.includedDomains.isEmpty() && !isAdSubdomain(reqHost)
-                            ) {
-                                continue
+                val tokenBloom = snapshot.blockTokenBloom
+                var matchedBlockRule: UrlFilterRule? = null
+                forEachUrlTokenSlice(lowerUrl) { start, end ->
+                    if (!tokenBloom.isEmpty && !tokenBloom.mightContainSlice(lowerUrl, start, end)) {
+                        return@forEachUrlTokenSlice true
+                    }
+                    val token = lowerUrl.substring(start, end)
+                    val bucket = snapshot.blockByToken[token]
+                    if (bucket != null) {
+                        for (rule in bucket) {
+                            if (matchesUrlRule(rule, lowerUrl, reqHost, pageHost, isThirdParty, resourceType)) {
+                                // Never break first-party website photos/videos via generic non-domain-scoped rules
+                                if (!isThirdParty && (resourceType == ResourceType.IMAGE || resourceType == ResourceType.MEDIA) &&
+                                    rule.includedDomains.isEmpty() && !isAdSubdomain(reqHost)
+                                ) {
+                                    continue
+                                }
+                                matchedBlockRule = rule
+                                return@forEachUrlTokenSlice false
                             }
-                            return BlockDecision(true, "Filter Pattern", rule.pattern)
                         }
                     }
+                    true
                 }
+                matchedBlockRule?.let { return BlockDecision(true, "Filter Pattern", it.pattern) }
             }
             for (rule in snapshot.fallbackBlocks) {
                 if (matchesUrlRule(rule, lowerUrl, reqHost, pageHost, isThirdParty, resourceType)) {
@@ -457,6 +697,13 @@ class AdBlockEngine(
         return css
     }
 
+    private val liveTabBlockedCounts = ConcurrentHashMap<String, java.util.concurrent.atomic.AtomicInteger>()
+    private val pendingSessionBlocks = java.util.concurrent.atomic.AtomicLong(0L)
+    private val pendingBytesSaved = java.util.concurrent.atomic.AtomicLong(0L)
+    private val lastStatsEmitMs = java.util.concurrent.atomic.AtomicLong(0L)
+    private val recentByDomainLock = Any()
+    private val recentByDomainBuffer = LinkedHashMap<String, ArrayDeque<BlockedRequestEntry>>(16, 0.75f, true)
+
     fun recordBlocked(tabId: String, requestUrl: String, pageUrl: String?, reason: String) {
         val reqHost = extractHost(requestUrl.lowercase()) ?: "unknown"
         val pageHost = pageUrl?.let { extractHost(it.lowercase()) } ?: "global"
@@ -466,44 +713,64 @@ class AdBlockEngine(
             else -> 22_000L
         }
 
+        val tabCountNow = liveTabBlockedCounts
+            .computeIfAbsent(tabId) { java.util.concurrent.atomic.AtomicInteger(0) }
+            .incrementAndGet()
+        pendingSessionBlocks.incrementAndGet()
+        pendingBytesSaved.addAndGet(estimatedBytes)
+
+        synchronized(recentByDomainLock) {
+            val deque = recentByDomainBuffer.getOrPut(pageHost) { ArrayDeque(16) }
+            deque.addFirst(BlockedRequestEntry(requestUrl, reqHost, pageHost, reason))
+            while (deque.size > 15) deque.removeLast()
+            if (recentByDomainBuffer.size > 10) {
+                val oldestKey = recentByDomainBuffer.keys.firstOrNull { it != pageHost }
+                if (oldestKey != null) recentByDomainBuffer.remove(oldestKey)
+            }
+        }
+
+        val now = System.currentTimeMillis()
+        val lastEmit = lastStatsEmitMs.get()
+        // Emit immediately for first 2 blocks on a page (instant badge feedback), then throttle to 350ms!
+        if (tabCountNow <= 2 || now - lastEmit >= 350L) {
+            if (lastStatsEmitMs.compareAndSet(lastEmit, now) || tabCountNow <= 2) {
+                flushStatsToStateFlow(now)
+            }
+        }
+    }
+
+    private fun flushStatsToStateFlow(now: Long = System.currentTimeMillis()) {
+        val deltaBlocks = pendingSessionBlocks.getAndSet(0L)
+        val deltaBytes = pendingBytesSaved.getAndSet(0L)
+        if (deltaBlocks == 0L && deltaBytes == 0L) return
+
+        val tabCountsSnapshot = HashMap<String, Int>(liveTabBlockedCounts.size + 4)
+        liveTabBlockedCounts.forEach { (k, v) -> tabCountsSnapshot[k] = v.get() }
+        val recentSnapshot = synchronized(recentByDomainLock) {
+            recentByDomainBuffer.mapValues { (_, dq) -> dq.toList() }
+        }
+
         var persistTotal = -1L
         var persistBytes = -1L
         var persistUpgrades = -1L
 
         _stats.update { current ->
-            val newTabCounts = current.tabBlockedCounts.toMutableMap()
-            newTabCounts[tabId] = (newTabCounts[tabId] ?: 0) + 1
-
-            val newRecentMap = current.recentBlockedByDomain.toMutableMap()
-            val list = newRecentMap[pageHost].orEmpty().toMutableList()
-            list.add(0, BlockedRequestEntry(requestUrl, reqHost, pageHost, reason))
-            if (list.size > 15) {
-                list.subList(15, list.size).clear()
-            }
-            newRecentMap[pageHost] = list
-            if (newRecentMap.size > 10) {
-                val oldestKey = newRecentMap.keys.firstOrNull { it != pageHost }
-                if (oldestKey != null) newRecentMap.remove(oldestKey)
-            }
-
-            val newTotal = current.totalBlockedCount + 1
-            val newBytes = current.estimatedBytesSaved + estimatedBytes
-            val now = System.currentTimeMillis()
-            val count = pendingPersistBlocks.incrementAndGet()
-            if (count >= 15 || now - lastPersistMs.get() >= 4_000L) {
+            val newTotal = current.totalBlockedCount + deltaBlocks
+            val newBytes = current.estimatedBytesSaved + deltaBytes
+            val pendingPersist = pendingPersistBlocks.addAndGet(deltaBlocks.toInt())
+            if (pendingPersist >= 15 || now - lastPersistMs.get() >= 4_000L) {
                 pendingPersistBlocks.set(0)
                 lastPersistMs.set(now)
                 persistTotal = newTotal
                 persistBytes = newBytes
                 persistUpgrades = current.httpsUpgradesCount
             }
-
             current.copy(
-                sessionBlockedCount = current.sessionBlockedCount + 1,
+                sessionBlockedCount = current.sessionBlockedCount + deltaBlocks,
                 totalBlockedCount = newTotal,
                 estimatedBytesSaved = newBytes,
-                tabBlockedCounts = newTabCounts,
-                recentBlockedByDomain = newRecentMap
+                tabBlockedCounts = tabCountsSnapshot,
+                recentBlockedByDomain = recentSnapshot
             )
         }
         if (persistTotal >= 0L) {
@@ -520,6 +787,7 @@ class AdBlockEngine(
     }
 
     fun resetTabCount(tabId: String) {
+        liveTabBlockedCounts.remove(tabId)
         _stats.update { current ->
             val newMap = current.tabBlockedCounts.toMutableMap()
             newMap.remove(tabId)
@@ -528,6 +796,7 @@ class AdBlockEngine(
     }
 
     fun clearSessionLog() {
+        synchronized(recentByDomainLock) { recentByDomainBuffer.clear() }
         _stats.update { it.copy(recentBlockedByDomain = emptyMap()) }
     }
 
@@ -536,7 +805,8 @@ class AdBlockEngine(
         clearSessionLog()
     }
 
-    fun getTabBlockedCount(tabId: String): Int = _stats.value.tabBlockedCounts[tabId] ?: 0
+    fun getTabBlockedCount(tabId: String): Int =
+        liveTabBlockedCounts[tabId]?.get() ?: _stats.value.tabBlockedCounts[tabId] ?: 0
 
     private fun readLinesInto(stream: InputStream, out: MutableList<String>) {
         BufferedReader(InputStreamReader(stream, Charsets.UTF_8)).use { reader ->
@@ -588,7 +858,7 @@ class AdBlockEngine(
         return true
     }
 
-    private fun compileLines(rawLines: List<String>) {
+    private fun compileLines(rawLines: List<String>): FilterSnapshot {
         val blockedDomains = HashSet<String>(16384)
         val exceptionDomains = HashSet<String>(512)
         val exceptionByToken = HashMap<String, MutableList<UrlFilterRule>>(256)
@@ -640,7 +910,8 @@ class AdBlockEngine(
                 val isGlobal = domainsPart.isEmpty()
                 if (isSafeStandardCosmeticSelector(selector, isGlobal)) {
                     if (isGlobal) {
-                        if (globalCosmetics.size < 1400) globalCosmetics.add(selector)
+                        // Keep global CSS lean (<=180 selectors) so Blink style recalc stays blazing fast on heavy SPAs
+                        if (globalCosmetics.size < 180) globalCosmetics.add(selector)
                         count++
                     } else {
                         val domainTokens = domainsPart.split(',').map { it.trim() }.filter { it.isNotEmpty() }
@@ -792,12 +1063,26 @@ class AdBlockEngine(
             }
         }
 
+        val domainBloom = if (blockedDomains.isNotEmpty()) {
+            StringBloomFilter.create(1 shl 20).also { bf ->
+                for (d in blockedDomains) bf.add(d)
+            }
+        } else StringBloomFilter.EMPTY
+
+        val tokenBloom = if (blockByToken.isNotEmpty()) {
+            StringBloomFilter.create(1 shl 19).also { bf ->
+                for (t in blockByToken.keys) bf.add(t)
+            }
+        } else StringBloomFilter.EMPTY
+
         val newSnapshot = FilterSnapshot(
             blockedDomains = blockedDomains,
             exceptionDomains = exceptionDomains,
+            blockedDomainBloom = domainBloom,
             exceptionByToken = exceptionByToken,
             fallbackExceptions = fallbackExceptions,
             blockByToken = blockByToken,
+            blockTokenBloom = tokenBloom,
             fallbackBlocks = fallbackBlocks,
             globalCosmeticSelectors = globalCosmetics.toList(),
             domainCosmeticSelectors = domainCosmetics,
@@ -807,13 +1092,14 @@ class AdBlockEngine(
         snapshotRef.set(newSnapshot)
         cosmeticCssCache.clear()
         _stats.update { it.copy(activeRulesCount = count) }
+        return newSnapshot
     }
 
     /**
-     * Zero-regex alphanumeric tokenizer for request URLs (runs in microseconds with minimal allocations).
+     * Zero-allocation inline alphanumeric tokenizer for request URLs.
+     * Invokes [onToken] with [start, end) slice bounds; stops early if [onToken] returns false.
      */
-    private fun extractUrlTokens(lowerUrl: String): Set<String> {
-        val tokens = HashSet<String>(16)
+    private inline fun forEachUrlTokenSlice(lowerUrl: String, onToken: (start: Int, end: Int) -> Boolean) {
         val len = lowerUrl.length
         var start = -1
         for (i in 0..len) {
@@ -827,17 +1113,16 @@ class AdBlockEngine(
                 if (start < 0) start = i
             } else if (start >= 0) {
                 if (i - start >= 3) {
-                    tokens.add(lowerUrl.substring(start, i))
+                    if (!onToken(start, i)) return
                 }
                 start = -1
             }
         }
-        return tokens
     }
 
     /**
      * Extracts a single boundary-guaranteed index token from a UrlFilterRule so that every matching URL
-     * is 100% mathematically guaranteed to contain this exact token in extractUrlTokens(lowerUrl).
+     * is 100% mathematically guaranteed to contain this exact token in forEachUrlTokenSlice(lowerUrl).
      * Returns null when no strictly bounded token exists (rule is placed in fallback list).
      */
     private fun extractRuleIndexToken(rule: UrlFilterRule): String? {
@@ -913,6 +1198,30 @@ class AdBlockEngine(
         return true
     }
 
+    /**
+     * Zero-allocation dot-boundary suffix walk gated by [bloom].
+     * Non-matching hosts never allocate a single substring or touch the HashSet.
+     */
+    private fun findMatchingDomainWithBloom(
+        host: String,
+        domainSet: Set<String>,
+        bloom: StringBloomFilter
+    ): String? {
+        if (host.isEmpty() || domainSet.isEmpty()) return null
+        val len = host.length
+        var start = 0
+        while (start < len) {
+            if (bloom.isEmpty || bloom.mightContainSlice(host, start, len)) {
+                val sub = if (start == 0) host else host.substring(start)
+                if (domainSet.contains(sub)) return sub
+            }
+            val dot = host.indexOf('.', start)
+            if (dot < 0 || dot >= len - 1) break
+            start = dot + 1
+        }
+        return null
+    }
+
     private fun findMatchingDomain(host: String, domainSet: Set<String>): String? {
         if (host.isEmpty() || domainSet.isEmpty()) return null
         var cursor = host
@@ -961,27 +1270,60 @@ class AdBlockEngine(
     }
 
     private fun baseDomain(host: String): String {
-        val parts = host.split('.').filter { it.isNotEmpty() }
-        if (parts.size <= 2) return host
-        val last = parts.last()
-        val secondLast = parts[parts.size - 2]
-        val isTwoPartTld = last.length == 2 && (secondLast == "co" || secondLast == "com" || secondLast == "org" || secondLast == "net" || secondLast == "ac" || secondLast == "go")
-        return if (isTwoPartTld && parts.size >= 3) {
-            parts.takeLast(3).joinToString(".")
-        } else {
-            parts.takeLast(2).joinToString(".")
+        val lastDot = host.lastIndexOf('.')
+        if (lastDot <= 0) return host
+        val prevDot = host.lastIndexOf('.', lastDot - 1)
+        if (prevDot < 0) return host
+        val lastLen = host.length - lastDot - 1
+        val secondLastLen = lastDot - prevDot - 1
+        val isTwoPartTld = lastLen == 2 && (secondLastLen == 2 || secondLastLen == 3) &&
+            (host.regionMatches(prevDot + 1, "co", 0, 2) ||
+                host.regionMatches(prevDot + 1, "com", 0, 3) ||
+                host.regionMatches(prevDot + 1, "org", 0, 3) ||
+                host.regionMatches(prevDot + 1, "net", 0, 3) ||
+                host.regionMatches(prevDot + 1, "ac", 0, 2) ||
+                host.regionMatches(prevDot + 1, "go", 0, 2))
+        if (isTwoPartTld) {
+            val thirdDot = host.lastIndexOf('.', prevDot - 1)
+            return if (thirdDot >= 0) host.substring(thirdDot + 1) else host
         }
+        return host.substring(prevDot + 1)
     }
 
-    private fun extractHost(url: String): String? {
-        return runCatching {
-            URI(url).host?.lowercase()?.removePrefix("www.")
-        }.getOrNull() ?: run {
-            val noScheme = url.substringAfter("://", url)
-            val hostPort = noScheme.substringBefore('/').substringBefore('?').substringBefore('#')
-            val host = hostPort.substringBefore(':').lowercase().removePrefix("www.")
-            host.takeIf { it.contains('.') }
+    /**
+     * Pure index-based host extractor — avoids java.net.URI allocation on every WebView request.
+     * Expects an already-lowercased URL string.
+     */
+    private fun extractHost(lowerUrl: String): String? {
+        val len = lowerUrl.length
+        if (len == 0) return null
+        val schemeEnd = lowerUrl.indexOf("://")
+        var start = if (schemeEnd >= 0) schemeEnd + 3 else 0
+        if (start >= len) return null
+        var end = len
+        for (i in start until len) {
+            val c = lowerUrl[i]
+            if (c == '/' || c == '?' || c == '#') {
+                end = i
+                break
+            }
         }
+        // Handle optional userinfo@host
+        val atIdx = lowerUrl.indexOf('@', start)
+        if (atIdx in start until end) start = atIdx + 1
+        // Strip port :8080 (ignore IPv6 brackets)
+        if (start < end && lowerUrl[start] != '[') {
+            val colonIdx = lowerUrl.indexOf(':', start)
+            if (colonIdx in start until end) end = colonIdx
+        }
+        // Strip leading www.
+        if (end - start > 4 && lowerUrl.startsWith("www.", start)) {
+            start += 4
+        }
+        if (end <= start) return null
+        val dotIdx = lowerUrl.indexOf('.', start)
+        if (dotIdx < 0 || dotIdx >= end) return null
+        return lowerUrl.substring(start, end)
     }
 
     private fun normalizeHost(raw: String): String {

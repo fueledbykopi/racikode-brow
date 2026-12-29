@@ -45,10 +45,21 @@ class RacikodeWebViewClient(
     private val onUrlChangedCallback: (url: String, canGoBack: Boolean, canGoForward: Boolean) -> Unit = { _, _, _ -> },
     private val onRenderProcessGoneCallback: (tabId: String) -> Unit = {},
     private val onSslErrorDialog: (WebDialogRequest.SslWarning) -> Unit,
-    private val onExternalAppDialog: (WebDialogRequest.ExternalAppPrompt) -> Unit
+    private val onExternalAppDialog: (WebDialogRequest.ExternalAppPrompt) -> Unit,
+    private val baseHttpClient: OkHttpClient? = null
 ) : WebViewClient() {
 
+    data class BufferedMediaRequest(
+        val pageUrl: String,
+        val pageTitle: String,
+        val requestUrl: String,
+        val acceptHeader: String?,
+        val referer: String?,
+        val userAgent: String?
+    )
+
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val bufferedMediaRequests = java.util.concurrent.ConcurrentLinkedDeque<BufferedMediaRequest>()
 
     @Volatile
     var currentPageUrl: String = ""
@@ -66,18 +77,31 @@ class RacikodeWebViewClient(
     private val dohTunnelHosts = ConcurrentHashMap.newKeySet<String>()
 
     private val dohHttpClient: OkHttpClient
-        get() = getSharedDohClient(dnsResolver)
+        get() = getSharedDohClient(dnsResolver, baseHttpClient)
+
+    fun drainBufferedMediaRequests(): List<BufferedMediaRequest> {
+        val out = ArrayList<BufferedMediaRequest>(bufferedMediaRequests.size)
+        while (true) {
+            val item = bufferedMediaRequests.pollFirst() ?: break
+            out.add(item)
+        }
+        return out
+    }
+
+    fun clearBufferedMediaRequests() {
+        bufferedMediaRequests.clear()
+    }
 
     companion object {
         @Volatile
         private var sharedDohClient: OkHttpClient? = null
 
-        private fun getSharedDohClient(dnsResolver: DnsOverHttpsResolver): OkHttpClient {
+        private fun getSharedDohClient(dnsResolver: DnsOverHttpsResolver, baseClient: OkHttpClient?): OkHttpClient {
             return sharedDohClient ?: synchronized(this) {
-                sharedDohClient ?: OkHttpClient.Builder()
+                sharedDohClient ?: (baseClient?.newBuilder() ?: OkHttpClient.Builder()
                     .protocols(listOf(Protocol.HTTP_2, Protocol.HTTP_1_1))
                     .connectionPool(ConnectionPool(10, 3, TimeUnit.MINUTES))
-                    .dns(dnsResolver)
+                    .dns(dnsResolver))
                     .connectTimeout(12, TimeUnit.SECONDS)
                     .readTimeout(20, TimeUnit.SECONDS)
                     .followRedirects(true)
@@ -125,22 +149,21 @@ class RacikodeWebViewClient(
                 }
             }
 
-            // Non-blocking video content sniffing (runs on allowed network requests)
-            if (!request.isForMainFrame) {
+            // Ultra-lightweight on-demand ring buffer (ZERO network probes or InnerTube calls until user taps Video Grabber!)
+            if (!request.isForMainFrame && looksLikeMediaHint(url)) {
                 val headers = request.requestHeaders
-                val acceptHeader = headers?.get("Accept") ?: headers?.get("accept")
-                val refererHeader = headers?.get("Referer") ?: headers?.get("referer")
-                val uaHeader = headers?.get("User-Agent") ?: headers?.get("user-agent") ?: currentUserAgent
-                runCatching {
-                    videoSnifferEngine.onNetworkRequest(
-                        tabId = tabId,
+                bufferedMediaRequests.addLast(
+                    BufferedMediaRequest(
                         pageUrl = pageUrl,
                         pageTitle = currentPageTitle,
                         requestUrl = url,
-                        acceptHeader = acceptHeader,
-                        referer = refererHeader,
-                        userAgent = uaHeader
+                        acceptHeader = headers?.get("Accept") ?: headers?.get("accept"),
+                        referer = headers?.get("Referer") ?: headers?.get("referer"),
+                        userAgent = headers?.get("User-Agent") ?: headers?.get("user-agent") ?: currentUserAgent
                     )
+                )
+                while (bufferedMediaRequests.size > 24) {
+                    bufferedMediaRequests.pollFirst()
                 }
             }
 
@@ -157,6 +180,14 @@ class RacikodeWebViewClient(
 
             super.shouldInterceptRequest(view, request)
         }.getOrNull()
+    }
+
+    private fun looksLikeMediaHint(url: String): Boolean {
+        return url.contains(".m3u8", ignoreCase = true) ||
+            url.contains(".mp4", ignoreCase = true) ||
+            url.contains(".mpd", ignoreCase = true) ||
+            url.contains(".webm", ignoreCase = true) ||
+            url.contains("videoplayback", ignoreCase = true)
     }
 
     private fun fetchViaDoH(url: String, webRequest: WebResourceRequest): WebResourceResponse? {
@@ -263,9 +294,12 @@ class RacikodeWebViewClient(
     override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
         super.onPageStarted(view, url, favicon)
         val safeUrl = url?.takeIf { it.isNotBlank() } ?: return
+        if (currentPageUrl.substringBefore('#') != safeUrl.substringBefore('#')) {
+            clearBufferedMediaRequests()
+            runCatching { videoSnifferEngine.clearTab(tabId) }
+        }
         currentPageUrl = safeUrl
         lastCosmeticInjectedUrl = ""
-        runCatching { videoSnifferEngine.onPageNavigated(tabId, safeUrl) }
         onPageStartedCallback(safeUrl)
     }
 
@@ -282,9 +316,12 @@ class RacikodeWebViewClient(
         super.doUpdateVisitedHistory(view, url, isReload)
         if (view == null || url.isNullOrBlank()) return
         if (url.startsWith("http://", ignoreCase = true) || url.startsWith("https://", ignoreCase = true)) {
+            if (currentPageUrl.substringBefore('#') != url.substringBefore('#')) {
+                clearBufferedMediaRequests()
+                runCatching { videoSnifferEngine.clearTab(tabId) }
+            }
             if (currentPageUrl != url) {
                 currentPageUrl = url
-                runCatching { videoSnifferEngine.onPageNavigated(tabId, url) }
             }
             val canBack = runCatching { view.canGoBack() }.getOrDefault(false)
             val canFwd = runCatching { view.canGoForward() }.getOrDefault(false)

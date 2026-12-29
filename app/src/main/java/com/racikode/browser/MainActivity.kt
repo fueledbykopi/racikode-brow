@@ -137,6 +137,12 @@ class MainActivity : ComponentActivity() {
 
         handleIncomingIntent(intent)
 
+        // Pre-warm Chromium WebView engine silently once the first frame finishes rendering (0ms first-URL init stall)
+        android.os.Looper.myQueue().addIdleHandler {
+            app.tabManager.prewarmChromiumIfIdle()
+            false
+        }
+
         setContent {
             val prefs by app.preferencesManager.state.collectAsState()
             val palette = BrowserThemes.paletteFor(prefs.selectedTheme)

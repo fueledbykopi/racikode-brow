@@ -150,7 +150,9 @@ object WebViewFactory {
                 ViewGroup.LayoutParams.MATCH_PARENT
             )
             setBackgroundColor(Color.BLACK)
-            setLayerType(View.LAYER_TYPE_HARDWARE, null)
+            // LAYER_TYPE_NONE avoids allocating a redundant ~10 MB full-screen offscreen FBO texture per tab
+            // while still keeping full Chromium GPU hardware acceleration via Manifest hardwareAccelerated="true".
+            setLayerType(View.LAYER_TYPE_NONE, null)
             setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false)
             isVerticalScrollBarEnabled = true
             isHorizontalScrollBarEnabled = false
@@ -238,6 +240,17 @@ object WebViewFactory {
         return webView
     }
 
+    @Volatile
+    private var lastSyncedDarkCookie: Boolean? = null
+
+    fun darkWebHeaders(prefs: BrowserPreferences): Map<String, String> {
+        return if (shouldPreferNativeDarkWeb(prefs)) {
+            mapOf("Sec-CH-Prefers-Color-Scheme" to "dark")
+        } else {
+            emptyMap()
+        }
+    }
+
     @SuppressLint("SetJavaScriptEnabled")
     fun configureSettings(
         webView: WebView,
@@ -271,7 +284,7 @@ object WebViewFactory {
         cookieManager.setAcceptCookie(true)
         cookieManager.setAcceptThirdPartyCookies(webView, !prefs.blockThirdPartyCookies && !isPrivate)
         val wantDarkNative = shouldPreferNativeDarkWeb(prefs)
-        if (!isPrivate) {
+        if (!isPrivate && lastSyncedDarkCookie != wantDarkNative) {
             syncYoutubeDarkCookie(wantDarkNative)
         }
 
@@ -307,6 +320,7 @@ object WebViewFactory {
     }
 
     fun syncYoutubeDarkCookie(preferDarkWeb: Boolean) {
+        lastSyncedDarkCookie = preferDarkWeb
         runCatching {
             val cm = CookieManager.getInstance()
             val prefVal = if (preferDarkWeb) "PREF=f6=400; Path=/; Domain=.youtube.com; SameSite=Lax"
@@ -319,7 +333,13 @@ object WebViewFactory {
             cm.setCookie("https://en.wikipedia.org", "enwikimwclientpreferences=$wikiPref; Path=/; SameSite=Lax")
             cm.setCookie("https://id.m.wikipedia.org", "idwikimwclientpreferences=$wikiPref; Path=/; SameSite=Lax")
             cm.setCookie("https://id.wikipedia.org", "idwikimwclientpreferences=$wikiPref; Path=/; SameSite=Lax")
-            cm.flush()
+            // Never call cm.flush() synchronously on the UI thread (causes 50-150ms disk stall on tab creation)
+            java.util.concurrent.Executors.newSingleThreadExecutor().let { exec ->
+                exec.execute {
+                    runCatching { cm.flush() }
+                    exec.shutdown()
+                }
+            }
         }
     }
 

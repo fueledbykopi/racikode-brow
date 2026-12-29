@@ -12,6 +12,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executors
 
 data class BookmarkItem(
     val id: Long,
@@ -33,8 +34,17 @@ data class HistoryItem(
 class BrowserDatabase(context: Context) : SQLiteOpenHelper(context, "racikode_browser.db", null, 3) {
 
     private val lock = Any()
+    private val dbExecutor = Executors.newSingleThreadExecutor { r ->
+        Thread(r, "BrowserGuweh-DB").apply { isDaemon = true }
+    }
     private val siteShieldsCache = ConcurrentHashMap<String, SiteShieldSettings>()
     private val missingSiteShields = ConcurrentHashMap.newKeySet<String>()
+
+    @Volatile
+    private var cachedDefaultShieldKey: Int = Int.MIN_VALUE
+
+    @Volatile
+    private var cachedDefaultShieldSettings: SiteShieldSettings? = null
 
     private val _bookmarks = MutableStateFlow<List<BookmarkItem>>(emptyList())
     val bookmarks: StateFlow<List<BookmarkItem>> = _bookmarks.asStateFlow()
@@ -210,27 +220,31 @@ class BrowserDatabase(context: Context) : SQLiteOpenHelper(context, "racikode_br
     }
 
     fun saveOpenTabsSnapshot(tabs: List<BrowserTab>) {
-        synchronized(lock) {
-            val db = writableDatabase
-            db.beginTransaction()
-            try {
-                db.delete("saved_tabs", null, null)
-                val nonPrivate = tabs.filterNot { it.isPrivate }
-                nonPrivate.forEachIndexed { idx, tab ->
-                    val values = ContentValues().apply {
-                        put("id", tab.id)
-                        put("group_id", tab.groupId)
-                        put("title", tab.title)
-                        put("url", tab.url)
-                        put("is_pinned", if (tab.isPinned) 1 else 0)
-                        put("is_start_page", if (tab.isStartPage) 1 else 0)
-                        put("position", idx)
+        val snapshot = tabs.filterNot { it.isPrivate }
+        dbExecutor.execute {
+            runCatching {
+                synchronized(lock) {
+                    val db = writableDatabase
+                    db.beginTransaction()
+                    try {
+                        db.delete("saved_tabs", null, null)
+                        snapshot.forEachIndexed { idx, tab ->
+                            val values = ContentValues().apply {
+                                put("id", tab.id)
+                                put("group_id", tab.groupId)
+                                put("title", tab.title)
+                                put("url", tab.url)
+                                put("is_pinned", if (tab.isPinned) 1 else 0)
+                                put("is_start_page", if (tab.isStartPage) 1 else 0)
+                                put("position", idx)
+                            }
+                            db.insertWithOnConflict("saved_tabs", null, values, SQLiteDatabase.CONFLICT_REPLACE)
+                        }
+                        db.setTransactionSuccessful()
+                    } finally {
+                        db.endTransaction()
                     }
-                    db.insertWithOnConflict("saved_tabs", null, values, SQLiteDatabase.CONFLICT_REPLACE)
                 }
-                db.setTransactionSuccessful()
-            } finally {
-                db.endTransaction()
             }
         }
     }
@@ -316,33 +330,38 @@ class BrowserDatabase(context: Context) : SQLiteOpenHelper(context, "racikode_br
     fun recordHistory(title: String, url: String) {
         val cleanUrl = url.trim()
         if (!cleanUrl.startsWith("http://") && !cleanUrl.startsWith("https://")) return
-        synchronized(lock) {
-            val db = writableDatabase
-            val cursor = db.rawQuery(
-                "SELECT id, visit_count FROM history WHERE url = ? LIMIT 1",
-                arrayOf(cleanUrl)
-            )
-            var existingId: Long? = null
-            var count = 0
-            cursor.use {
-                if (it.moveToFirst()) {
-                    existingId = it.getLong(0)
-                    count = it.getInt(1)
+        val safeTitle = title.ifBlank { cleanUrl }
+        dbExecutor.execute {
+            runCatching {
+                synchronized(lock) {
+                    val db = writableDatabase
+                    val cursor = db.rawQuery(
+                        "SELECT id, visit_count FROM history WHERE url = ? LIMIT 1",
+                        arrayOf(cleanUrl)
+                    )
+                    var existingId: Long? = null
+                    var count = 0
+                    cursor.use {
+                        if (it.moveToFirst()) {
+                            existingId = it.getLong(0)
+                            count = it.getInt(1)
+                        }
+                    }
+                    val now = System.currentTimeMillis()
+                    val values = ContentValues().apply {
+                        put("title", safeTitle)
+                        put("url", cleanUrl)
+                        put("visited_at", now)
+                        put("visit_count", count + 1)
+                    }
+                    if (existingId != null) {
+                        db.update("history", values, "id = ?", arrayOf(existingId.toString()))
+                    } else {
+                        db.insert("history", null, values)
+                    }
+                    _history.value = queryHistory(limit = 250)
                 }
             }
-            val now = System.currentTimeMillis()
-            val values = ContentValues().apply {
-                put("title", title.ifBlank { cleanUrl })
-                put("url", cleanUrl)
-                put("visited_at", now)
-                put("visit_count", count + 1)
-            }
-            if (existingId != null) {
-                db.update("history", values, "id = ?", arrayOf(existingId.toString()))
-            } else {
-                db.insert("history", null, values)
-            }
-            _history.value = queryHistory(limit = 250)
         }
     }
 
@@ -418,32 +437,40 @@ class BrowserDatabase(context: Context) : SQLiteOpenHelper(context, "racikode_br
         return importedCount
     }
 
+    private fun defaultSiteShieldsFor(defaultPrefs: BrowserPreferences): SiteShieldSettings {
+        val key = (if (defaultPrefs.shieldsEnabled) 1 else 0) or
+            (if (defaultPrefs.blockTrackers) 2 else 0) or
+            (if (defaultPrefs.cosmeticFiltering) 4 else 0) or
+            (if (defaultPrefs.antiFingerprinting) 8 else 0) or
+            (if (defaultPrefs.httpsUpgrade) 16 else 0) or
+            (if (defaultPrefs.blockThirdPartyCookies) 32 else 0)
+        val cached = cachedDefaultShieldSettings
+        if (cached != null && cachedDefaultShieldKey == key) {
+            return cached
+        }
+        val created = SiteShieldSettings(
+            domain = "",
+            shieldsEnabled = defaultPrefs.shieldsEnabled,
+            blockTrackers = defaultPrefs.blockTrackers,
+            cosmeticFiltering = defaultPrefs.cosmeticFiltering,
+            antiFingerprinting = defaultPrefs.antiFingerprinting,
+            httpsUpgrade = defaultPrefs.httpsUpgrade,
+            blockScripts = false,
+            blockThirdPartyCookies = defaultPrefs.blockThirdPartyCookies
+        )
+        cachedDefaultShieldKey = key
+        cachedDefaultShieldSettings = created
+        return created
+    }
+
     fun getSiteShields(domain: String, defaultPrefs: BrowserPreferences): SiteShieldSettings {
         val norm = domain.trim().lowercase().removePrefix("www.")
         if (norm.isEmpty()) {
-            return SiteShieldSettings(
-                domain = "",
-                shieldsEnabled = defaultPrefs.shieldsEnabled,
-                blockTrackers = defaultPrefs.blockTrackers,
-                cosmeticFiltering = defaultPrefs.cosmeticFiltering,
-                antiFingerprinting = defaultPrefs.antiFingerprinting,
-                httpsUpgrade = defaultPrefs.httpsUpgrade,
-                blockScripts = false,
-                blockThirdPartyCookies = defaultPrefs.blockThirdPartyCookies
-            )
+            return defaultSiteShieldsFor(defaultPrefs)
         }
         siteShieldsCache[norm]?.let { return it }
         if (missingSiteShields.contains(norm)) {
-            return SiteShieldSettings(
-                domain = norm,
-                shieldsEnabled = defaultPrefs.shieldsEnabled,
-                blockTrackers = defaultPrefs.blockTrackers,
-                cosmeticFiltering = defaultPrefs.cosmeticFiltering,
-                antiFingerprinting = defaultPrefs.antiFingerprinting,
-                httpsUpgrade = defaultPrefs.httpsUpgrade,
-                blockScripts = false,
-                blockThirdPartyCookies = defaultPrefs.blockThirdPartyCookies
-            )
+            return defaultSiteShieldsFor(defaultPrefs)
         }
         synchronized(lock) {
             readableDatabase.rawQuery(

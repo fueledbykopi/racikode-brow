@@ -34,12 +34,29 @@ class TabManager(
     private val adBlockEngine: AdBlockEngine,
     private val downloadEngine: AdvancedDownloadEngine,
     private val dnsResolver: DnsOverHttpsResolver,
-    private val videoSnifferEngine: VideoSnifferEngine
+    private val videoSnifferEngine: VideoSnifferEngine,
+    private val sharedHttpClient: okhttp3.OkHttpClient? = null
 ) {
     companion object {
         private const val MAX_LIVE_WEBVIEWS = 3
         private const val MAX_LIVE_WEBVIEWS_LOW_RAM = 2
         private const val MAX_CACHED_THUMBNAILS = 6
+    }
+
+    @Volatile
+    private var chromiumPrewarmed = false
+
+    /**
+     * Quietly warms up Chromium WebView provider & CookieManager on the first UI idle frame
+     * so the very first URL opened has zero Chromium cold-init delay.
+     */
+    fun prewarmChromiumIfIdle() {
+        if (chromiumPrewarmed) return
+        chromiumPrewarmed = true
+        runCatching {
+            android.webkit.WebSettings.getDefaultUserAgent(context)
+            android.webkit.CookieManager.getInstance()
+        }
     }
 
     private val webViews = ConcurrentHashMap<String, WebView>()
@@ -163,7 +180,6 @@ class TabManager(
 
     fun switchToGroup(groupId: String) {
         val targetGroup = tabGroups.value.firstOrNull { it.id == groupId } ?: TabGroup.DefaultGroup
-        captureThumbnailForActiveTab()
         if (!targetGroup.isPrivate) {
             lastNormalGroupId = targetGroup.id
         }
@@ -478,7 +494,6 @@ class TabManager(
 
     fun selectTab(tabId: String) {
         val target = _tabs.value.firstOrNull { it.id == tabId } ?: return
-        captureThumbnailForActiveTab()
         _activeGroupId.value = target.groupId
         _activeTabId.value = tabId
         _isBarCollapsed.value = false
@@ -583,7 +598,10 @@ class TabManager(
         }
         val wv = getOrCreateWebView(tabId, autoLoadInitialUrl = false)
         webClients[tabId]?.currentPageUrl = upgradedUrl
-        runCatching { wv.loadUrl(upgradedUrl) }
+        val headers = WebViewFactory.darkWebHeaders(prefs)
+        runCatching {
+            if (headers.isNotEmpty()) wv.loadUrl(upgradedUrl, headers) else wv.loadUrl(upgradedUrl)
+        }
         persistTabs()
     }
 
@@ -653,19 +671,34 @@ class TabManager(
         val tab = activeTab ?: return
         if (tab.isStartPage) return
         val wv = webViews[tab.id] ?: return
+        val client = webClients[tab.id]
         val liveUrl = wv.url?.takeIf { it.startsWith("http://", true) || it.startsWith("https://", true) }
-            ?: webClients[tab.id]?.currentPageUrl?.takeIf { it.isNotBlank() }
+            ?: client?.currentPageUrl?.takeIf { it.isNotBlank() }
             ?: tab.url
         if (liveUrl.isBlank()) return
         if (liveUrl != tab.url) {
-            webClients[tab.id]?.currentPageUrl = liveUrl
+            client?.currentPageUrl = liveUrl
             updateTab(tab.id) { it.copy(url = liveUrl) }
         }
         videoSnifferEngine.markTabScanning(tab.id, true)
+        // Drain lightweight on-demand media URLs buffered during page playback into VideoSnifferEngine
+        client?.drainBufferedMediaRequests()?.forEach { req ->
+            runCatching {
+                videoSnifferEngine.onNetworkRequest(
+                    tabId = tab.id,
+                    pageUrl = liveUrl,
+                    pageTitle = req.pageTitle.ifBlank { tab.title },
+                    requestUrl = req.requestUrl,
+                    acceptHeader = req.acceptHeader,
+                    referer = req.referer,
+                    userAgent = req.userAgent
+                )
+            }
+        }
         videoSnifferEngine.triggerYouTubeExtractionIfApplicable(tab.id, liveUrl, forceRefresh = true)
         videoSnifferEngine.probeTabVideos(tab.id)
         mainHandler.post {
-            wv.evaluateJavascript(WebScripts.VIDEO_DEEP_SCAN_JS, null)
+            runCatching { wv.evaluateJavascript(WebScripts.VIDEO_DEEP_SCAN_JS, null) }
         }
     }
 
@@ -825,15 +858,22 @@ class TabManager(
         MediaPlaybackService.stop(context)
     }
 
+    @Volatile
+    private var appInBackground: Boolean = false
+
     fun onAppBackgrounded() {
+        appInBackground = true
         val prefs = preferences.state.value
         val curActive = activeTab
-        val curLiveUrl = curActive?.id?.let { webClients[it]?.currentPageUrl?.ifBlank { curActive.url } } ?: curActive?.url.orEmpty()
-        val activeIsYoutubeWatch = curActive != null && !curActive.isStartPage &&
-            com.racikode.browser.video.YouTubeVideoExtractor.isYouTubeWatchUrl(curLiveUrl)
+        val keepTabId = if (activeMediaPlaying) (activeMediaTabId ?: curActive?.id) else curActive?.id
+        val keepTab = keepTabId?.let { id -> _tabs.value.firstOrNull { it.id == id } } ?: curActive
+        val keepLiveUrl = keepTab?.id?.let { webClients[it]?.currentPageUrl?.ifBlank { keepTab.url } } ?: keepTab?.url.orEmpty()
+        val ytVideoId = if (keepTab != null && !keepTab.isStartPage) {
+            com.racikode.browser.video.YouTubeVideoExtractor.extractVideoId(keepLiveUrl)
+        } else null
 
-        if (!prefs.backgroundMediaPlayback || (!activeMediaPlaying && !activeIsYoutubeWatch)) {
-            // Pause background WebViews cleanly without waiving renderer when hidden (prevents LMK renderer kills!)
+        if (!prefs.backgroundMediaPlayback || (!activeMediaPlaying && ytVideoId == null)) {
+            // Pause all WebViews cleanly for minimum battery & RAM usage
             webViews.values.forEach { wv ->
                 runCatching {
                     wv.evaluateJavascript("window.__bgAppInBackground = true;", null)
@@ -845,10 +885,7 @@ class TabManager(
             return
         }
 
-        // Keep ONLY the media tab alive at RENDERER_PRIORITY_IMPORTANT (waivedWhenNotVisible=false)
-        // and silence our non-essential JS polling intervals so Chromium's audio pipeline gets 100% CPU without stutters!
-        val keepTabId = if (activeMediaPlaying) (activeMediaTabId ?: curActive?.id) else curActive?.id
-        val tab = keepTabId?.let { id -> _tabs.value.firstOrNull { it.id == id } } ?: curActive
+        // Pause all OTHER non-media tabs immediately
         webViews.forEach { (id, wv) ->
             runCatching {
                 wv.evaluateJavascript("window.__bgAppInBackground = true;", null)
@@ -862,9 +899,66 @@ class TabManager(
                 }
             }
         }
+
+        // LEVEL-1 NATIVE YOUTUBE AUDIO HANDOFF (AndroidX Media3 ExoPlayer):
+        // Query exact playback timestamp from YouTube <video>; if playing, launch audio-only ExoPlayer
+        // inside MediaPlaybackService (main process, 0% WebView sandbox throttle, 0% video decode!).
+        // WebView stays playing until ExoPlayer fires STATE_READY, then pauses WebView cleanly!
+        if (prefs.nativeYoutubeBgAudio && ytVideoId != null && keepTab != null) {
+            val targetWv = webViews[keepTab.id]
+            if (targetWv != null) {
+                runCatching {
+                    targetWv.evaluateJavascript(WebScripts.YOUTUBE_SNAPSHOT_PLAYBACK_JS) { raw ->
+                        if (!appInBackground) return@evaluateJavascript
+                        val parsed = parseJsJsonString(raw)
+                        val isVideoPlaying = parsed?.optBoolean("playing", false) == true || activeMediaPlaying
+                        if (!isVideoPlaying) {
+                            // User had video paused — pause WebView cleanly too (0% background CPU!)
+                            runCatching {
+                                targetWv.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_BOUND, false)
+                                targetWv.onPause()
+                            }
+                            MediaPlaybackService.stop(context)
+                            return@evaluateJavascript
+                        }
+                        val snapUrl = parsed?.optString("url").orEmpty()
+                        val resolvedVidId = com.racikode.browser.video.YouTubeVideoExtractor.extractVideoId(snapUrl)
+                            ?: ytVideoId
+                        val posMs = parsed?.optLong("posMs", activeMediaPositionMs)?.coerceAtLeast(0L)
+                            ?: activeMediaPositionMs
+                        val durMs = parsed?.optLong("durMs", activeMediaDurationMs)?.coerceAtLeast(0L)
+                            ?: activeMediaDurationMs
+                        val title = parsed?.optString("title")?.takeIf { it.isNotBlank() }
+                            ?: activeMediaTitle.ifBlank { keepTab.title.ifBlank { "YouTube Audio" } }
+                        val artist = parsed?.optString("artist")?.takeIf { it.isNotBlank() }
+                            ?: activeMediaArtist.ifBlank { "YouTube" }
+
+                        activeMediaTabId = keepTab.id
+                        activeMediaPlaying = true
+                        activeMediaPositionMs = posMs
+                        activeMediaDurationMs = durMs
+                        activeMediaTitle = title
+                        activeMediaArtist = artist
+
+                        MediaPlaybackService.startNativeYouTubeAudio(
+                            context = context,
+                            tabId = keepTab.id,
+                            videoId = resolvedVidId,
+                            positionMs = posMs,
+                            durationMs = durMs,
+                            title = title,
+                            artist = artist
+                        )
+                    }
+                }
+                return
+            }
+        }
+
+        // Standard WebView background media fallback (for non-YouTube sites or when Native Audio toggle is OFF)
         if (activeMediaPlaying) {
-            val title = activeMediaTitle.ifBlank { tab?.title ?: "BrowserGuweh Media" }
-            val artist = activeMediaArtist.ifBlank { UrlUtils.formatDisplayHost(tab?.url) }
+            val title = activeMediaTitle.ifBlank { keepTab?.title ?: "BrowserGuweh Media" }
+            val artist = activeMediaArtist.ifBlank { UrlUtils.formatDisplayHost(keepTab?.url) }
             MediaPlaybackService.updatePlayback(
                 context = context,
                 title = title,
@@ -876,10 +970,58 @@ class TabManager(
         }
     }
 
+    /**
+     * Called by MediaPlaybackService once Native ExoPlayer YouTube audio either starts playing
+     * (we immediately pause WebView so it uses 0% CPU/GPU while screen is off!) or falls back to WebView.
+     */
+    fun onNativeAudioHandoffResult(tabId: String, started: Boolean) {
+        mainHandler.post {
+            if (!appInBackground) return@post
+            val wv = webViews[tabId] ?: return@post
+            if (started) {
+                runCatching {
+                    wv.evaluateJavascript(WebScripts.MEDIA_PAUSE_ALL_JS, null)
+                    wv.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_BOUND, false)
+                    wv.onPause()
+                }
+            } else if (activeMediaPlaying) {
+                // Seamless fallback: keep WebView audio running with notification controls
+                runCatching {
+                    wv.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false)
+                    wv.onResume()
+                    wv.resumeTimers()
+                }
+                val tab = _tabs.value.firstOrNull { it.id == tabId }
+                MediaPlaybackService.updatePlayback(
+                    context = context,
+                    title = activeMediaTitle.ifBlank { tab?.title ?: "YouTube" },
+                    artist = activeMediaArtist.ifBlank { "YouTube" },
+                    isPlaying = true,
+                    positionMs = activeMediaPositionMs,
+                    durationMs = activeMediaDurationMs
+                )
+            }
+        }
+    }
+
+    private fun parseJsJsonString(raw: String?): org.json.JSONObject? {
+        if (raw.isNullOrBlank() || raw == "null") return null
+        return runCatching {
+            val unwrapped = org.json.JSONTokener(raw).nextValue()
+            when (unwrapped) {
+                is String -> if (unwrapped.isNotBlank()) org.json.JSONObject(unwrapped) else null
+                is org.json.JSONObject -> unwrapped
+                else -> null
+            }
+        }.getOrNull()
+    }
+
     fun onAppForegrounded() {
+        appInBackground = false
+        val nativeSync = MediaPlaybackService.consumeNativeAudioSyncAndStop()
         val activeId = _activeTabId.value
         webViews.forEach { (id, wv) ->
-            if (id == activeId || (activeMediaPlaying && id == activeMediaTabId)) {
+            if (id == activeId || (activeMediaPlaying && id == activeMediaTabId) || (nativeSync != null && id == nativeSync.tabId)) {
                 runCatching {
                     wv.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false)
                     wv.onResume()
@@ -888,6 +1030,30 @@ class TabManager(
                 }
             }
         }
+
+        if (nativeSync != null) {
+            activeMediaPlaying = nativeSync.wasPlaying
+            activeMediaPositionMs = nativeSync.positionMs
+            val targetWv = webViews[nativeSync.tabId]
+            if (targetWv != null) {
+                if (nativeSync.changedVideo && nativeSync.videoId.length == 11) {
+                    val sec = (nativeSync.positionMs / 1000L).coerceAtLeast(0L)
+                    val nextUrl = "https://m.youtube.com/watch?v=${nativeSync.videoId}&t=${sec}s"
+                    loadInTab(nativeSync.tabId, nextUrl)
+                } else {
+                    mainHandler.postDelayed({
+                        runCatching {
+                            targetWv.evaluateJavascript(
+                                WebScripts.buildYoutubeSyncResumeJs(nativeSync.positionMs, nativeSync.wasPlaying),
+                                null
+                            )
+                        }
+                    }, 180L)
+                }
+            }
+            return
+        }
+
         if (!activeMediaPlaying) {
             MediaPlaybackService.stop(context)
         }
@@ -1031,7 +1197,8 @@ class TabManager(
             },
             onExternalAppDialog = { prompt ->
                 _activeDialog.value = prompt
-            }
+            },
+            baseHttpClient = sharedHttpClient
         )
         webClients[tabId] = client
 
@@ -1164,15 +1331,20 @@ class TabManager(
         webViews[tabId] = wv
         val restoredState = savedTabStates.remove(tabId)
         if (autoLoadInitialUrl) {
+            val headers = WebViewFactory.darkWebHeaders(preferences.state.value)
             if (restoredState != null) {
                 client.currentPageUrl = tab.url
                 val restored = runCatching { wv.restoreState(restoredState) != null }.getOrDefault(false)
                 if (!restored && !tab.isStartPage && tab.url.isNotBlank()) {
-                    runCatching { wv.loadUrl(tab.url) }
+                    runCatching {
+                        if (headers.isNotEmpty()) wv.loadUrl(tab.url, headers) else wv.loadUrl(tab.url)
+                    }
                 }
             } else if (!tab.isStartPage && tab.url.isNotBlank()) {
                 client.currentPageUrl = tab.url
-                runCatching { wv.loadUrl(tab.url) }
+                runCatching {
+                    if (headers.isNotEmpty()) wv.loadUrl(tab.url, headers) else wv.loadUrl(tab.url)
+                }
             }
         }
         return wv
