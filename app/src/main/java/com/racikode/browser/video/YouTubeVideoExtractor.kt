@@ -471,25 +471,37 @@ object YouTubeVideoExtractor {
         val durationMs: Long,
         val userAgent: String,
         val referer: String,
+        val isHls: Boolean = false,
         val fetchedAtMs: Long = System.currentTimeMillis()
     )
 
     private val bgAudioCache = java.util.concurrent.ConcurrentHashMap<String, YouTubeBackgroundAudioTrack>()
 
+    fun invalidateAudioCache(videoId: String) {
+        if (videoId.isNotBlank()) {
+            bgAudioCache.remove(videoId)
+        }
+    }
+
     /**
-     * Fast, cached audio-only YouTube stream extractor (~128kbps AAC/Opus) for stutter-free
-     * native Media3 ExoPlayer background playback (0% video decoding, 80% battery/data savings).
+     * Fast, verified, cached audio-only YouTube stream extractor (~128kbps AAC/Opus or HLS fallback)
+     * for stutter-free native Media3 ExoPlayer background playback (0% video decoding, 80% battery/data savings).
      */
     fun extractBackgroundAudioTrack(
         videoId: String,
-        httpClient: OkHttpClient
+        httpClient: OkHttpClient,
+        forceRefresh: Boolean = false
     ): YouTubeBackgroundAudioTrack? {
         if (videoId.length != 11) return null
         val now = System.currentTimeMillis()
-        bgAudioCache[videoId]?.let { cached ->
-            if (now - cached.fetchedAtMs < 15L * 60L * 1000L) {
-                return cached
+        if (!forceRefresh) {
+            bgAudioCache[videoId]?.let { cached ->
+                if (now - cached.fetchedAtMs < 12L * 60L * 1000L) {
+                    return cached
+                }
             }
+        } else {
+            bgAudioCache.remove(videoId)
         }
 
         val visitorData = fetchOrGetVisitorData(httpClient)
@@ -504,6 +516,26 @@ object YouTubeVideoExtractor {
             }
         }
         return null
+    }
+
+    private fun verifyHlsManifestPlayable(
+        url: String,
+        userAgent: String,
+        referer: String,
+        httpClient: OkHttpClient
+    ): Boolean {
+        return runCatching {
+            val req = Request.Builder()
+                .url(url)
+                .header("User-Agent", userAgent)
+                .apply { if (referer.isNotBlank()) header("Referer", referer) }
+                .build()
+            httpClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@use false
+                val head = resp.body?.string()?.take(256).orEmpty()
+                head.contains("#EXTM3U", ignoreCase = true)
+            }
+        }.getOrDefault(false)
     }
 
     private fun fetchAudioTrackFromProfile(
@@ -566,57 +598,79 @@ object YouTubeVideoExtractor {
         val streamingData = root.optJSONObject("streamingData") ?: return null
         val streamReferer = if (profile.sendReferer) "https://www.youtube.com/" else ""
 
-        // Prefer adaptive audio-only stream (AAC audio/mp4 or Opus audio/webm ~128kbps)
+        // Build ranked list of direct audio candidates (AAC audio/mp4 -> Opus audio/webm -> progressive MP4)
+        // and verify HTTP 200/206 playability so 403/poToken URLs NEVER break ExoPlayer!
+        data class AudioCandidate(val url: String, val sizeBytes: Long, val score: Long, val isHls: Boolean = false)
+        val candidates = mutableListOf<AudioCandidate>()
+
         val adapArr = streamingData.optJSONArray("adaptiveFormats")
-        var bestAudioUrl = ""
-        var bestScore = -1L
         if (adapArr != null) {
             for (i in 0 until adapArr.length()) {
                 val fmt = adapArr.optJSONObject(i) ?: continue
                 val url = fmt.optString("url").trim()
-                if (url.isBlank()) continue
+                if (!url.startsWith("http")) continue
                 val mime = fmt.optString("mimeType").lowercase()
                 if (!mime.startsWith("audio/")) continue
                 val br = fmt.optLong("bitrate", 0L)
-                // Prefer AAC audio/mp4 slightly for universal hardware decode, around 128-160kbps
-                val bonus = if (mime.startsWith("audio/mp4")) 200_000L else 0L
-                val score = bonus + br.coerceAtMost(256_000L)
-                if (score > bestScore) {
-                    bestScore = score
-                    bestAudioUrl = url
-                }
+                val size = fmt.optString("contentLength").toLongOrNull() ?: -1L
+                // Prefer AAC audio/mp4 (~128kbps) for universal hardware decode, then Opus audio/webm
+                val bonus = if (mime.startsWith("audio/mp4")) 400_000L else 200_000L
+                candidates.add(AudioCandidate(url, size, bonus + br.coerceAtMost(256_000L), isHls = false))
             }
         }
 
-        // Fallback to HLS or progressive format if no direct adaptive audio URL was returned
-        if (bestAudioUrl.isBlank()) {
-            val hls = streamingData.optString("hlsManifestUrl").trim()
-            if (hls.startsWith("http")) {
-                bestAudioUrl = hls
-            } else {
-                val progArr = streamingData.optJSONArray("formats")
-                if (progArr != null) {
-                    for (i in 0 until progArr.length()) {
-                        val u = progArr.optJSONObject(i)?.optString("url")?.trim().orEmpty()
-                        if (u.startsWith("http")) {
-                            bestAudioUrl = u
-                            break
-                        }
-                    }
-                }
+        val progArr = streamingData.optJSONArray("formats")
+        if (progArr != null) {
+            for (i in 0 until progArr.length()) {
+                val fmt = progArr.optJSONObject(i) ?: continue
+                val u = fmt.optString("url").trim()
+                if (!u.startsWith("http")) continue
+                val size = fmt.optString("contentLength").toLongOrNull() ?: -1L
+                candidates.add(AudioCandidate(u, size, 50_000L, isHls = false))
             }
         }
-        if (bestAudioUrl.isBlank()) return null
 
-        return YouTubeBackgroundAudioTrack(
-            videoId = videoId,
-            audioUrl = bestAudioUrl,
-            title = title,
-            author = author,
-            durationMs = durationMs,
-            userAgent = profile.userAgent,
-            referer = streamReferer
-        )
+        candidates.sortByDescending { it.score }
+
+        // Test up to 3 distinct direct candidates (fast 512-byte range probe)
+        for (cand in candidates.take(3)) {
+            val verified = verifyFullyDownloadable(
+                url = cand.url,
+                knownSizeBytes = cand.sizeBytes,
+                userAgent = profile.userAgent,
+                referer = streamReferer,
+                httpClient = httpClient
+            )
+            if (verified != null) {
+                return YouTubeBackgroundAudioTrack(
+                    videoId = videoId,
+                    audioUrl = cand.url,
+                    title = title,
+                    author = author,
+                    durationMs = durationMs,
+                    userAgent = profile.userAgent,
+                    referer = streamReferer,
+                    isHls = false
+                )
+            }
+        }
+
+        // Resilient HLS Manifest fallback (supported natively via media3-exoplayer-hls!)
+        val hls = streamingData.optString("hlsManifestUrl").trim()
+        if (hls.startsWith("http") && verifyHlsManifestPlayable(hls, profile.userAgent, streamReferer, httpClient)) {
+            return YouTubeBackgroundAudioTrack(
+                videoId = videoId,
+                audioUrl = hls,
+                title = title,
+                author = author,
+                durationMs = durationMs,
+                userAgent = profile.userAgent,
+                referer = streamReferer,
+                isHls = true
+            )
+        }
+
+        return null
     }
 
     /**
