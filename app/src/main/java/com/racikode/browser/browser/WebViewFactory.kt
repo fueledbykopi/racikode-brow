@@ -319,6 +319,10 @@ object WebViewFactory {
         }
     }
 
+    private val cookieFlushExecutor = java.util.concurrent.Executors.newSingleThreadExecutor { r ->
+        Thread(r, "BrowserGuwehCookieFlush").apply { isDaemon = true }
+    }
+
     fun syncYoutubeDarkCookie(preferDarkWeb: Boolean) {
         lastSyncedDarkCookie = preferDarkWeb
         runCatching {
@@ -334,11 +338,8 @@ object WebViewFactory {
             cm.setCookie("https://id.m.wikipedia.org", "idwikimwclientpreferences=$wikiPref; Path=/; SameSite=Lax")
             cm.setCookie("https://id.wikipedia.org", "idwikimwclientpreferences=$wikiPref; Path=/; SameSite=Lax")
             // Never call cm.flush() synchronously on the UI thread (causes 50-150ms disk stall on tab creation)
-            java.util.concurrent.Executors.newSingleThreadExecutor().let { exec ->
-                exec.execute {
-                    runCatching { cm.flush() }
-                    exec.shutdown()
-                }
+            cookieFlushExecutor.execute {
+                runCatching { cm.flush() }
             }
         }
     }

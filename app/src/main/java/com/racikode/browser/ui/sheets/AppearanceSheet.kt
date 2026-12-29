@@ -43,6 +43,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.racikode.browser.browser.ChromeUiStyle
 import com.racikode.browser.browser.SafariBarLayout
 import com.racikode.browser.data.BrowserPreferences
 import com.racikode.browser.ui.theme.BrowserThemeId
@@ -52,7 +53,7 @@ import kotlin.math.roundToInt
 
 /**
  * Unified Appearance Hub combining Themes & App Icon, Frosted Blur Intensity, Tabs/Bar Layout,
- * Custom Toolbar Icons, Eye Care, and Website Dark Mode in one clean sheet.
+ * iOS Chrome Style (#2-#5), Custom Toolbar Icons, Eye Care, and Website Dark Mode in one clean sheet.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -64,6 +65,7 @@ fun AppearanceSheet(
     onSelectBlurMode: (com.racikode.browser.data.BlurMode) -> Unit = {},
     onBlurIntensityChange: (Float) -> Unit = {},
     onSelectBarLayout: (SafariBarLayout) -> Unit,
+    onSelectChromeUiStyle: (ChromeUiStyle) -> Unit = {},
     onOpenToolbarCustomization: () -> Unit,
     onOpenEyeCare: () -> Unit,
     onToggleNativeWebDark: (Boolean) -> Unit,
@@ -271,6 +273,82 @@ fun AppearanceSheet(
                     checked = prefs.syncAppIconWithTheme,
                     onCheckedChange = onToggleSyncAppIcon
                 )
+            }
+
+            // 1.5 iOS Top & Bottom Bar Style Picker (#2 Safari Dynamic, #3 Smoked Dock, #4 iOS 26 Islands, #5 Safari Segmented, Classic)
+            AppearanceSectionCard(title = "Gaya Bar Atas & Bawah (iOS)") {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = if (theme.isSpeedMode) {
+                            "Nonaktifkan Speed Mode untuk memakai gaya kaca iOS"
+                        } else {
+                            "Pilih tampilan Top Bar, Tab Group Strip & Bottom Bar (mendukung Real / Fake / Tanpa Blur)"
+                        },
+                        color = theme.onSurfaceMuted,
+                        fontSize = 11.5.sp
+                    )
+                    ChromeUiStyle.entries.forEach { styleOption ->
+                        val selected = prefs.chromeUiStyle == styleOption
+                        Surface(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .clickable(enabled = !theme.isSpeedMode) {
+                                    onSelectChromeUiStyle(styleOption)
+                                },
+                            shape = RoundedCornerShape(14.dp),
+                            color = if (selected) theme.primaryAccent.copy(alpha = 0.16f) else theme.surface,
+                            border = BorderStroke(
+                                width = if (selected) 1.5.dp else 0.75.dp,
+                                color = if (selected) theme.primaryAccent else theme.glassBorder
+                            )
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Surface(
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = if (selected) theme.primaryAccent else theme.surfaceElevated,
+                                    border = BorderStroke(
+                                        0.75.dp,
+                                        if (selected) theme.primaryAccent else theme.glassBorder
+                                    )
+                                ) {
+                                    Text(
+                                        text = styleOption.badge,
+                                        color = if (selected) theme.onPrimaryAccent else theme.onSurface,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                                    )
+                                }
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = styleOption.displayName,
+                                        color = if (selected) theme.primaryAccent else theme.onSurface,
+                                        fontSize = 13.5.sp,
+                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold
+                                    )
+                                    Text(
+                                        text = styleOption.description,
+                                        color = theme.onSurfaceMuted,
+                                        fontSize = 11.sp,
+                                        lineHeight = 14.sp
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
             }
 
             // 2. Tabs & Address Bar Layout Section

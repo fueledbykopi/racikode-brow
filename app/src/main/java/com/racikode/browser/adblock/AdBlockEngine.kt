@@ -33,6 +33,8 @@ class AdBlockEngine(
     private val customBlockedDomains = ConcurrentHashMap.newKeySet<String>()
     private val customAllowedDomains = ConcurrentHashMap.newKeySet<String>()
     private val cosmeticCssCache = ConcurrentHashMap<String, String>()
+    // Bounded 512-entry O(1) decision cache for repeated subresource URLs on SPA sites (YouTube, Google, etc.)
+    private val decisionCache = ConcurrentHashMap<String, BlockDecision>(512)
 
     private val indexStopTokens = hashSetOf(
         "http", "https", "www", "com", "net", "org", "html", "htm",
@@ -61,6 +63,16 @@ class AdBlockEngine(
         "tracker.", "trackers.", "telemetry.", "beacon.", "beacons.", "collect.",
         "metrics.", "analytics.", "clicktrack.", "sponsored.", "promo-ads.", "trk.", "trc.", "yield."
     )
+
+    // O(1) first-char bucket index for heuristicAdSubdomainPrefixes (avoids 64 linear startsWith scans on every allowed request!)
+    private val heuristicSubdomainByFirstChar: Array<Array<String>?> = Array<Array<String>?>(128) { null }.apply {
+        val grouped = HashMap<Int, MutableList<String>>(24)
+        for (prefix in heuristicAdSubdomainPrefixes) {
+            val ch = prefix[0].code
+            if (ch in 0..127) grouped.getOrPut(ch) { ArrayList(6) }.add(prefix)
+        }
+        grouped.forEach { (ch, list) -> this[ch] = list.toTypedArray() }
+    }
 
     private val heuristicAdPathTokens = listOf(
         "/pagead/", "/pagead2/", "/adsbygoogle", "/pubads_impl", "/gpt.js", "/gpt/pubads",
@@ -191,6 +203,7 @@ class AdBlockEngine(
             if (loaded != null) {
                 snapshotRef.set(loaded)
                 cosmeticCssCache.clear()
+                decisionCache.clear()
                 _stats.update { it.copy(activeRulesCount = loaded.totalRuleCount) }
                 return
             }
@@ -441,6 +454,7 @@ class AdBlockEngine(
         customBlockedDomains.addAll(blockedDomains.map { normalizeHost(it) }.filter { it.isNotEmpty() })
         customAllowedDomains.clear()
         customAllowedDomains.addAll(allowedDomains.map { normalizeHost(it) }.filter { it.isNotEmpty() })
+        decisionCache.clear()
     }
 
     fun addCustomAllowDomain(domain: String) {
@@ -448,11 +462,13 @@ class AdBlockEngine(
         if (norm.isNotEmpty()) {
             customBlockedDomains.remove(norm)
             customAllowedDomains.add(norm)
+            decisionCache.clear()
         }
     }
 
     fun removeCustomAllowDomain(domain: String) {
         customAllowedDomains.remove(normalizeHost(domain))
+        decisionCache.clear()
     }
 
     fun addCustomBlockDomain(domain: String) {
@@ -460,6 +476,7 @@ class AdBlockEngine(
         if (norm.isNotEmpty()) {
             customAllowedDomains.remove(norm)
             customBlockedDomains.add(norm)
+            decisionCache.clear()
         }
     }
 
@@ -474,6 +491,41 @@ class AdBlockEngine(
         if (!globalShieldsEnabled) return BlockDecision(false)
         if (siteSettings != null && !siteSettings.shieldsEnabled) return BlockDecision(false)
 
+        // Fast O(1) decision cache for repeated subresource URLs on SPA sites (YouTube, Google, etc.)
+        val canUseCache = resourceType != ResourceType.MAIN_FRAME && requestUrl.length <= 260
+        val cacheKey = if (canUseCache) {
+            val trackerFlag = if (siteSettings == null || siteSettings.blockTrackers) '1' else '0'
+            val scriptFlag = if (siteSettings?.blockScripts == true) '1' else '0'
+            val pg = precomputedPageHost ?: pageUrl.orEmpty()
+            "$trackerFlag$scriptFlag|${resourceType.ordinal}|$pg|$requestUrl"
+        } else null
+        if (cacheKey != null) {
+            decisionCache[cacheKey]?.let { return it }
+        }
+
+        val result = evaluateShouldBlock(
+            requestUrl = requestUrl,
+            pageUrl = pageUrl,
+            resourceType = resourceType,
+            siteSettings = siteSettings,
+            precomputedPageHost = precomputedPageHost
+        )
+        if (cacheKey != null) {
+            if (decisionCache.size >= 512) {
+                decisionCache.clear()
+            }
+            decisionCache[cacheKey] = result
+        }
+        return result
+    }
+
+    private fun evaluateShouldBlock(
+        requestUrl: String,
+        pageUrl: String?,
+        resourceType: ResourceType,
+        siteSettings: SiteShieldSettings?,
+        precomputedPageHost: String?
+    ): BlockDecision {
         val lowerUrl = requestUrl.lowercase()
         if (!lowerUrl.startsWith("http://") && !lowerUrl.startsWith("https://")) {
             return BlockDecision(false)
@@ -872,6 +924,7 @@ class AdBlockEngine(
 
     fun trimMemory() {
         cosmeticCssCache.clear()
+        decisionCache.clear()
         clearSessionLog()
     }
 
@@ -1168,6 +1221,7 @@ class AdBlockEngine(
         )
         snapshotRef.set(newSnapshot)
         cosmeticCssCache.clear()
+        decisionCache.clear()
         _stats.update { it.copy(activeRulesCount = count) }
         return newSnapshot
     }
@@ -1336,7 +1390,14 @@ class AdBlockEngine(
     }
 
     private fun isAdSubdomain(host: String): Boolean {
-        return heuristicAdSubdomainPrefixes.any { host.startsWith(it) }
+        if (host.isEmpty()) return false
+        val ch = host[0].code
+        if (ch !in 0..127) return false
+        val bucket = heuristicSubdomainByFirstChar[ch] ?: return false
+        for (i in bucket.indices) {
+            if (host.startsWith(bucket[i])) return true
+        }
+        return false
     }
 
     private fun isSameSite(hostA: String, hostB: String): Boolean {

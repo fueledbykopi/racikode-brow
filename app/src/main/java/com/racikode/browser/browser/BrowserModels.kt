@@ -95,6 +95,50 @@ enum class SafariBarLayout(
     }
 }
 
+enum class ChromeUiStyle(
+    val id: String,
+    val displayName: String,
+    val badge: String,
+    val description: String
+) {
+    SAFARI_DYNAMIC_CAPSULE(
+        id = "safari_dynamic_capsule",
+        displayName = "Safari Dynamic",
+        badge = "#2",
+        description = "Kapsul Safari atas + tab aktif melebar (judul & ×)"
+    ),
+    SMOKED_GLASS_DOCK(
+        id = "smoked_glass_dock",
+        displayName = "Smoked Dock",
+        badge = "#3",
+        description = "Header kaca + dock 2 tingkat squircle ala iOS"
+    ),
+    IOS26_SPLIT_GLASS(
+        id = "ios26_split_glass",
+        displayName = "iOS 26 Islands",
+        badge = "#4",
+        description = "Orb kaca melayang + pulau tombol tab terpisah"
+    ),
+    SAFARI_SEGMENTED_PILL(
+        id = "safari_segmented_pill",
+        displayName = "Safari Segmented",
+        badge = "#5",
+        description = "Bar atas tipis + strip pil judul + tombol + biru"
+    ),
+    CHROME_CLASSIC(
+        id = "chrome_classic",
+        displayName = "Chrome Classic",
+        badge = "M3",
+        description = "Tampilan Material 3 Chrome klasik"
+    );
+
+    companion object {
+        fun fromId(id: String?): ChromeUiStyle {
+            return entries.firstOrNull { it.id == id } ?: SAFARI_DYNAMIC_CAPSULE
+        }
+    }
+}
+
 data class TabGroup(
     val id: String,
     val name: String,

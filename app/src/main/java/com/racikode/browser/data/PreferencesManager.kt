@@ -1,6 +1,7 @@
 package com.racikode.browser.data
 
 import android.content.Context
+import com.racikode.browser.browser.ChromeUiStyle
 import com.racikode.browser.browser.SafariBarLayout
 import com.racikode.browser.browser.SearchEngine
 import com.racikode.browser.browser.ToolbarAction
@@ -27,6 +28,7 @@ data class BrowserPreferences(
     val syncAppIconWithTheme: Boolean = false,
     val pendingIconThemeId: String? = null,
     val safariBarLayout: SafariBarLayout = SafariBarLayout.TOP,
+    val chromeUiStyle: ChromeUiStyle = ChromeUiStyle.SAFARI_DYNAMIC_CAPSULE,
     val searchEngine: SearchEngine = SearchEngine.GOOGLE,
     val shieldsEnabled: Boolean = true,
     val strictAdBlock: Boolean = true,
@@ -91,6 +93,7 @@ class PreferencesManager(context: Context) {
             syncAppIconWithTheme = prefs.getBoolean("sync_app_icon_with_theme_v2", false),
             pendingIconThemeId = prefs.getString("pending_icon_theme_id", null),
             safariBarLayout = SafariBarLayout.fromId(prefs.getString("safari_bar_layout_v2", SafariBarLayout.TOP.id)),
+            chromeUiStyle = ChromeUiStyle.fromId(prefs.getString("chrome_ui_style_v1", ChromeUiStyle.SAFARI_DYNAMIC_CAPSULE.id)),
             searchEngine = SearchEngine.fromId(prefs.getString("search_engine", SearchEngine.GOOGLE.id)),
             shieldsEnabled = prefs.getBoolean("shields_enabled", true),
             strictAdBlock = prefs.getBoolean("strict_ad_block", true),
@@ -185,6 +188,11 @@ class PreferencesManager(context: Context) {
     fun setSafariBarLayout(layout: SafariBarLayout) {
         prefs.edit().putString("safari_bar_layout_v2", layout.id).apply()
         _state.update { it.copy(safariBarLayout = layout) }
+    }
+
+    fun setChromeUiStyle(style: ChromeUiStyle) {
+        prefs.edit().putString("chrome_ui_style_v1", style.id).apply()
+        _state.update { it.copy(chromeUiStyle = style) }
     }
 
     fun setSearchEngine(engine: SearchEngine) {
@@ -372,7 +380,7 @@ class PreferencesManager(context: Context) {
     }
 
     fun setOffscreenPreRaster(enabled: Boolean) {
-        prefs.edit().putBoolean("offscreen_pre_raster", enabled).apply()
+        prefs.edit().putBoolean("offscreen_pre_raster_v2", enabled).apply()
         _state.update { it.copy(offscreenPreRaster = enabled) }
     }
 

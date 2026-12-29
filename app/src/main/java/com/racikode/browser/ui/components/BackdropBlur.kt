@@ -147,10 +147,10 @@ object BackdropBlurEngine {
                 return
             }
 
-            val targetW = 128
+            val targetW = 160
             val targetH = ((srcRect.height().toFloat() / srcRect.width().toFloat()) * targetW)
                 .roundToInt()
-                .coerceIn(18, 38)
+                .coerceIn(22, 44)
             val bmp = Bitmap.createBitmap(targetW, targetH, Bitmap.Config.ARGB_8888)
             val radius = radiusForIntensity(intensity)
 
@@ -162,7 +162,7 @@ object BackdropBlurEngine {
                     runCatching {
                         if (copyResult == PixelCopy.SUCCESS && !bmp.isRecycled) {
                             stackBlurInPlace(bmp, radius)
-                            boostVibrancyInPlace(bmp, 1.18f)
+                            boostVibrancyInPlace(bmp, 1.30f)
                             val img = bmp.asImageBitmap()
                             mainHandler.post { onCaptured(img) }
                         } else if (!bmp.isRecycled) {
@@ -212,7 +212,7 @@ object BackdropBlurEngine {
                     runCatching {
                         if (copyResult == PixelCopy.SUCCESS && !bmp.isRecycled) {
                             stackBlurInPlace(bmp, radius)
-                            boostVibrancyInPlace(bmp, 1.12f)
+                            boostVibrancyInPlace(bmp, 1.20f)
                             val img = bmp.asImageBitmap()
                             mainHandler.post { onCaptured(img) }
                         } else {
@@ -231,12 +231,21 @@ object BackdropBlurEngine {
         }
     }
 
+    // Worker-thread reusable scratch buffers (zero GC churn on repeated edge-strip blurs)
+    private var scratchPix = IntArray(0)
+    private var scratchR = IntArray(0)
+    private var scratchG = IntArray(0)
+    private var scratchB = IntArray(0)
+    private var scratchVmin = IntArray(0)
+
     private fun boostVibrancyInPlace(bitmap: Bitmap, factor: Float) {
         val w = bitmap.width
         val h = bitmap.height
-        val pix = IntArray(w * h)
+        val wh = w * h
+        if (scratchPix.size < wh) scratchPix = IntArray(wh)
+        val pix = scratchPix
         bitmap.getPixels(pix, 0, w, 0, 0, w, h)
-        for (i in pix.indices) {
+        for (i in 0 until wh) {
             val c = pix[i]
             val r = (c shr 16) and 0xFF
             val g = (c shr 8) and 0xFF
@@ -251,24 +260,32 @@ object BackdropBlurEngine {
     }
 
     /**
-     * Pure-Kotlin fast StackBlur (Mario Klingemann algorithm) — O(W*H) independent of radius,
-     * produces authentic creamy Gaussian blur with zero RenderScript deprecation warnings.
+     * Pure-Kotlin zero-churn fast StackBlur (Mario Klingemann algorithm) — O(W*H) independent of radius.
+     * Reuses worker-thread scratch buffers and replaces the 746 KB lookup table with direct integer division,
+     * eliminating ~1.5 MB of GC allocations on every scroll settle!
      */
     private fun stackBlurInPlace(bitmap: Bitmap, radius: Int) {
         if (radius < 1) return
         val w = bitmap.width
         val h = bitmap.height
-        val pix = IntArray(w * h)
+        val wh = w * h
+        if (scratchPix.size < wh) scratchPix = IntArray(wh)
+        if (scratchR.size < wh) scratchR = IntArray(wh)
+        if (scratchG.size < wh) scratchG = IntArray(wh)
+        if (scratchB.size < wh) scratchB = IntArray(wh)
+        val maxDim = max(w, h)
+        if (scratchVmin.size < maxDim) scratchVmin = IntArray(maxDim)
+
+        val pix = scratchPix
         bitmap.getPixels(pix, 0, w, 0, 0, w, h)
 
         val wm = w - 1
         val hm = h - 1
-        val wh = w * h
         val div = radius + radius + 1
 
-        val r = IntArray(wh)
-        val g = IntArray(wh)
-        val b = IntArray(wh)
+        val r = scratchR
+        val g = scratchG
+        val b = scratchB
         var rsum: Int
         var gsum: Int
         var bsum: Int
@@ -279,16 +296,10 @@ object BackdropBlurEngine {
         var yp: Int
         var yi: Int
         var yw: Int
-        val vmin = IntArray(max(w, h))
+        val vmin = scratchVmin
 
         var divsum = (div + 1) shr 1
         divsum *= divsum
-        val dv = IntArray(256 * divsum)
-        i = 0
-        while (i < 256 * divsum) {
-            dv[i] = i / divsum
-            i++
-        }
 
         yi = 0
         yw = 0
@@ -336,9 +347,9 @@ object BackdropBlurEngine {
 
             x = 0
             while (x < w) {
-                r[yi] = dv[rsum]
-                g[yi] = dv[gsum]
-                b[yi] = dv[bsum]
+                r[yi] = rsum / divsum
+                g[yi] = gsum / divsum
+                b[yi] = bsum / divsum
 
                 rsum -= routsum
                 gsum -= goutsum
@@ -419,7 +430,7 @@ object BackdropBlurEngine {
             stackpointer = radius
             y = 0
             while (y < h) {
-                pix[yi] = (0xff shl 24) or (dv[rsum] shl 16) or (dv[gsum] shl 8) or dv[bsum]
+                pix[yi] = (0xff shl 24) or ((rsum / divsum) shl 16) or ((gsum / divsum) shl 8) or (bsum / divsum)
 
                 rsum -= routsum
                 gsum -= goutsum
@@ -575,8 +586,8 @@ fun FrostedBlurCard(
 
 /**
  * Full-bleed bar container supporting all 3 Blur Modes:
- * - REAL: live GPU PixelCopy Gaussian-blurred web strip + translucent veil
- * - FAKE: zero-RAM / zero-GPU-copy frosted translucent glass sheen + specular hairline
+ * - REAL: live GPU PixelCopy Gaussian-blurred web strip + translucent veil (vivid, reactive to intensity)
+ * - FAKE: zero-RAM / zero-GPU-copy frosted Apple glass shader + ambient frost refraction + specular hairline
  * - NONE (or Speed Mode): pure opaque flat surface with zero alpha overdraw
  */
 @Composable
@@ -584,6 +595,7 @@ fun FrostedWebBarBackdrop(
     isTop: Boolean,
     isPrivate: Boolean,
     modifier: Modifier = Modifier,
+    showEdgeHairline: Boolean = true,
     content: @Composable BoxScope.() -> Unit
 ) {
     val theme = LocalBrowserTheme.current
@@ -593,15 +605,17 @@ fun FrostedWebBarBackdrop(
     if (effectiveBlurMode == BlurMode.NONE) {
         Box(
             modifier = modifier
-                .background(if (isPrivate) theme.privatePill else theme.background)
+                .background(if (isPrivate) Color(0xFF15121C) else theme.surface)
                 .drawBehind {
-                    val hairlineY = if (isTop) size.height - 0.6.dp.toPx() else 0f
-                    drawLine(
-                        color = theme.glassBorder.copy(alpha = 0.65f),
-                        start = androidx.compose.ui.geometry.Offset(0f, hairlineY),
-                        end = androidx.compose.ui.geometry.Offset(size.width, hairlineY),
-                        strokeWidth = 0.7.dp.toPx()
-                    )
+                    if (showEdgeHairline) {
+                        val hairlineY = if (isTop) size.height - 0.6.dp.toPx() else 0f
+                        drawLine(
+                            color = theme.glassBorder.copy(alpha = 0.65f),
+                            start = androidx.compose.ui.geometry.Offset(0f, hairlineY),
+                            end = androidx.compose.ui.geometry.Offset(size.width, hairlineY),
+                            strokeWidth = 0.7.dp.toPx()
+                        )
+                    }
                 },
             content = content
         )
@@ -617,22 +631,14 @@ fun FrostedWebBarBackdrop(
                 if (isTop) liveBlur.topBarBlur else liveBlur.bottomBarBlur
             } else null
 
-            // Real Blur: translucent veil letting blurred pixels shine through.
-            // Fake Blur: zero-bitmap frosted glass opacity tuned smoothly by intensity slider (0%..100%).
-            val veilAlpha = when {
-                stripBmp != null -> (0.68f - intensity * 0.24f).coerceIn(0.42f, 0.72f)
-                effectiveBlurMode == BlurMode.FAKE -> (0.93f - intensity * 0.22f).coerceIn(0.68f, 0.94f)
-                else -> 0.94f
-            }
-
-            val tintOverlay = when {
-                isPrivate -> Color(0xFF161420).copy(alpha = veilAlpha)
-                theme.isCakepbet -> Color(0xFF14151B).copy(alpha = veilAlpha)
-                darkGlass -> theme.background.copy(alpha = (veilAlpha + 0.04f).coerceAtMost(0.96f))
-                else -> Color(0xFFF4F7FB).copy(alpha = (veilAlpha + 0.08f).coerceAtMost(0.96f))
-            }
-
             if (stripBmp != null) {
+                // REAL BLUR: live blurred web edge strip shines vividly through translucent smoked glass
+                val veilAlpha = (0.64f - intensity * 0.36f).coerceIn(0.24f, 0.68f)
+                val tintOverlay = when {
+                    isPrivate -> Color(0xFF151122).copy(alpha = veilAlpha)
+                    darkGlass -> Color(0xFF111218).copy(alpha = veilAlpha)
+                    else -> Color(0xFFF4F7FC).copy(alpha = (veilAlpha + 0.14f).coerceAtMost(0.84f))
+                }
                 drawImage(
                     image = stripBmp,
                     dstSize = IntSize(
@@ -640,25 +646,193 @@ fun FrostedWebBarBackdrop(
                         size.height.roundToInt().coerceAtLeast(1)
                     )
                 )
-            }
-            drawRect(color = tintOverlay)
-            drawRect(
-                brush = Brush.verticalGradient(
-                    0.0f to Color.White.copy(alpha = if (darkGlass) (if (effectiveBlurMode == BlurMode.FAKE) 0.11f else 0.07f) else 0.34f),
-                    0.35f to Color.White.copy(alpha = if (darkGlass) 0.02f else 0.08f),
-                    0.65f to Color.Transparent,
-                    1.0f to Color.Black.copy(alpha = if (darkGlass) 0.14f else 0.03f)
+                drawRect(color = tintOverlay)
+                drawRect(
+                    brush = Brush.verticalGradient(
+                        0.0f to Color.White.copy(alpha = if (darkGlass) (0.06f + intensity * 0.08f) else 0.38f),
+                        0.45f to Color.Transparent,
+                        1.0f to Color.Black.copy(alpha = if (darkGlass) 0.16f else 0.04f)
+                    )
                 )
-            )
-            // Crisp specular iOS hairline separator on the web-facing edge
-            val hairlineY = if (isTop) size.height - 0.6.dp.toPx() else 0f
-            drawLine(
-                color = if (darkGlass) Color.White.copy(alpha = 0.18f) else Color.Black.copy(alpha = 0.10f),
-                start = androidx.compose.ui.geometry.Offset(0f, hairlineY),
-                end = androidx.compose.ui.geometry.Offset(size.width, hairlineY),
-                strokeWidth = 0.7.dp.toPx()
-            )
+            } else {
+                // FAKE BLUR (0 MB RAM, 0 PixelCopy): unmistakable multi-layered Apple frosted glass shader
+                val baseColor = when {
+                    isPrivate -> Color(0xFF171324)
+                    darkGlass -> Color(0xFF12141B)
+                    else -> Color(0xFFEAF0F8)
+                }
+                drawRect(color = baseColor)
+
+                // Ambient frosted sheen & subtle iOS frost luminance scaled directly by blur intensity slider
+                val frostLift = if (darkGlass) (0.06f + intensity * 0.14f) else (0.36f + intensity * 0.34f)
+                drawRect(
+                    brush = Brush.horizontalGradient(
+                        0.0f to (if (darkGlass) Color(0xFF7FA6E8) else Color.White).copy(alpha = frostLift * 0.55f),
+                        0.32f to Color.White.copy(alpha = frostLift),
+                        0.72f to theme.primaryAccent.copy(alpha = frostLift * (if (darkGlass) 0.45f else 0.16f)),
+                        1.0f to Color.White.copy(alpha = frostLift * 0.65f)
+                    )
+                )
+                drawRect(
+                    brush = Brush.verticalGradient(
+                        0.0f to Color.White.copy(alpha = if (darkGlass) (0.08f + intensity * 0.12f) else 0.58f),
+                        0.42f to Color.White.copy(alpha = if (darkGlass) (0.02f + intensity * 0.03f) else 0.16f),
+                        1.0f to Color.Black.copy(alpha = if (darkGlass) 0.22f else 0.05f)
+                    )
+                )
+            }
+
+            if (showEdgeHairline) {
+                val hairlineY = if (isTop) size.height - 0.6.dp.toPx() else 0f
+                val hairlineAlpha = if (darkGlass) (0.14f + intensity * 0.18f) else (0.08f + intensity * 0.08f)
+                drawLine(
+                    color = if (darkGlass) Color.White.copy(alpha = hairlineAlpha) else Color.Black.copy(alpha = hairlineAlpha),
+                    start = androidx.compose.ui.geometry.Offset(0f, hairlineY),
+                    end = androidx.compose.ui.geometry.Offset(size.width, hairlineY),
+                    strokeWidth = 0.75.dp.toPx()
+                )
+            }
         },
         content = content
     )
 }
+
+/**
+ * Reusable iOS Liquid Glass pill / orb / dock container that faithfully honors all 3 Blur Modes:
+ * - REAL: clips live blurred top/bottom web strip inside the pill with crystal specular rim
+ * - FAKE: renders crisp zero-RAM frosted translucent glass sheen + luminous rim reactive to intensity
+ * - NONE (or Speed Mode): pure flat matte surface with zero alpha overdraw or shadow cost
+ */
+@Composable
+fun IosGlassPillSurface(
+    isTop: Boolean,
+    isPrivate: Boolean,
+    shape: Shape = RoundedCornerShape(50),
+    elevated: Boolean = false,
+    accentGlow: Color? = null,
+    modifier: Modifier = Modifier,
+    content: @Composable BoxScope.() -> Unit
+) {
+    val theme = LocalBrowserTheme.current
+    val liveBlur = LocalLiveBarBlur.current
+    val effectiveBlurMode = if (theme.isSpeedMode) BlurMode.NONE else liveBlur.blurMode
+    val darkGlass = theme.isDark || isPrivate
+
+    if (effectiveBlurMode == BlurMode.NONE) {
+        val flatColor = accentGlow ?: when {
+            isPrivate -> Color(0xFF251F33)
+            elevated -> theme.surfaceElevated
+            else -> theme.surfaceElevated.copy(alpha = 0.92f)
+        }
+        Surface(
+            modifier = modifier,
+            shape = shape,
+            color = flatColor,
+            border = BorderStroke(0.75.dp, accentGlow ?: theme.glassBorder)
+        ) {
+            Box(content = content)
+        }
+        return
+    }
+
+    val intensity = liveBlur.intensity.coerceIn(0f, 1f)
+    val rimAlphaTop = if (darkGlass) (0.20f + intensity * 0.24f) else 0.92f
+    val rimAlphaMid = if (darkGlass) (0.07f + intensity * 0.08f) else 0.28f
+    val rimAlphaBot = if (darkGlass) (0.12f + intensity * 0.14f) else 0.72f
+
+    val rimBrush = if (accentGlow != null) {
+        Brush.verticalGradient(
+            0.0f to Color.White.copy(alpha = 0.55f),
+            0.5f to accentGlow.copy(alpha = 0.75f),
+            1.0f to accentGlow.copy(alpha = 0.45f)
+        )
+    } else if (darkGlass) {
+        Brush.verticalGradient(
+            0.0f to Color.White.copy(alpha = rimAlphaTop),
+            0.45f to Color.White.copy(alpha = rimAlphaMid),
+            1.0f to Color.White.copy(alpha = rimAlphaBot)
+        )
+    } else {
+        Brush.verticalGradient(
+            0.0f to Color.White.copy(alpha = rimAlphaTop),
+            0.5f to Color(0xFF94A3B8).copy(alpha = rimAlphaMid),
+            1.0f to Color.White.copy(alpha = rimAlphaBot)
+        )
+    }
+
+    Surface(
+        modifier = modifier,
+        shape = shape,
+        color = Color.Transparent,
+        border = BorderStroke(if (elevated) 0.95.dp else 0.8.dp, rimBrush)
+    ) {
+        Box(
+            modifier = Modifier
+                .clip(shape)
+                .drawBehind {
+                    val curIntensity = liveBlur.intensity.coerceIn(0f, 1f)
+                    val stripBmp = if (effectiveBlurMode == BlurMode.REAL && liveBlur.enabled && curIntensity > 0.02f) {
+                        if (isTop) liveBlur.topBarBlur else liveBlur.bottomBarBlur
+                    } else null
+
+                    if (accentGlow != null) {
+                        drawRect(color = accentGlow.copy(alpha = if (darkGlass) 0.86f else 0.92f))
+                        drawRect(
+                            brush = Brush.verticalGradient(
+                                0.0f to Color.White.copy(alpha = 0.34f),
+                                0.45f to Color.Transparent,
+                                1.0f to Color.Black.copy(alpha = 0.16f)
+                            )
+                        )
+                    } else if (stripBmp != null) {
+                        // REAL BLUR pill: show live blurred web pixels inside the glass pill
+                        drawImage(
+                            image = stripBmp,
+                            dstSize = IntSize(
+                                size.width.roundToInt().coerceAtLeast(1),
+                                size.height.roundToInt().coerceAtLeast(1)
+                            )
+                        )
+                        val pillVeil = (0.52f - curIntensity * 0.24f).coerceIn(0.22f, 0.58f)
+                        drawRect(
+                            color = when {
+                                isPrivate -> Color(0xFF1F1830).copy(alpha = pillVeil)
+                                darkGlass -> Color(0xFF1C1E26).copy(alpha = pillVeil)
+                                else -> Color(0xFFFFFFFF).copy(alpha = (pillVeil + 0.16f).coerceAtMost(0.78f))
+                            }
+                        )
+                        drawRect(
+                            brush = Brush.verticalGradient(
+                                0.0f to Color.White.copy(alpha = if (darkGlass) (0.14f + curIntensity * 0.12f) else 0.52f),
+                                0.42f to Color.White.copy(alpha = if (darkGlass) 0.03f else 0.10f),
+                                1.0f to Color.Black.copy(alpha = if (darkGlass) 0.12f else 0.04f)
+                            )
+                        )
+                    } else {
+                        // FAKE BLUR pill (0 MB RAM): crystalline layered frosted glass capsule
+                        val fakeBaseAlpha = if (elevated) {
+                            (0.24f + curIntensity * 0.16f).coerceIn(0.18f, 0.42f)
+                        } else {
+                            (0.14f + curIntensity * 0.14f).coerceIn(0.10f, 0.30f)
+                        }
+                        drawRect(
+                            color = when {
+                                isPrivate -> Color(0xFF2B2242).copy(alpha = 0.78f)
+                                darkGlass -> Color(0xFF222530).copy(alpha = 0.76f)
+                                else -> Color(0xFFFFFFFF).copy(alpha = 0.76f)
+                            }
+                        )
+                        drawRect(
+                            brush = Brush.verticalGradient(
+                                0.0f to Color.White.copy(alpha = if (darkGlass) fakeBaseAlpha else 0.70f),
+                                0.38f to Color.White.copy(alpha = if (darkGlass) (fakeBaseAlpha * 0.25f) else 0.22f),
+                                1.0f to Color.Black.copy(alpha = if (darkGlass) 0.18f else 0.05f)
+                            )
+                        )
+                    }
+                },
+            content = content
+        )
+    }
+}
+
