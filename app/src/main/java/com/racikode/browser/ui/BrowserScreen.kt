@@ -84,6 +84,8 @@ import com.racikode.browser.browser.TabGroup
 import com.racikode.browser.browser.UrlUtils
 import com.racikode.browser.ui.components.AddBookmarkDialog
 import com.racikode.browser.ui.components.BackdropBlurEngine
+import com.racikode.browser.ui.components.ChromeBottomNavigationStack
+import com.racikode.browser.ui.components.ChromeUpgradedTopBar
 import com.racikode.browser.ui.components.EyeCareOverlay
 import com.racikode.browser.ui.components.LiveBarBlurHolder
 import com.racikode.browser.ui.components.LocalLiveBarBlur
@@ -140,12 +142,10 @@ fun BrowserScreen(
     val activeTabId by app.tabManager.activeTabId.collectAsState()
     val activeGroupId by app.tabManager.activeGroupId.collectAsState()
     val tabGroups by app.tabManager.tabGroups.collectAsState()
-    val isBarCollapsed by app.tabManager.isBarCollapsed.collectAsState()
     val findInPage by app.tabManager.findInPage.collectAsState()
     val pendingDownload by app.tabManager.pendingDownload.collectAsState()
     val activeDialog by app.tabManager.activeDialog.collectAsState()
 
-    val adBlockStats by app.adBlockEngine.stats.collectAsState()
     val downloads by app.downloadEngine.downloads.collectAsState()
     val detectedVideosByTab by app.videoSnifferEngine.detectedVideosByTab.collectAsState()
     val scanningVideoTabs by app.videoSnifferEngine.scanningTabs.collectAsState()
@@ -175,11 +175,11 @@ fun BrowserScreen(
 
     var showUrlSearch by remember { mutableStateOf(false) }
     var showTabSwitcher by remember { mutableStateOf(false) }
+    var initialOpenGroupIdForSwitcher by remember { mutableStateOf<String?>(null) }
     var showTabGroupsSheet by remember { mutableStateOf(false) }
     var showEllipsisPopover by remember { mutableStateOf(false) }
     var popoverBackdrop by remember { mutableStateOf<ImageBitmap?>(null) }
     val blurHolder = remember { LiveBarBlurHolder() }
-    val scrollSettledVersion by app.tabManager.webScrollSettledVersion.collectAsState()
     val webViewRecoveryVersion by app.tabManager.webViewRecoveryVersion.collectAsState()
     var lastCrashReport by remember { mutableStateOf<String?>(null) }
     var rootSize by remember { mutableStateOf(IntSize.Zero) }
@@ -208,6 +208,7 @@ fun BrowserScreen(
     val density = LocalDensity.current
     val activityWindow = remember(context) { (context as? android.app.Activity)?.window }
     val isSpeedMode = theme.isSpeedMode
+    val useChromeUi = !isSpeedMode && prefs.safariBarLayout == SafariBarLayout.TOP
     val effectiveBlurMode = if (isSpeedMode) com.racikode.browser.data.BlurMode.NONE else prefs.blurMode
     val liveBarBlurEnabled = effectiveBlurMode == com.racikode.browser.data.BlurMode.REAL &&
         prefs.blurIntensity > 0.02f &&
@@ -233,63 +234,30 @@ fun BrowserScreen(
         }
     }
 
-    // Event-driven ZERO-FLICKER GPU PixelCopy blur sampler (runs ONLY in Real Blur mode!)
-    LaunchedEffect(
-        activeTab.id,
-        activeTab.url,
-        activeTab.isStartPage,
-        activeTab.isLoading,
-        scrollSettledVersion,
-        liveBarBlurEnabled,
-        prefs.blurIntensity
-    ) {
-        if (!liveBarBlurEnabled) {
-            blurHolder.clearBitmaps()
-            return@LaunchedEffect
-        }
-        val stripPx = with(density) { 74.dp.roundToPx() }
-        val sampleOnce = {
-            val wv = app.tabManager.getActiveWebViewIfCreated()
-            if (wv != null && wv.isAttachedToWindow && wv.width > 0 && wv.height > 0 && !showTabSwitcher && !showUrlSearch) {
-                BackdropBlurEngine.captureEdgeBlurStripAsync(
-                    window = activityWindow,
-                    sourceView = wv,
-                    isTop = true,
-                    stripHeightPx = stripPx,
-                    intensity = prefs.blurIntensity
-                ) { img ->
-                    if (blurHolder.enabled) blurHolder.topBarBlur = img
-                }
-                BackdropBlurEngine.captureEdgeBlurStripAsync(
-                    window = activityWindow,
-                    sourceView = wv,
-                    isTop = false,
-                    stripHeightPx = stripPx,
-                    intensity = prefs.blurIntensity
-                ) { img ->
-                    if (blurHolder.enabled) blurHolder.bottomBarBlur = img
-                }
-            }
-        }
-        sampleOnce()
-        if (!activeTab.isLoading) {
-            delay(280L)
-            sampleOnce()
-        }
+    // Isolated Real-Blur sampler: only collects scrollSettledVersion when REAL blur mode is actually enabled!
+    if (liveBarBlurEnabled) {
+        RealBlurSamplerEffect(
+            app = app,
+            activeTab = activeTab,
+            activityWindow = activityWindow,
+            blurHolder = blurHolder,
+            blurIntensity = prefs.blurIntensity,
+            suppressed = showTabSwitcher || showUrlSearch
+        )
     }
 
     val isImeVisible = WindowInsets.ime.getBottom(density) > 0
 
-    // Non-animated WebView bottom clearance: keeps website bottom nav bars (like YouTube) uncovered
-    // WITHOUT triggering 60fps WebView resize/reflow storms while scrolling!
-    val webViewBottomClearance = if (isImeVisible || isSpeedMode) {
+    // FIXED WebView bottom clearance (ZERO resize/reflow storms while scrolling!):
+    // In Chrome UI & Speed Mode, the bottom bar lives directly in the Column below WebView -> 0.dp extra padding!
+    val webViewBottomClearance = if (isImeVisible || isSpeedMode || useChromeUi) {
         0.dp
     } else {
         when (prefs.safariBarLayout) {
             SafariBarLayout.SLIM_TOP -> 0.dp
-            SafariBarLayout.TOP -> if (isBarCollapsed) 0.dp else if (theme.isCakepbet) 56.dp else 66.dp
-            SafariBarLayout.COMPACT -> if (isBarCollapsed) 46.dp else 68.dp
-            SafariBarLayout.BOTTOM -> if (isBarCollapsed) 46.dp else 112.dp
+            SafariBarLayout.TOP -> 0.dp
+            SafariBarLayout.COMPACT -> 68.dp
+            SafariBarLayout.BOTTOM -> 112.dp
         }
     }
 
@@ -323,7 +291,9 @@ fun BrowserScreen(
         showVideoGrabber = true
     }
 
-    val hasTopChrome = isSpeedMode || prefs.safariBarLayout == SafariBarLayout.TOP || prefs.safariBarLayout == SafariBarLayout.SLIM_TOP
+    val hasTopChrome = isSpeedMode ||
+        prefs.safariBarLayout == SafariBarLayout.SLIM_TOP ||
+        (useChromeUi && !activeTab.isStartPage)
 
     // Back gesture handling
     BackHandler(
@@ -359,7 +329,7 @@ fun BrowserScreen(
             .background(theme.background)
             .onSizeChanged { rootSize = it }
     ) {
-        // 1. Main Content Column (Top Address Bar if Speed Mode, TOP, or SLIM_TOP + WebView / Start Page)
+        // 1. Main Content Column (Chrome Top Bar + WebView / Start Page + Chrome Bottom Bar & Tab Group Strip)
         Column(modifier = Modifier.fillMaxSize()) {
             if (isSpeedMode) {
                 SpeedModeClassicBar(
@@ -368,15 +338,19 @@ fun BrowserScreen(
                     onBackTap = { app.tabManager.goBack() },
                     onAddressTap = { showUrlSearch = true },
                     onReloadOrStopTap = { app.tabManager.reloadOrStop() },
-                    onTabsTap = { showTabSwitcher = true },
+                    onTabsTap = {
+                        initialOpenGroupIdForSwitcher = null
+                        showTabSwitcher = true
+                    },
                     onMoreMenuTap = { openEllipsisMenu() }
                 )
             } else if (prefs.safariBarLayout == SafariBarLayout.SLIM_TOP) {
+                val slimStats by app.adBlockEngine.stats.collectAsState()
                 SlimMinimalTopBar(
                     tab = activeTab,
                     activeGroup = activeGroup,
                     tabCount = if (activeTab.isPrivate) tabs.count { it.isPrivate } else tabs.count { !it.isPrivate },
-                    tabBlockedCount = adBlockStats.tabBlockedCounts[activeTab.id] ?: 0,
+                    tabBlockedCount = slimStats.tabBlockedCounts[activeTab.id] ?: 0,
                     shieldsEnabled = prefs.shieldsEnabled,
                     activeDownloadCount = activeDownloads.size,
                     activeDownloadProgress = aggregateDownloadProgress,
@@ -386,6 +360,7 @@ fun BrowserScreen(
                     onReloadOrStopTap = { app.tabManager.reloadOrStop() },
                     onTabsTap = {
                         app.tabManager.captureThumbnailForActiveTab()
+                        initialOpenGroupIdForSwitcher = null
                         showTabSwitcher = true
                     },
                     onNewTabQuick = {
@@ -394,23 +369,18 @@ fun BrowserScreen(
                     onMoreMenuTap = { openEllipsisMenu() },
                     onSwipeTabDelta = { delta -> app.tabManager.switchAdjacentTab(delta) }
                 )
-            } else if (prefs.safariBarLayout == SafariBarLayout.TOP) {
-                SafariTopAddressPill(
+            } else if (useChromeUi && !activeTab.isStartPage) {
+                ChromeUpgradedTopBar(
                     tab = activeTab,
-                    activeGroup = activeGroup,
-                    tabBlockedCount = adBlockStats.tabBlockedCounts[activeTab.id] ?: 0,
-                    detectedVideoCount = downloadableVideoCount,
                     shieldsEnabled = prefs.shieldsEnabled,
-                    swipeTabsEnabled = prefs.swipeTabsEnabled,
+                    adBlockStatsFlow = app.adBlockEngine.stats,
+                    activeProgressFlow = app.tabManager.activeTabProgress,
+                    onBackTap = { app.tabManager.goBack() },
                     onAddressTap = { showUrlSearch = true },
-                    onPageMenuTap = { showPageMenu = true },
-                    onVideoGrabberTap = { openVideoGrabber() },
+                    onShieldsOrPageMenuTap = { showPageMenu = true },
+                    onShareTap = { shareCurrentPage() },
                     onReloadOrStopTap = { app.tabManager.reloadOrStop() },
-                    onTabsTap = {
-                        app.tabManager.captureThumbnailForActiveTab()
-                        showTabSwitcher = true
-                    },
-                    onSwipeTabDelta = { delta -> app.tabManager.switchAdjacentTab(delta) }
+                    onMoreMenuTap = { openEllipsisMenu() }
                 )
             }
 
@@ -424,7 +394,10 @@ fun BrowserScreen(
                             if (!hasTopChrome) Modifier.statusBarsPadding()
                             else Modifier
                         )
-                        .windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime))
+                        .windowInsetsPadding(
+                            if (useChromeUi && !isImeVisible) WindowInsets.ime
+                            else WindowInsets.navigationBars.union(WindowInsets.ime)
+                        )
                         .padding(bottom = webViewBottomClearance),
                     factory = { ctx ->
                         FrameLayout(ctx).apply {
@@ -504,23 +477,70 @@ fun BrowserScreen(
                     }
                 )
 
-                // Layer StartPage cleanly above the persistent WebView host when on a Start Page tab
+                // Layer Chrome-style StartPage cleanly above the persistent WebView host when on a Start Page tab
                 if (activeTab.isStartPage) {
-                    val bookmarks by app.browserDatabase.bookmarks.collectAsState()
+                    val shortcuts by app.browserDatabase.shortcuts.collectAsState()
+                    val startAdStats by app.adBlockEngine.stats.collectAsState()
                     StartPage(
                         isPrivate = activeTab.isPrivate,
                         activeGroup = activeGroup,
-                        favorites = bookmarks.filter { it.isFavorite },
-                        adBlockStats = adBlockStats,
+                        shortcuts = shortcuts,
+                        adBlockStats = startAdStats,
                         activeDownloads = activeDownloads,
                         hasTopAddressBar = hasTopChrome,
                         onOpenUrl = { url -> app.tabManager.loadInTab(activeTab.id, url) },
-                        onAddFavoriteTap = { showAddFavoriteDialog = true },
-                        onOpenTabGroups = { showTabGroupsSheet = true },
+                        onSearchTap = { showUrlSearch = true },
+                        onOpenBookmarks = { showLibrary = true },
+                        onTogglePrivate = { app.tabManager.togglePrivateMode() },
+                        onOpenMoreMenu = { openEllipsisMenu() },
+                        onAddShortcut = { title, url -> app.browserDatabase.addWebsiteShortcut(title, url) },
+                        onUpdateShortcut = { id, title, url -> app.browserDatabase.updateWebsiteShortcut(id, title, url) },
+                        onDeleteShortcut = { id -> app.browserDatabase.deleteWebsiteShortcut(id) },
+                        onOpenTabGroups = {
+                            initialOpenGroupIdForSwitcher = activeGroup.id.takeIf { !activeGroup.isDefault && !activeGroup.isPrivate }
+                            showTabSwitcher = true
+                        },
                         onOpenShields = { showShieldsSheet = true },
                         onOpenDownloads = { showDownloads = true }
                     )
                 }
+            }
+
+            // Chrome Bottom Bar + Bottom Tab Group Strip (sits cleanly below WebView -> 0 overlap & 0 scroll reflow!)
+            if (useChromeUi && !isImeVisible) {
+                val visibleTabCount = if (activeTab.isPrivate) tabs.count { it.isPrivate } else tabs.count { !it.isPrivate }
+                ChromeBottomNavigationStack(
+                    activeTab = activeTab,
+                    activeGroup = activeGroup,
+                    tabsInCustomGroup = tabsInCurrentGroup,
+                    totalVisibleTabCount = visibleTabCount,
+                    swipeTabsEnabled = prefs.swipeTabsEnabled,
+                    onOpenGroupSheet = { gid ->
+                        app.tabManager.captureThumbnailForActiveTab()
+                        initialOpenGroupIdForSwitcher = gid
+                        showTabSwitcher = true
+                    },
+                    onSelectGroupTab = { tid -> app.tabManager.selectTab(tid) },
+                    onCloseGroupTab = { tid -> app.tabManager.closeTab(tid) },
+                    onAddTabInGroup = { gid ->
+                        app.tabManager.createTab(groupId = gid, initialUrl = null, select = true)
+                    },
+                    onHomeTap = { app.tabManager.showStartPageForActive() },
+                    onNewTabTap = {
+                        app.tabManager.createTab(
+                            groupId = if (activeTab.isPrivate) TabGroup.PRIVATE_GROUP_ID else TabGroup.DEFAULT_GROUP_ID,
+                            isPrivate = activeTab.isPrivate,
+                            initialUrl = null,
+                            select = true
+                        )
+                    },
+                    onTabsTap = {
+                        app.tabManager.captureThumbnailForActiveTab()
+                        initialOpenGroupIdForSwitcher = null
+                        showTabSwitcher = true
+                    },
+                    onSwipeTabDelta = { delta -> app.tabManager.switchAdjacentTab(delta) }
+                )
             }
         }
 
@@ -602,16 +622,13 @@ fun BrowserScreen(
             !showVideoGrabber &&
             downloadableVideoCount > 0
 
-        val videoPromptBottomOffset by animateDpAsState(
-            targetValue = when (prefs.safariBarLayout) {
-                SafariBarLayout.SLIM_TOP -> 16.dp
-                SafariBarLayout.BOTTOM -> if (isBarCollapsed) 58.dp else 118.dp
-                SafariBarLayout.COMPACT -> if (isBarCollapsed) 54.dp else 74.dp
-                SafariBarLayout.TOP -> if (isBarCollapsed) 16.dp else 72.dp
-            },
-            animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
-            label = "video_prompt_bottom"
-        )
+        val videoPromptBottomOffset = when {
+            useChromeUi -> if (!activeGroup.isDefault && !activeGroup.isPrivate && tabsInCurrentGroup.isNotEmpty()) 112.dp else 64.dp
+            prefs.safariBarLayout == SafariBarLayout.SLIM_TOP -> 16.dp
+            prefs.safariBarLayout == SafariBarLayout.BOTTOM -> 118.dp
+            prefs.safariBarLayout == SafariBarLayout.COMPACT -> 74.dp
+            else -> 72.dp
+        }
 
         AnimatedVisibility(
             visible = showVideoPromptBanner,
@@ -633,15 +650,17 @@ fun BrowserScreen(
             )
         }
 
-        // 3. Authentic Latest iOS Safari Floating Bottom Bar (hides cleanly while keyboard is open, SLIM_TOP, or Speed Mode is active)
-        if (!isImeVisible && !isSpeedMode) {
+        // 3. Legacy iOS Safari Floating Bottom Bar (only shown when user manually chooses BOTTOM or COMPACT layout)
+        if (!isImeVisible && !isSpeedMode && !useChromeUi) {
+            val isBarCollapsed by app.tabManager.isBarCollapsed.collectAsState()
+            val barStats by app.adBlockEngine.stats.collectAsState()
             SafariAddressBar(
                 layout = prefs.safariBarLayout,
                 toolbarActions = prefs.toolbarActions,
                 tab = activeTab,
                 activeGroup = activeGroup,
                 tabCount = if (activeTab.isPrivate) tabs.count { it.isPrivate } else tabs.count { !it.isPrivate },
-                tabBlockedCount = adBlockStats.tabBlockedCounts[activeTab.id] ?: 0,
+                tabBlockedCount = barStats.tabBlockedCounts[activeTab.id] ?: 0,
                 shieldsEnabled = prefs.shieldsEnabled,
                 eyeCareEnabled = prefs.eyeCareEnabled,
                 forceDarkWeb = prefs.forceDarkWeb,
@@ -672,6 +691,7 @@ fun BrowserScreen(
                 onLibraryTap = { showLibrary = true },
                 onTabsTap = {
                     app.tabManager.captureThumbnailForActiveTab()
+                    initialOpenGroupIdForSwitcher = null
                     showTabSwitcher = true
                 },
                 onMoreMenuTap = { openEllipsisMenu() },
@@ -683,13 +703,15 @@ fun BrowserScreen(
             )
         }
 
-        // 4. Frosted Gaussian Blur Popover Menu (matches attached reference UI!)
+        // 4. Overflow Popover Menu
         AnimatedVisibility(
             visible = showEllipsisPopover,
             enter = fadeIn() + scaleIn(initialScale = 0.92f),
             exit = fadeOut() + scaleOut(targetScale = 0.92f),
             modifier = Modifier.fillMaxSize()
         ) {
+            val anchorTopMenu = useChromeUi || isSpeedMode || prefs.safariBarLayout == SafariBarLayout.SLIM_TOP
+            val menuStats by app.adBlockEngine.stats.collectAsState()
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -699,19 +721,19 @@ fun BrowserScreen(
                         indication = null,
                         onClick = { showEllipsisPopover = false }
                     ),
-                contentAlignment = if (prefs.safariBarLayout == SafariBarLayout.SLIM_TOP) Alignment.TopEnd else Alignment.BottomEnd
+                contentAlignment = if (anchorTopMenu) Alignment.TopEnd else Alignment.BottomEnd
             ) {
                 SafariEllipsisMenu(
                     tab = activeTab,
                     activeGroup = activeGroup,
                     tabCount = tabsInCurrentGroup.size,
-                    tabBlockedCount = adBlockStats.tabBlockedCounts[activeTab.id] ?: 0,
+                    tabBlockedCount = menuStats.tabBlockedCounts[activeTab.id] ?: 0,
                     activeDownloadCount = activeDownloads.size,
                     detectedVideoCount = downloadableVideoCount,
                     isBookmarked = activeTab.url.isNotBlank() && app.browserDatabase.isBookmarked(activeTab.url),
                     eyeCareEnabled = prefs.eyeCareEnabled,
                     themeName = prefs.selectedTheme.displayName,
-                    anchorTop = prefs.safariBarLayout == SafariBarLayout.SLIM_TOP,
+                    anchorTop = anchorTopMenu,
                     backdropBitmap = popoverBackdrop,
                     rootSize = rootSize,
                     onForward = { app.tabManager.goForward() },
@@ -722,6 +744,7 @@ fun BrowserScreen(
                     onShields = { showShieldsSheet = true },
                     onAllTabs = {
                         app.tabManager.captureThumbnailForActiveTab()
+                        initialOpenGroupIdForSwitcher = null
                         showTabSwitcher = true
                     },
                     onTabGroups = { showTabGroupsSheet = true },
@@ -803,6 +826,7 @@ fun BrowserScreen(
                 tabGroups = tabGroups,
                 activeTabId = activeTab.id,
                 activeGroup = activeGroup,
+                initialOpenGroupId = initialOpenGroupIdForSwitcher,
                 isMediaPlayingTab = { tabId -> app.tabManager.isMediaPlayingTab(tabId) },
                 onSelectTab = { app.tabManager.selectTab(it) },
                 onCloseTab = { app.tabManager.closeTab(it) },
@@ -837,7 +861,10 @@ fun BrowserScreen(
                 onCloseOtherTabs = { app.tabManager.closeOtherTabsInGroup(it) },
                 onCloseAllInGroup = { gid -> app.tabManager.closeAllTabsInGroup(gid) },
                 onRestoreClosedTab = { closed -> app.tabManager.restoreClosedTab(closed) },
-                onDone = { showTabSwitcher = false }
+                onDone = {
+                    initialOpenGroupIdForSwitcher = null
+                    showTabSwitcher = false
+                }
             )
         }
 
@@ -900,6 +927,7 @@ fun BrowserScreen(
             app.browserDatabase.getSiteShields(domain, prefs)
         }
         var currentSiteSettings by remember(domain) { mutableStateOf(initialSiteSettings) }
+        val adBlockStats by app.adBlockEngine.stats.collectAsState()
         val filterSubs by app.filterListUpdater.subscriptions.collectAsState()
         val isUpdatingLists by app.filterListUpdater.isUpdatingAll.collectAsState()
 
@@ -1358,6 +1386,10 @@ fun BrowserScreen(
                 // Open silently in a new Tab Group in background with zero popups/toasts
                 app.tabManager.openUrlInNewTabGroup(url, inBackground = true)
             },
+            onBookmarkUrl = { title, url ->
+                app.browserDatabase.addOrUpdateBookmark(title, url, false)
+                Toast.makeText(context, "Disimpan ke Bookmarks", Toast.LENGTH_SHORT).show()
+            },
             onDownloadUrl = { url ->
                 onRequestDownloadPermissions {
                     app.downloadEngine.enqueueDownload(url = url)
@@ -1435,5 +1467,59 @@ fun BrowserScreen(
             }
         )
     }
+    }
+}
+
+@Composable
+private fun RealBlurSamplerEffect(
+    app: RacikodeApp,
+    activeTab: BrowserTab,
+    activityWindow: android.view.Window?,
+    blurHolder: LiveBarBlurHolder,
+    blurIntensity: Float,
+    suppressed: Boolean
+) {
+    val density = LocalDensity.current
+    val scrollSettledVersion by app.tabManager.webScrollSettledVersion.collectAsState()
+
+    LaunchedEffect(
+        activeTab.id,
+        activeTab.url,
+        activeTab.isStartPage,
+        activeTab.isLoading,
+        scrollSettledVersion,
+        blurIntensity,
+        suppressed
+    ) {
+        if (suppressed) return@LaunchedEffect
+        val stripPx = with(density) { 74.dp.roundToPx() }
+        val sampleOnce = {
+            val wv = app.tabManager.getActiveWebViewIfCreated()
+            if (wv != null && wv.isAttachedToWindow && wv.width > 0 && wv.height > 0) {
+                BackdropBlurEngine.captureEdgeBlurStripAsync(
+                    window = activityWindow,
+                    sourceView = wv,
+                    isTop = true,
+                    stripHeightPx = stripPx,
+                    intensity = blurIntensity
+                ) { img ->
+                    if (blurHolder.enabled) blurHolder.topBarBlur = img
+                }
+                BackdropBlurEngine.captureEdgeBlurStripAsync(
+                    window = activityWindow,
+                    sourceView = wv,
+                    isTop = false,
+                    stripHeightPx = stripPx,
+                    intensity = blurIntensity
+                ) { img ->
+                    if (blurHolder.enabled) blurHolder.bottomBarBlur = img
+                }
+            }
+        }
+        sampleOnce()
+        if (!activeTab.isLoading) {
+            delay(280L)
+            sampleOnce()
+        }
     }
 }

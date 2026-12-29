@@ -128,6 +128,7 @@ data class FilterSnapshot(
     val exceptionDomains: Set<String> = emptySet(),
     val blockedDomainBloom: StringBloomFilter = StringBloomFilter.EMPTY,
     val exceptionByToken: Map<String, List<UrlFilterRule>> = emptyMap(),
+    val exceptionTokenBloom: StringBloomFilter = StringBloomFilter.EMPTY,
     val fallbackExceptions: List<UrlFilterRule> = emptyList(),
     val blockByToken: Map<String, List<UrlFilterRule>> = emptyMap(),
     val blockTokenBloom: StringBloomFilter = StringBloomFilter.EMPTY,

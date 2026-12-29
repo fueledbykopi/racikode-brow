@@ -31,7 +31,14 @@ data class HistoryItem(
     val visitCount: Int
 )
 
-class BrowserDatabase(context: Context) : SQLiteOpenHelper(context, "racikode_browser.db", null, 3) {
+data class WebsiteShortcut(
+    val id: Long,
+    val title: String,
+    val url: String,
+    val position: Int = 0
+)
+
+class BrowserDatabase(context: Context) : SQLiteOpenHelper(context, "racikode_browser.db", null, 4) {
 
     private val lock = Any()
     private val dbExecutor = Executors.newSingleThreadExecutor { r ->
@@ -39,6 +46,9 @@ class BrowserDatabase(context: Context) : SQLiteOpenHelper(context, "racikode_br
     }
     private val siteShieldsCache = ConcurrentHashMap<String, SiteShieldSettings>()
     private val missingSiteShields = ConcurrentHashMap.newKeySet<String>()
+
+    @Volatile
+    private var siteShieldsPreloaded: Boolean = false
 
     @Volatile
     private var cachedDefaultShieldKey: Int = Int.MIN_VALUE
@@ -49,14 +59,31 @@ class BrowserDatabase(context: Context) : SQLiteOpenHelper(context, "racikode_br
     private val _bookmarks = MutableStateFlow<List<BookmarkItem>>(emptyList())
     val bookmarks: StateFlow<List<BookmarkItem>> = _bookmarks.asStateFlow()
 
+    private val _shortcuts = MutableStateFlow<List<WebsiteShortcut>>(DefaultShortcuts)
+    val shortcuts: StateFlow<List<WebsiteShortcut>> = _shortcuts.asStateFlow()
+
     private val _history = MutableStateFlow<List<HistoryItem>>(emptyList())
     val history: StateFlow<List<HistoryItem>> = _history.asStateFlow()
 
     private val _tabGroups = MutableStateFlow<List<TabGroup>>(listOf(TabGroup.PrivateGroup, TabGroup.DefaultGroup))
     val tabGroups: StateFlow<List<TabGroup>> = _tabGroups.asStateFlow()
 
+    companion object {
+        val DefaultShortcuts = listOf(
+            WebsiteShortcut(id = -1L, title = "Gemini AI", url = "https://gemini.google.com/", position = 0),
+            WebsiteShortcut(id = -2L, title = "YouTube", url = "https://m.youtube.com/", position = 1),
+            WebsiteShortcut(id = -3L, title = "Google", url = "https://www.google.com/", position = 2)
+        )
+    }
+
     init {
-        refreshFlows()
+        // Offload SQLite startup reads & site_shields preload off Main Thread for instant cold launch
+        dbExecutor.execute {
+            runCatching {
+                refreshFlows()
+                preloadAllSiteShieldsLocked()
+            }
+        }
     }
 
     override fun onConfigure(db: SQLiteDatabase) {
@@ -103,6 +130,7 @@ class BrowserDatabase(context: Context) : SQLiteOpenHelper(context, "racikode_br
             """.trimIndent()
         )
         createTabGroupTables(db)
+        createAndSeedWebsiteShortcutsTable(db)
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
@@ -128,6 +156,38 @@ class BrowserDatabase(context: Context) : SQLiteOpenHelper(context, "racikode_br
                     "folder = 'Favorites' AND is_favorite = 1 AND url IN ($placeholders)",
                     legacyDefaultUrls
                 )
+            }
+        }
+        if (oldVersion < 4) {
+            createAndSeedWebsiteShortcutsTable(db)
+        }
+    }
+
+    private fun createAndSeedWebsiteShortcutsTable(db: SQLiteDatabase) {
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS website_shortcuts (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                title TEXT NOT NULL,
+                url TEXT NOT NULL UNIQUE,
+                position INTEGER NOT NULL DEFAULT 0
+            )
+            """.trimIndent()
+        )
+        var existingCount = 0
+        runCatching {
+            db.rawQuery("SELECT COUNT(*) FROM website_shortcuts", null).use { c ->
+                if (c.moveToFirst()) existingCount = c.getInt(0)
+            }
+        }
+        if (existingCount == 0) {
+            for (s in DefaultShortcuts) {
+                val values = ContentValues().apply {
+                    put("title", s.title)
+                    put("url", s.url)
+                    put("position", s.position)
+                }
+                db.insertWithOnConflict("website_shortcuts", null, values, SQLiteDatabase.CONFLICT_IGNORE)
             }
         }
     }
@@ -161,9 +221,85 @@ class BrowserDatabase(context: Context) : SQLiteOpenHelper(context, "racikode_br
     fun refreshFlows() {
         synchronized(lock) {
             _bookmarks.value = queryBookmarks()
+            _shortcuts.value = queryWebsiteShortcuts()
             _history.value = queryHistory(limit = 250)
             _tabGroups.value = queryTabGroups()
         }
+    }
+
+    // --- Website Shortcuts CRUD (100% separated from Bookmarks!) ---
+
+    fun addWebsiteShortcut(title: String, url: String) {
+        val cleanUrl = url.trim().let { u ->
+            if (u.startsWith("http://", true) || u.startsWith("https://", true)) u else "https://$u"
+        }
+        val cleanTitle = title.trim().ifBlank { cleanUrl.removePrefix("https://").removePrefix("http://").substringBefore('/') }
+        dbExecutor.execute {
+            runCatching {
+                synchronized(lock) {
+                    val nextPos = (_shortcuts.value.maxOfOrNull { it.position } ?: -1) + 1
+                    val values = ContentValues().apply {
+                        put("title", cleanTitle)
+                        put("url", cleanUrl)
+                        put("position", nextPos)
+                    }
+                    writableDatabase.insertWithOnConflict("website_shortcuts", null, values, SQLiteDatabase.CONFLICT_REPLACE)
+                    _shortcuts.value = queryWebsiteShortcuts()
+                }
+            }
+        }
+    }
+
+    fun updateWebsiteShortcut(id: Long, title: String, url: String) {
+        val cleanUrl = url.trim().let { u ->
+            if (u.startsWith("http://", true) || u.startsWith("https://", true)) u else "https://$u"
+        }
+        val cleanTitle = title.trim().ifBlank { cleanUrl.removePrefix("https://").removePrefix("http://").substringBefore('/') }
+        dbExecutor.execute {
+            runCatching {
+                synchronized(lock) {
+                    val values = ContentValues().apply {
+                        put("title", cleanTitle)
+                        put("url", cleanUrl)
+                    }
+                    writableDatabase.update("website_shortcuts", values, "id = ?", arrayOf(id.toString()))
+                    _shortcuts.value = queryWebsiteShortcuts()
+                }
+            }
+        }
+    }
+
+    fun deleteWebsiteShortcut(id: Long) {
+        dbExecutor.execute {
+            runCatching {
+                synchronized(lock) {
+                    writableDatabase.delete("website_shortcuts", "id = ?", arrayOf(id.toString()))
+                    _shortcuts.value = queryWebsiteShortcuts()
+                }
+            }
+        }
+    }
+
+    private fun queryWebsiteShortcuts(): List<WebsiteShortcut> {
+        val out = ArrayList<WebsiteShortcut>()
+        runCatching {
+            readableDatabase.rawQuery(
+                "SELECT id, title, url, position FROM website_shortcuts ORDER BY position ASC, id ASC",
+                null
+            ).use { cursor ->
+                while (cursor.moveToNext()) {
+                    out.add(
+                        WebsiteShortcut(
+                            id = cursor.getLong(0),
+                            title = cursor.getString(1),
+                            url = cursor.getString(2),
+                            position = cursor.getInt(3)
+                        )
+                    )
+                }
+            }
+        }
+        return out
     }
 
     // --- Tab Groups CRUD ---
@@ -246,6 +382,12 @@ class BrowserDatabase(context: Context) : SQLiteOpenHelper(context, "racikode_br
                     }
                 }
             }
+        }
+    }
+
+    fun loadTabGroupsNow(): List<TabGroup> {
+        return synchronized(lock) {
+            queryTabGroups().also { _tabGroups.value = it }
         }
     }
 
@@ -463,13 +605,41 @@ class BrowserDatabase(context: Context) : SQLiteOpenHelper(context, "racikode_br
         return created
     }
 
+    private fun preloadAllSiteShieldsLocked() {
+        synchronized(lock) {
+            runCatching {
+                readableDatabase.rawQuery(
+                    "SELECT domain, shields_enabled, block_trackers, cosmetic_filtering, anti_fingerprinting, https_upgrade, block_scripts, block_3p_cookies FROM site_shields",
+                    null
+                ).use { cursor ->
+                    while (cursor.moveToNext()) {
+                        val norm = cursor.getString(0)?.trim()?.lowercase()?.removePrefix("www.").orEmpty()
+                        if (norm.isEmpty()) continue
+                        siteShieldsCache[norm] = SiteShieldSettings(
+                            domain = norm,
+                            shieldsEnabled = cursor.getInt(1) == 1,
+                            blockTrackers = cursor.getInt(2) == 1,
+                            cosmeticFiltering = cursor.getInt(3) == 1,
+                            antiFingerprinting = cursor.getInt(4) == 1,
+                            httpsUpgrade = cursor.getInt(5) == 1,
+                            blockScripts = cursor.getInt(6) == 1,
+                            blockThirdPartyCookies = cursor.getInt(7) == 1
+                        )
+                    }
+                }
+            }
+            siteShieldsPreloaded = true
+        }
+    }
+
     fun getSiteShields(domain: String, defaultPrefs: BrowserPreferences): SiteShieldSettings {
         val norm = domain.trim().lowercase().removePrefix("www.")
         if (norm.isEmpty()) {
             return defaultSiteShieldsFor(defaultPrefs)
         }
         siteShieldsCache[norm]?.let { return it }
-        if (missingSiteShields.contains(norm)) {
+        // Fast 100% lock-free path once startup preload finishes (0 SQLite queries, 0 allocations!)
+        if (siteShieldsPreloaded || missingSiteShields.contains(norm)) {
             return defaultSiteShieldsFor(defaultPrefs)
         }
         synchronized(lock) {
@@ -494,16 +664,7 @@ class BrowserDatabase(context: Context) : SQLiteOpenHelper(context, "racikode_br
             }
         }
         missingSiteShields.add(norm)
-        return SiteShieldSettings(
-            domain = norm,
-            shieldsEnabled = defaultPrefs.shieldsEnabled,
-            blockTrackers = defaultPrefs.blockTrackers,
-            cosmeticFiltering = defaultPrefs.cosmeticFiltering,
-            antiFingerprinting = defaultPrefs.antiFingerprinting,
-            httpsUpgrade = defaultPrefs.httpsUpgrade,
-            blockScripts = false,
-            blockThirdPartyCookies = defaultPrefs.blockThirdPartyCookies
-        )
+        return defaultSiteShieldsFor(defaultPrefs)
     }
 
     fun saveSiteShields(settings: SiteShieldSettings) {
