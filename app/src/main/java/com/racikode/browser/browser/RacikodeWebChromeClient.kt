@@ -99,8 +99,19 @@ class RacikodeWebChromeClient(
         }
         mainHandler.postDelayed({ safeDestroy() }, 10_000L)
         transportWebView.webViewClient = object : android.webkit.WebViewClient() {
-            override fun shouldOverrideUrlLoading(v: WebView, req: android.webkit.WebResourceRequest): Boolean {
-                val url = req.url.toString()
+            override fun onRenderProcessGone(
+                view: WebView?,
+                detail: android.webkit.RenderProcessGoneDetail?
+            ): Boolean {
+                safeDestroy()
+                return true
+            }
+
+            override fun shouldOverrideUrlLoading(v: WebView?, req: android.webkit.WebResourceRequest?): Boolean {
+                val url = req?.url?.toString() ?: run {
+                    safeDestroy()
+                    return true
+                }
                 val lower = url.lowercase()
                 val p = preferencesProvider()
                 if (p.shieldsEnabled && (adBlockEngine.isPopupOrAdRedirect(url, currentUrlProvider()) ||
@@ -120,7 +131,10 @@ class RacikodeWebChromeClient(
                 return true
             }
         }
-        val transport = resultMsg?.obj as? WebView.WebViewTransport ?: return false
+        val transport = resultMsg?.obj as? WebView.WebViewTransport ?: run {
+            safeDestroy()
+            return false
+        }
         transport.webView = transportWebView
         resultMsg.sendToTarget()
         return true

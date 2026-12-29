@@ -30,7 +30,7 @@ class BrowserKeepAliveService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP) {
-            stopForeground(STOP_FOREGROUND_REMOVE)
+            runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
             isStartedForeground = false
             stopSelf()
             return START_NOT_STICKY
@@ -40,15 +40,15 @@ class BrowserKeepAliveService : Service() {
         val keepAlive = app?.preferencesManager?.state?.value?.keepAliveInRam ?: true
         val hasActiveDownloads = app?.downloadEngine?.downloads?.value?.any { it.isActive } == true
         if (!keepAlive && !hasActiveDownloads) {
-            stopForeground(STOP_FOREGROUND_REMOVE)
+            runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
             isStartedForeground = false
             stopSelf()
             return START_NOT_STICKY
         }
 
         if (!isStartedForeground) {
-            val notif = buildSilentNotification(app?.tabManager?.tabs?.value?.size ?: 1)
-            runCatching {
+            val started = runCatching {
+                val notif = buildSilentNotification(app?.tabManager?.tabs?.value?.size ?: 1)
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                     startForeground(
                         NOTIFICATION_ID,
@@ -58,16 +58,24 @@ class BrowserKeepAliveService : Service() {
                 } else {
                     startForeground(NOTIFICATION_ID, notif)
                 }
+                true
+            }.getOrDefault(false)
+
+            if (started) {
                 isStartedForeground = true
+            } else {
+                isStartedForeground = false
+                stopSelf()
+                return START_NOT_STICKY
             }
         }
-        return START_STICKY
+        return START_NOT_STICKY
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onTimeout(startId: Int, fgsType: Int) {
-        stopForeground(STOP_FOREGROUND_REMOVE)
+        runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
         isStartedForeground = false
         stopSelf(startId)
     }

@@ -56,15 +56,24 @@ class DownloadForegroundService : Service() {
             }
         }
 
-        val initialNotif = buildSummaryNotification(engine.downloads.value)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            startForeground(
-                SUMMARY_NOTIFICATION_ID,
-                initialNotif,
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
-            )
-        } else {
-            startForeground(SUMMARY_NOTIFICATION_ID, initialNotif)
+        val started = runCatching {
+            val initialNotif = buildSummaryNotification(engine.downloads.value)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                startForeground(
+                    SUMMARY_NOTIFICATION_ID,
+                    initialNotif,
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
+                )
+            } else {
+                startForeground(SUMMARY_NOTIFICATION_ID, initialNotif)
+            }
+            true
+        }.getOrDefault(false)
+
+        if (!started) {
+            releaseDownloadLocks()
+            stopSelf()
+            return START_NOT_STICKY
         }
 
         if (engine.downloads.value.any { it.isActive }) {
@@ -77,27 +86,29 @@ class DownloadForegroundService : Service() {
                     val active = list.filter { it.isActive }
                     if (active.isEmpty()) {
                         releaseDownloadLocks()
-                        stopForeground(STOP_FOREGROUND_REMOVE)
+                        runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
                         stopSelf()
                     } else {
                         acquireDownloadLocks()
-                        notificationManager.notify(
-                            SUMMARY_NOTIFICATION_ID,
-                            buildSummaryNotification(list)
-                        )
+                        runCatching {
+                            notificationManager.notify(
+                                SUMMARY_NOTIFICATION_ID,
+                                buildSummaryNotification(list)
+                            )
+                        }
                     }
                 }
             }
         }
 
-        return START_STICKY
+        return START_NOT_STICKY
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onTimeout(startId: Int, fgsType: Int) {
         releaseDownloadLocks()
-        stopForeground(STOP_FOREGROUND_REMOVE)
+        runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
         stopSelf(startId)
     }
 

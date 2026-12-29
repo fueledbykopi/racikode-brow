@@ -14,6 +14,13 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 
+import java.io.File
+import java.io.PrintWriter
+import java.io.StringWriter
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
 class RacikodeApp : Application() {
 
     private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -47,6 +54,7 @@ class RacikodeApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        installCrashLogger()
         preferencesManager = PreferencesManager(this)
         browserDatabase = BrowserDatabase(this)
         dnsResolver = DnsOverHttpsResolver { preferencesManager.state.value }
@@ -88,6 +96,36 @@ class RacikodeApp : Application() {
         appScope.launch {
             runCatching { videoExtractorConfigUpdater.autoUpdateIfStale() }
         }
+    }
+
+    private fun installCrashLogger() {
+        val previousHandler = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
+            runCatching {
+                val sw = StringWriter()
+                throwable.printStackTrace(PrintWriter(sw))
+                val stamp = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date())
+                val report = buildString {
+                    appendLine("BrowserGuweh v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})")
+                    appendLine("Android ${android.os.Build.VERSION.RELEASE} (API ${android.os.Build.VERSION.SDK_INT}) • ${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL}")
+                    appendLine("Time: $stamp • Thread: ${thread.name}")
+                    appendLine()
+                    append(sw.toString().take(6000))
+                }
+                File(filesDir, "last_crash.txt").writeText(report)
+            }
+            previousHandler?.uncaughtException(thread, throwable)
+        }
+    }
+
+    fun consumeLastCrashLog(): String? {
+        return runCatching {
+            val f = File(filesDir, "last_crash.txt")
+            if (!f.exists()) return null
+            val text = f.readText().trim()
+            f.delete()
+            text.takeIf { it.isNotBlank() }
+        }.getOrNull()
     }
 
     override fun onTrimMemory(level: Int) {
