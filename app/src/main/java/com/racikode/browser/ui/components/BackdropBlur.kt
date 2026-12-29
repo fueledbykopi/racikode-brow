@@ -159,13 +159,17 @@ object BackdropBlurEngine {
                 srcRect,
                 bmp,
                 { copyResult ->
-                    if (copyResult == PixelCopy.SUCCESS) {
-                        stackBlurInPlace(bmp, radius)
-                        boostVibrancyInPlace(bmp, 1.18f)
-                        val img = bmp.asImageBitmap()
-                        mainHandler.post { onCaptured(img) }
-                    } else {
-                        bmp.recycle()
+                    runCatching {
+                        if (copyResult == PixelCopy.SUCCESS && !bmp.isRecycled) {
+                            stackBlurInPlace(bmp, radius)
+                            boostVibrancyInPlace(bmp, 1.18f)
+                            val img = bmp.asImageBitmap()
+                            mainHandler.post { onCaptured(img) }
+                        } else if (!bmp.isRecycled) {
+                            bmp.recycle()
+                        }
+                    }.onFailure {
+                        runCatching { if (!bmp.isRecycled) bmp.recycle() }
                     }
                 },
                 blurWorkerHandler
@@ -205,13 +209,18 @@ object BackdropBlurEngine {
                 AndroidRect(0, 0, decor.width, decor.height),
                 bmp,
                 { copyResult ->
-                    if (copyResult == PixelCopy.SUCCESS) {
-                        stackBlurInPlace(bmp, radius)
-                        boostVibrancyInPlace(bmp, 1.12f)
-                        val img = bmp.asImageBitmap()
-                        mainHandler.post { onCaptured(img) }
-                    } else {
-                        bmp.recycle()
+                    runCatching {
+                        if (copyResult == PixelCopy.SUCCESS && !bmp.isRecycled) {
+                            stackBlurInPlace(bmp, radius)
+                            boostVibrancyInPlace(bmp, 1.12f)
+                            val img = bmp.asImageBitmap()
+                            mainHandler.post { onCaptured(img) }
+                        } else {
+                            if (!bmp.isRecycled) bmp.recycle()
+                            mainHandler.post { onCaptured(null) }
+                        }
+                    }.onFailure {
+                        runCatching { if (!bmp.isRecycled) bmp.recycle() }
                         mainHandler.post { onCaptured(null) }
                     }
                 },

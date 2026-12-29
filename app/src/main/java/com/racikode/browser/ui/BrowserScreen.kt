@@ -155,7 +155,9 @@ fun BrowserScreen(
     val bookmarks by app.browserDatabase.bookmarks.collectAsState()
     val history by app.browserDatabase.history.collectAsState()
 
-    val activeTab = tabs.firstOrNull { it.id == activeTabId } ?: tabs.first()
+    val activeTab = tabs.firstOrNull { it.id == activeTabId }
+        ?: tabs.firstOrNull()
+        ?: BrowserTab(id = "fallback", isStartPage = true)
     val activeTabVideos = remember(detectedVideosByTab, activeTab.id, activeTab.isStartPage) {
         if (activeTab.isStartPage) emptyList() else detectedVideosByTab[activeTab.id].orEmpty()
     }
@@ -183,6 +185,8 @@ fun BrowserScreen(
     var popoverBackdrop by remember { mutableStateOf<ImageBitmap?>(null) }
     val blurHolder = remember { LiveBarBlurHolder() }
     val scrollSettledVersion by app.tabManager.webScrollSettledVersion.collectAsState()
+    val webViewRecoveryVersion by app.tabManager.webViewRecoveryVersion.collectAsState()
+    var lastCrashReport by remember { mutableStateOf<String?>(null) }
     var rootSize by remember { mutableStateOf(IntSize.Zero) }
     var showShieldsSheet by remember { mutableStateOf(false) }
     var showPageMenu by remember { mutableStateOf(false) }
@@ -202,6 +206,10 @@ fun BrowserScreen(
     var movingTab by remember { mutableStateOf<BrowserTab?>(null) }
     var pendingRestartTheme by remember { mutableStateOf<BrowserThemeId?>(null) }
 
+    LaunchedEffect(Unit) {
+        lastCrashReport = app.consumeLastCrashLog()
+    }
+
     val density = LocalDensity.current
     val activityWindow = remember(context) { (context as? android.app.Activity)?.window }
     val isSpeedMode = theme.isSpeedMode
@@ -210,10 +218,12 @@ fun BrowserScreen(
         prefs.blurIntensity > 0.02f &&
         !activeTab.isStartPage
 
-    // Keep stable holder flags synced without triggering BrowserScreen recomposition on bitmap updates
-    blurHolder.blurMode = effectiveBlurMode
-    blurHolder.enabled = liveBarBlurEnabled
-    blurHolder.intensity = prefs.blurIntensity
+    // Keep stable holder flags synced inside SideEffect (never mutate Compose state during composition!)
+    androidx.compose.runtime.SideEffect {
+        if (blurHolder.blurMode != effectiveBlurMode) blurHolder.blurMode = effectiveBlurMode
+        if (blurHolder.enabled != liveBarBlurEnabled) blurHolder.enabled = liveBarBlurEnabled
+        if (blurHolder.intensity != prefs.blurIntensity) blurHolder.intensity = prefs.blurIntensity
+    }
 
     // RAM optimization: immediately discard all blur bitmaps when not in REAL blur mode, and trim thumbnails in Speed/NoBlur!
     LaunchedEffect(isSpeedMode, effectiveBlurMode) {
@@ -439,56 +449,61 @@ fun BrowserScreen(
                         }
                     },
                     update = { container ->
-                        val activeWv = if (!activeTab.isStartPage) {
-                            app.tabManager.getOrCreateWebView(activeTab.id)
-                        } else null
+                        // Observe renderer recovery counter so a fresh WebView is attached seamlessly if Chromium's renderer restarts
+                        @Suppress("UNUSED_VARIABLE")
+                        val recoveryTick = webViewRecoveryVersion
+                        runCatching {
+                            val activeWv = if (!activeTab.isStartPage) {
+                                app.tabManager.getOrCreateWebView(activeTab.id)
+                            } else null
 
-                        if (activeWv != null && activeWv.parent !== container) {
-                            (activeWv.parent as? ViewGroup)?.removeView(activeWv)
-                            container.addView(
-                                activeWv,
-                                FrameLayout.LayoutParams(
-                                    ViewGroup.LayoutParams.MATCH_PARENT,
-                                    ViewGroup.LayoutParams.MATCH_PARENT
+                            if (activeWv != null && activeWv.parent !== container) {
+                                (activeWv.parent as? ViewGroup)?.removeView(activeWv)
+                                container.addView(
+                                    activeWv,
+                                    FrameLayout.LayoutParams(
+                                        ViewGroup.LayoutParams.MATCH_PARENT,
+                                        ViewGroup.LayoutParams.MATCH_PARENT
+                                    )
                                 )
-                            )
-                        }
+                            }
 
-                        // Guard every mutation so unchanged views NEVER trigger redundant invalidations or flicker!
-                        for (i in 0 until container.childCount) {
-                            val child = container.getChildAt(i)
-                            if (child === activeWv) {
-                                if (child.visibility != View.VISIBLE) child.visibility = View.VISIBLE
-                                if (child.alpha != 1f) child.alpha = 1f
-                                if (child.translationX != 0f) child.translationX = 0f
-                                if (!child.isFocusable) child.isFocusable = true
-                                if (!child.isFocusableInTouchMode) child.isFocusableInTouchMode = true
-                                if (child.importantForAccessibility != View.IMPORTANT_FOR_ACCESSIBILITY_AUTO) {
-                                    child.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
-                                }
-                            } else {
-                                if (child.visibility != View.VISIBLE) child.visibility = View.VISIBLE
-                                if (child.alpha != 0f) child.alpha = 0f
-                                if (child.translationX != 20000f) child.translationX = 20000f
-                                if (child.isFocusable) child.isFocusable = false
-                                if (child.isFocusableInTouchMode) child.isFocusableInTouchMode = false
-                                if (child.importantForAccessibility != View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS) {
-                                    child.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+                            // Guard every mutation so unchanged views NEVER trigger redundant invalidations or flicker!
+                            for (i in 0 until container.childCount) {
+                                val child = container.getChildAt(i)
+                                if (child === activeWv) {
+                                    if (child.visibility != View.VISIBLE) child.visibility = View.VISIBLE
+                                    if (child.alpha != 1f) child.alpha = 1f
+                                    if (child.translationX != 0f) child.translationX = 0f
+                                    if (!child.isFocusable) child.isFocusable = true
+                                    if (!child.isFocusableInTouchMode) child.isFocusableInTouchMode = true
+                                    if (child.importantForAccessibility != View.IMPORTANT_FOR_ACCESSIBILITY_AUTO) {
+                                        child.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
+                                    }
+                                } else {
+                                    if (child.visibility != View.VISIBLE) child.visibility = View.VISIBLE
+                                    if (child.alpha != 0f) child.alpha = 0f
+                                    if (child.translationX != 20000f) child.translationX = 20000f
+                                    if (child.isFocusable) child.isFocusable = false
+                                    if (child.isFocusableInTouchMode) child.isFocusableInTouchMode = false
+                                    if (child.importantForAccessibility != View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS) {
+                                        child.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+                                    }
                                 }
                             }
-                        }
-                        if (activeWv != null && container.childCount > 1 && container.getChildAt(container.childCount - 1) !== activeWv) {
-                            activeWv.bringToFront()
-                        }
+                            if (activeWv != null && container.childCount > 1 && container.getChildAt(container.childCount - 1) !== activeWv) {
+                                activeWv.bringToFront()
+                            }
 
-                        // Cap attached idle non-media WebViews tightly in Speed Mode (1 active) to minimize RAM usage
-                        val maxAttachedWebViews = if (isSpeedMode) 1 else 6
-                        if (container.childCount > maxAttachedWebViews) {
-                            for (i in 0 until container.childCount) {
-                                val candidate = container.getChildAt(i)
-                                if (candidate !== activeWv && !app.tabManager.isWebViewProtectedFromDetach(candidate)) {
-                                    container.removeView(candidate)
-                                    break
+                            // Cap attached idle non-media WebViews tightly in Speed Mode (1 active) to minimize RAM usage
+                            val maxAttachedWebViews = if (isSpeedMode) 1 else 6
+                            if (container.childCount > maxAttachedWebViews) {
+                                for (i in 0 until container.childCount) {
+                                    val candidate = container.getChildAt(i)
+                                    if (candidate !== activeWv && !app.tabManager.isWebViewProtectedFromDetach(candidate)) {
+                                        container.removeView(candidate)
+                                        break
+                                    }
                                 }
                             }
                         }
@@ -1355,6 +1370,66 @@ fun BrowserScreen(
             },
             onRequestAndroidPermissions = onRequestAndroidPermissions,
             onDismiss = { app.tabManager.dismissDialog() }
+        )
+    }
+
+    lastCrashReport?.let { crashText ->
+        AlertDialog(
+            onDismissRequest = { lastCrashReport = null },
+            containerColor = theme.surface,
+            titleContentColor = theme.onSurface,
+            textContentColor = theme.onSurfaceMuted,
+            title = {
+                Text(
+                    text = "Laporan Crash Terakhir",
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 17.sp
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "BrowserGuweh sempat tertutup tidak terduga. Salin log di bawah ini untuk perbaikan cepat:",
+                        fontSize = 12.sp,
+                        color = theme.onSurfaceMuted
+                    )
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = theme.background,
+                        border = BorderStroke(0.75.dp, theme.glassBorder)
+                    ) {
+                        Text(
+                            text = crashText.take(1200),
+                            fontSize = 10.sp,
+                            lineHeight = 13.sp,
+                            color = theme.onSurface,
+                            maxLines = 14,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(10.dp)
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        runCatching {
+                            val cm = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                            cm.setPrimaryClip(android.content.ClipData.newPlainText("BrowserGuweh Crash Log", crashText))
+                            Toast.makeText(context, "Log crash disalin ke clipboard", Toast.LENGTH_SHORT).show()
+                        }
+                        lastCrashReport = null
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = theme.primaryAccent)
+                ) {
+                    Text("Salin Log")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { lastCrashReport = null }) {
+                    Text("Tutup", color = theme.onSurfaceMuted)
+                }
+            }
         )
     }
     }

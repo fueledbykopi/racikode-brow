@@ -28,11 +28,15 @@ import java.io.ByteArrayInputStream
 
 class BackgroundCapableWebView(
     context: Context,
-    private val allowBackgroundPlayback: () -> Boolean
+    private val allowBackgroundPlayback: (() -> Boolean)? = null
 ) : WebView(context) {
 
+    private fun shouldKeepVisibleInBackground(): Boolean {
+        return runCatching { allowBackgroundPlayback?.invoke() == true }.getOrDefault(false)
+    }
+
     override fun onWindowVisibilityChanged(visibility: Int) {
-        if (allowBackgroundPlayback() && visibility != View.VISIBLE) {
+        if (visibility != View.VISIBLE && shouldKeepVisibleInBackground()) {
             super.onWindowVisibilityChanged(View.VISIBLE)
         } else {
             super.onWindowVisibilityChanged(visibility)
@@ -40,7 +44,7 @@ class BackgroundCapableWebView(
     }
 
     override fun onVisibilityChanged(changedView: View, visibility: Int) {
-        if (allowBackgroundPlayback() && visibility != View.VISIBLE) {
+        if (visibility != View.VISIBLE && shouldKeepVisibleInBackground()) {
             super.onVisibilityChanged(changedView, View.VISIBLE)
         } else {
             super.onVisibilityChanged(changedView, visibility)
@@ -68,19 +72,22 @@ object WebViewFactory {
                 ServiceWorkerControllerCompat.getInstance().setServiceWorkerClient(
                     object : ServiceWorkerClientCompat() {
                         override fun shouldInterceptRequest(request: WebResourceRequest): WebResourceResponse? {
-                            val prefs = preferencesProvider()
-                            if (!prefs.shieldsEnabled) return null
-                            val decision = adBlockEngine.shouldBlock(
-                                requestUrl = request.url.toString(),
-                                pageUrl = null,
-                                resourceType = ResourceType.SCRIPT,
-                                globalShieldsEnabled = true
-                            )
-                            if (decision.shouldBlock) {
-                                adBlockEngine.recordBlocked("sw", request.url.toString(), null, decision.reason)
-                                return emptyBlockedResponse()
-                            }
-                            return null
+                            return runCatching {
+                                val prefs = preferencesProvider()
+                                if (!prefs.shieldsEnabled) return null
+                                val reqUrl = request.url?.toString() ?: return null
+                                val decision = adBlockEngine.shouldBlock(
+                                    requestUrl = reqUrl,
+                                    pageUrl = null,
+                                    resourceType = ResourceType.SCRIPT,
+                                    globalShieldsEnabled = true
+                                )
+                                if (decision.shouldBlock) {
+                                    adBlockEngine.recordBlocked("sw", reqUrl, null, decision.reason)
+                                    return emptyBlockedResponse()
+                                }
+                                null
+                            }.getOrNull()
                         }
                     }
                 )
@@ -98,7 +105,9 @@ object WebViewFactory {
             val cfg = Configuration(context.resources.configuration)
             val nightFlag = if (preferDark) Configuration.UI_MODE_NIGHT_YES else Configuration.UI_MODE_NIGHT_NO
             cfg.uiMode = (cfg.uiMode and Configuration.UI_MODE_NIGHT_MASK.inv()) or nightFlag
-            context.createConfigurationContext(cfg)
+            android.view.ContextThemeWrapper(context, 0).apply {
+                applyOverrideConfiguration(cfg)
+            }
         }.getOrElse { context }
     }
 
@@ -122,12 +131,20 @@ object WebViewFactory {
     ): WebView {
         val preferDark = shouldPreferNativeDarkWeb(prefs)
         val webContext = createThemedWebViewContext(context, preferDark)
-        val webView = BackgroundCapableWebView(
-            context = webContext,
-            allowBackgroundPlayback = {
-                preferencesProvider().backgroundMediaPlayback && isTabActivelyPlaying()
-            }
-        ).apply {
+        val allowBgCheck: () -> Boolean = {
+            preferencesProvider().backgroundMediaPlayback && isTabActivelyPlaying()
+        }
+        val webView = runCatching {
+            BackgroundCapableWebView(
+                context = webContext,
+                allowBackgroundPlayback = allowBgCheck
+            )
+        }.getOrElse {
+            BackgroundCapableWebView(
+                context = context,
+                allowBackgroundPlayback = allowBgCheck
+            )
+        }.apply {
             layoutParams = ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT

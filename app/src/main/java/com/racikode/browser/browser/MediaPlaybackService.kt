@@ -115,10 +115,15 @@ class MediaPlaybackService : Service() {
     }
 
     private fun ensureForegroundOrNotify() {
-        updateMediaSessionState()
-        val notif = buildNotification()
+        runCatching { updateMediaSessionState() }
+        val notif = runCatching { buildNotification() }.getOrNull() ?: run {
+            releasePlaybackLocksImmediately()
+            isForegroundStarted = false
+            stopSelf()
+            return
+        }
         if (!isForegroundStarted) {
-            runCatching {
+            val started = runCatching {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                     startForeground(
                         NOTIFICATION_ID,
@@ -128,7 +133,14 @@ class MediaPlaybackService : Service() {
                 } else {
                     startForeground(NOTIFICATION_ID, notif)
                 }
+                true
+            }.getOrDefault(false)
+            if (started) {
                 isForegroundStarted = true
+            } else {
+                releasePlaybackLocksImmediately()
+                isForegroundStarted = false
+                stopSelf()
             }
         } else {
             runCatching { notificationManager.notify(NOTIFICATION_ID, notif) }

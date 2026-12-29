@@ -656,20 +656,24 @@ class VideoSnifferEngine(
         userAgent: String,
         rangeHeader: String? = null
     ): Response? {
-        val firstReq = buildRequest(url, referer, userAgent, includeOrigin = true).apply {
-            if (!rangeHeader.isNullOrBlank()) header("Range", rangeHeader)
-        }.build()
-        val firstResp = runCatching { httpClient.newCall(firstReq).execute() }.getOrNull()
+        val firstResp = runCatching {
+            val firstReq = buildRequest(url, referer, userAgent, includeOrigin = true).apply {
+                if (!rangeHeader.isNullOrBlank()) header("Range", rangeHeader)
+            }.build()
+            httpClient.newCall(firstReq).execute()
+        }.getOrNull()
         if (firstResp != null && firstResp.code != 403) {
             return firstResp
         }
         firstResp?.close()
 
         // Retry without Origin header (some video CDNs reject unexpected Origin on GET)
-        val retryReq = buildRequest(url, referer, userAgent, includeOrigin = false).apply {
-            if (!rangeHeader.isNullOrBlank()) header("Range", rangeHeader)
-        }.build()
-        return runCatching { httpClient.newCall(retryReq).execute() }.getOrNull()
+        return runCatching {
+            val retryReq = buildRequest(url, referer, userAgent, includeOrigin = false).apply {
+                if (!rangeHeader.isNullOrBlank()) header("Range", rangeHeader)
+            }.build()
+            httpClient.newCall(retryReq).execute()
+        }.getOrNull()
     }
 
     private fun buildRequest(
@@ -682,18 +686,18 @@ class VideoSnifferEngine(
             .url(url)
             .header("Accept", "*/*")
         if (userAgent.isNotBlank()) {
-            builder.header("User-Agent", userAgent)
+            runCatching { builder.header("User-Agent", userAgent) }
         }
         val isGoogleVideo = url.contains("googlevideo.com", ignoreCase = true)
         if (!isGoogleVideo) {
             builder.header("Sec-Fetch-Dest", "video")
             builder.header("Sec-Fetch-Mode", "no-cors")
             if (referer.isNotBlank()) {
-                builder.header("Referer", referer)
+                runCatching { builder.header("Referer", referer) }
                 if (includeOrigin) {
                     val origin = VideoUrlAnalyzer.extractOrigin(referer)
                     if (origin.isNotBlank()) {
-                        builder.header("Origin", origin)
+                        runCatching { builder.header("Origin", origin) }
                     }
                 }
             }
@@ -703,7 +707,7 @@ class VideoSnifferEngine(
                     ?: referer.takeIf { it.isNotBlank() }?.let { cm.getCookie(it) }
             }.getOrNull()
             if (!cookie.isNullOrBlank()) {
-                builder.header("Cookie", cookie)
+                runCatching { builder.header("Cookie", cookie) }
             }
         }
         return builder
